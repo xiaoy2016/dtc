@@ -1,0 +1,52 @@
+appId: com.zhike.dtc
+productName: 智客 DTC
+copyright: Copyright © 2026 智客 DTC
+
+directories:
+  output: release
+  buildResources: build
+
+files:
+  - dist/**/*
+  - dist-electron/**/*
+  - package.json
+
+asar: true
+asarUnpack:
+  - dist-electron/bin/**
+
+mac:
+  target:
+    - target: dmg
+      arch:
+        - arm64
+        - x64
+  category: public.app-category.productivity
+  darkModeSupport: true
+  minimumSystemVersion: '11.0'
+  artifactName: ${productName}-${version}-${arch}.${ext}
+  identity: "8112E01F3B1F2A831E6FEC9662FB125ED029A548"
+  hardenedRuntime: true
+  entitlements: build/entitlements.mac.plist
+  entitlementsInherit: build/entitlements.mac.plist
+  notarize: true
+
+dmg:
+  sign: false
+
+win:
+  target: nsis
+  artifactName: ${productName}-${version}-Setup.${ext}
+
+nsis:
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  shortcutName: 智客 DTC
+
+linux:
+  target: AppImage
+  category: Utility
+  artifactName: ${productName}-${version}.${ext}
+
+publish: null

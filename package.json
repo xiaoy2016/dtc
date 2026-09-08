@@ -1,0 +1,50 @@
+{
+  "name": "zhike-dtc",
+  "productName": "智客 DTC",
+  "version": "0.1.0",
+  "private": true,
+  "description": "智客 DTC - 面向经销商的通用 DTC 客户运营管理平台，覆盖线上获客、线索跟进、服务追踪与 LTC 转化全链路。",
+  "main": "dist-electron/electron/main.js",
+  "type": "module",
+  "author": "小Y智客",
+  "scripts": {
+    "dev": "npm run build:electron && concurrently -k -n RENDERER,ELECTRON -c cyan,magenta \"vite\" \"wait-on tcp:5199 && cross-env NODE_ENV=development electron .\"",
+    "dev:web": "vite",
+    "build:electron": "tsc -p tsconfig.electron.json && node scripts/postbuild-electron.mjs",
+    "build": "npm run build:electron && vite build",
+    "build:web": "vite build",
+    "preview": "vite preview --port 5199",
+    "start": "npm run build && electron .",
+    "dist": "npm run build && electron-builder",
+    "dist:mac": "npm run build && electron-builder --mac",
+    "dist:win": "npm run build && electron-builder --win",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "better-sqlite3": "^13.0.3",
+    "clsx": "^2.1.1",
+    "lucide-react": "^0.546.0",
+    "motion": "^12.23.24",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "recharts": "^3.8.0",
+    "tailwind-merge": "^3.5.0",
+    "zustand": "^5.0.8"
+  },
+  "devDependencies": {
+    "@electron/rebuild": "^4.2.0",
+    "@tailwindcss/vite": "^4.1.14",
+    "@types/node": "^22.14.0",
+    "@types/react": "^19.2.14",
+    "@types/react-dom": "^19.2.3",
+    "@vitejs/plugin-react": "^5.0.4",
+    "concurrently": "^9.2.1",
+    "cross-env": "^10.1.0",
+    "electron": "^38.2.1",
+    "electron-builder": "^26.0.12",
+    "tailwindcss": "^4.1.14",
+    "typescript": "~5.8.2",
+    "vite": "^6.2.0",
+    "wait-on": "^9.0.1"
+  }
+}

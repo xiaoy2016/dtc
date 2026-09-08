@@ -1,0 +1,191 @@
+import { useCallback, useEffect, useState } from 'react';
+import { motion } from 'motion/react';
+import { X, Loader2, Wand2, AlertCircle, RotateCw } from 'lucide-react';
+import type { ContentPlatform, OpsPlan, ScheduleItem, CalendarViewMode } from '../../../types';
+import { useOnlineOpsStore } from '@/store/online-ops';
+import { useSettingsStore } from '@/store/settings';
+import { generateOpsReview } from '@/services/ops-analysis';
+import { generateOpsPlan, planToScheduleItems } from '@/services/ops-planning';
+import { toast } from '@/components/ui/Toast';
+import OpsPlanCard from './OpsPlanCard';
+import { Skeleton } from '@/components/ui/primitives';
+
+type Stage = 'reviewing' | 'planning' | 'done' | 'error';
+
+const SPAN_LABEL: Record<CalendarViewMode, string> = {
+  day: '单日规划',
+  week: '一周规划',
+  month: '整月规划',
+};
+
+interface AiPlanModalProps {
+  open: boolean;
+  items: ScheduleItem[];
+  /** 规划起始日（以今天为起点），YYYY-MM-DD */
+  planStart: string;
+  /** 规划跨度（日历当前视图：日 / 周 / 月），按跨度填满规划 */
+  planSpan: CalendarViewMode;
+  onClose: () => void;
+  /** 单条选题直接进入排期（关闭本弹窗后打开排期表单） */
+  onSchedule: (platform: ContentPlatform, title: string) => void;
+}
+
+/**
+ * AI 规划运营任务弹窗 —— 自适应飞轮入口。
+ * - 以今天为起点，按日历当前视图维度（日 / 周 / 月）填满规划
+ * - 已有带指标的数据：先 AI 复盘效果，再数据驱动生成计划
+ * - 无数据（冷启动）：自动规划阶段性运营目标并生成首期内容计划
+ */
+export default function AiPlanModal({ open, items, planStart, planSpan, onClose, onSchedule }: AiPlanModalProps) {
+  const addDraftItems = useOnlineOpsStore((s) => s.addDraftItems);
+  const setOpsPlan = useOnlineOpsStore((s) => s.setOpsPlan);
+  const configured = useSettingsStore((s) => Boolean(s.settings.apiKey));
+  const industry = useSettingsStore((s) => s.settings.industry);
+
+  const [stage, setStage] = useState<Stage>('planning');
+  const [plan, setPlan] = useState<OpsPlan | null>(null);
+  const [error, setError] = useState('');
+  /** 是否存在可分析的效果数据（已发布且录入过指标） */
+  const hasMetrics =
+    items.filter(
+      (i) =>
+        i.status === 'Published' &&
+        ((i.exposure ?? 0) > 0 || (i.clicks ?? 0) > 0 || (i.leadsCaptured ?? 0) > 0)
+    ).length > 0;
+
+  const runPlanning = useCallback(async () => {
+    setPlan(null);
+    setError('');
+    try {
+      let review = null;
+      if (hasMetrics) {
+        setStage('reviewing');
+        review = await generateOpsReview(items);
+      }
+      setStage('planning');
+      const result = await generateOpsPlan(items, review, { planStart, planSpan });
+      setPlan(result);
+      setOpsPlan(result);
+      setStage('done');
+    } catch (e) {
+      setError((e as Error).message || 'AI 规划失败');
+      setStage('error');
+    }
+  }, [hasMetrics, items, planStart, planSpan, setOpsPlan]);
+
+  useEffect(() => {
+    if (open) {
+      void runPlanning();
+    }
+    // 每次打开时以当时的日历锚定时间重新规划
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open]);
+
+  const handleApply = () => {
+    if (!plan) return;
+    const drafts = planToScheduleItems(plan);
+    addDraftItems(drafts);
+    toast.success(`已创建 ${drafts.length} 条排期，可在「运营日历」中查看编辑`);
+    onClose();
+  };
+
+  if (!open) return null;
+
+  const stageText =
+    stage === 'reviewing'
+      ? '正在复盘运营数据，分析各平台内容表现…'
+      : stage === 'planning'
+        ? hasMetrics
+          ? '复盘完成，正在基于数据生成本期运营计划…'
+          : '暂无运营数据，AI 正在规划运营目标与首期内容计划…'
+        : '';
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-sm p-4 sm:p-6">
+      <motion.div
+        initial={{ opacity: 0, scale: 0.97, y: 12 }}
+        animate={{ opacity: 1, scale: 1, y: 0 }}
+        transition={{ duration: 0.2 }}
+        className="w-full max-w-3xl max-h-[88vh] flex flex-col bg-white rounded-2xl shadow-2xl overflow-hidden"
+      >
+        {/* 头部 */}
+        <div className="shrink-0 px-6 py-4 border-b border-slate-100 bg-gradient-to-r from-violet-50/60 to-transparent flex items-center justify-between">
+          <div className="flex items-center gap-3">
+            <div className="w-9 h-9 rounded-xl bg-violet-100 flex items-center justify-center text-violet-600">
+              <Wand2 size={18} />
+            </div>
+            <div>
+              <h3 className="font-bold text-slate-900 text-sm">AI 规划运营任务</h3>
+              <p className="text-[11px] text-slate-500">
+                高级自媒体运营专家 · {industry || '未设置行业'} · {SPAN_LABEL[planSpan]}（{planStart} 起）
+                {hasMetrics ? ' · 数据驱动' : ' · 冷启动'}
+              </p>
+            </div>
+          </div>
+          <button
+            onClick={onClose}
+            className="w-8 h-8 rounded-lg flex items-center justify-center text-slate-400 hover:bg-slate-100 hover:text-slate-600 transition-colors"
+          >
+            <X size={16} />
+          </button>
+        </div>
+
+        {/* 内容区 */}
+        <div className="flex-1 overflow-y-auto p-6">
+          {!configured && (
+            <div className="flex items-start gap-3 p-4 rounded-xl bg-amber-50 border border-amber-100">
+              <AlertCircle size={16} className="text-amber-500 shrink-0 mt-0.5" />
+              <p className="text-xs text-amber-700">
+                尚未配置 AI 模型，请先在「设置」中配置（如 DeepSeek）后再使用 AI 规划
+              </p>
+            </div>
+          )}
+
+          {configured && (stage === 'reviewing' || stage === 'planning') && (
+            <div className="space-y-4">
+              <div className="flex items-center gap-3 p-4 rounded-xl bg-violet-50/60 border border-violet-100">
+                <Loader2 size={16} className="text-violet-500 animate-spin shrink-0" />
+                <p className="text-xs font-medium text-violet-700">{stageText}</p>
+              </div>
+              <div className="space-y-3">
+                <Skeleton className="h-4 w-40" />
+                <Skeleton className="h-16 w-full" />
+                <Skeleton className="h-4 w-32" />
+                <Skeleton className="h-14 w-full" />
+                <Skeleton className="h-14 w-full" />
+              </div>
+            </div>
+          )}
+
+          {configured && stage === 'error' && (
+            <div className="space-y-4">
+              <div className="flex items-start gap-3 p-4 rounded-xl bg-rose-50 border border-rose-100">
+                <AlertCircle size={16} className="text-rose-500 shrink-0 mt-0.5" />
+                <div className="flex-1">
+                  <p className="text-xs font-bold text-rose-700">AI 规划失败</p>
+                  <p className="text-[11px] text-rose-600 mt-1">{error}</p>
+                </div>
+              </div>
+              <button
+                onClick={() => void runPlanning()}
+                className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-violet-600 text-white text-xs font-bold hover:bg-violet-700 transition-colors"
+              >
+                <RotateCw size={14} />
+                重新生成
+              </button>
+            </div>
+          )}
+
+          {configured && stage === 'done' && plan && (
+            <OpsPlanCard
+              plan={plan}
+              onApply={handleApply}
+              onSchedule={onSchedule}
+              embedded
+            />
+          )}
+        </div>
+      </motion.div>
+    </div>
+  );
+}
