@@ -7,32 +7,36 @@ import {
   Plus,
   Trash2,
   Zap,
+  AlertCircle,
   Play,
   RotateCcw,
-  Target,
   ChevronLeft,
   ChevronRight,
   Edit3,
-  ListTodo,
   Sparkles,
   ExternalLink,
+  CheckCircle2,
+  Circle,
+  CircleDot,
+  Send,
+  BellRing,
 } from 'lucide-react';
 import { PlatformIcon } from './Common';
 import { motion } from 'motion/react';
 import { getContentKind } from './content/types';
-import type { ContentPlatform, ContentPlan, ScheduleItem, CalendarViewMode } from '../../types';
+import type { ContentPlatform, ScheduleItem, CalendarViewMode } from '../../types';
+import type { TicketRecord } from '@/store/tickets';
+import { isTicketTerminal, nextTicketStatuses } from '../../../electron/shared/ticket-flow';
+import { selectOverdueTickets, selectTodayTickets } from '@/store/ops-tickets';
 import {
-  selectPlanProgress,
   currentWeek,
   currentMonthGrid,
   calendarAnchorDate,
 } from '@/store/online-ops';
 import { bridge } from '@/lib/bridge';
-import { PLATFORM_LABEL } from './shared-constants';
 
 interface OpsCalendarProps {
   items: ScheduleItem[];
-  plans: ContentPlan[];
   today: string;
   /** 当前视图模式（受控，由父级持有以联动 AI 规划） */
   view: CalendarViewMode;
@@ -40,13 +44,18 @@ interface OpsCalendarProps {
   navOffset: number;
   onViewChange: (view: CalendarViewMode) => void;
   onNavOffsetChange: (offset: number) => void;
-  onUpdatePlan: (platform: ContentPlatform, patch: Partial<ContentPlan>) => void;
   onSchedule: (date: string, item?: ScheduleItem) => void;
   /** 进入执行流程（生成/编辑关联内容并发布） */
   onExecute: (item: ScheduleItem) => void;
   onDelete: (id: string) => void;
   onToggleStatus: (item: ScheduleItem) => void;
   ticketLogs: { id: string; title: string; platform: ContentPlatform; at: string }[];
+  /** 排期关联的运营执行工单 */
+  opsTickets: TicketRecord[];
+  /** 推进工单状态（待处理 → 进行中 → 已完成） */
+  onAdvanceTicket: (item: ScheduleItem | null, ticket: TicketRecord) => void;
+  /** 为尚未建单的排期补建工单 */
+  onCreateTicket: (item: ScheduleItem) => void;
 }
 
 /** 打开已投放作品链接（回填的 publishedUrl） */
@@ -54,26 +63,156 @@ function onOpenUrl(url: string) {
   void bridge.shell.openExternal(url);
 }
 
+/** 工单状态展示配置 */
+const TICKET_META: Record<
+  string,
+  { label: string; short: string; cls: string; icon: typeof Circle }
+> = {
+  Pending: { label: '工单待处理', short: '待办', cls: 'bg-amber-100 text-amber-700', icon: Circle },
+  InProgress: { label: '工单进行中', short: '进行中', cls: 'bg-blue-100 text-blue-700', icon: CircleDot },
+  Completed: { label: '工单已完成', short: '已完成', cls: 'bg-emerald-100 text-emerald-700', icon: CheckCircle2 },
+  Terminated: { label: '工单已终止', short: '已终止', cls: 'bg-slate-100 text-slate-500', icon: Circle },
+};
+
+/** 工单状态徽标 */
+function TicketBadge({ ticket, compact }: { ticket?: TicketRecord; compact?: boolean }) {
+  if (!ticket) return null;
+  const meta = TICKET_META[ticket.status] ?? TICKET_META.Pending;
+  const Icon = meta.icon;
+  return (
+    <span
+      className={`px-1.5 py-0.5 rounded font-bold flex items-center gap-0.5 ${meta.cls} ${
+        compact ? 'text-[8px]' : ''
+      }`}
+    >
+      <Icon size={compact ? 8 : 9} />
+      {compact ? meta.short : meta.label}
+    </span>
+  );
+}
+
+/** 工单推进按钮：无工单 → 建单；待处理 → 开始；进行中 → 完成 */
+function TicketAction({
+  item,
+  ticket,
+  onAdvance,
+  onCreate,
+  compact,
+}: {
+  item: ScheduleItem | null;
+  ticket?: TicketRecord;
+  onAdvance: (item: ScheduleItem | null, ticket: TicketRecord) => void;
+  onCreate: (item: ScheduleItem) => void;
+  compact?: boolean;
+}) {
+  if (!ticket) {
+    return item ? (
+      <button
+        onClick={(e) => {
+          e?.stopPropagation();
+          onCreate(item);
+        }}
+        className={`inline-flex items-center gap-1 font-bold rounded-lg border border-slate-200 text-slate-500 hover:text-violet-600 hover:border-violet-200 hover:bg-violet-50 transition-all ${
+          compact ? 'px-1.5 py-0.5 text-[9px]' : 'px-3 py-1.5 text-xs'
+        }`}
+        title="为该排期生成待办工单"
+      >
+        <Send size={compact ? 8 : 11} />
+        建工单
+      </button>
+    ) : null;
+  }
+
+  // 终态判定与下一步状态统一取自状态机定义
+  if (isTicketTerminal(ticket.status)) return null;
+
+  const next = nextTicketStatuses(ticket.type, ticket.status).find((s) => s !== 'Terminated');
+  const nextLabel = next === 'Completed' ? '完成工单' : '开始处理';
+  return (
+    <button
+      onClick={(e) => {
+        e?.stopPropagation();
+        onAdvance(item, ticket);
+      }}
+      className={`inline-flex items-center gap-1 font-bold rounded-lg border transition-all ${
+        ticket.status === 'Pending'
+          ? 'border-blue-200 text-blue-600 hover:bg-blue-50 hover:border-blue-300'
+          : 'border-emerald-200 text-emerald-600 hover:bg-emerald-50 hover:border-emerald-300'
+      } ${compact ? 'px-1.5 py-0.5 text-[9px]' : 'px-3 py-1.5 text-xs'}`}
+      title={`推进工单到${nextLabel}`}
+    >
+      <CheckCircle2 size={compact ? 8 : 11} />
+      {nextLabel}
+    </button>
+  );
+}
+
+/** 任务执行状态：已完成 / 待办 / 已过期 */
+type ExecState = 'done' | 'todo' | 'overdue';
+
+function execStateOf(item: ScheduleItem, today: string): ExecState {
+  if (item.status === 'Published') return 'done';
+  return item.date < today ? 'overdue' : 'todo';
+}
+
+const EXEC_META: Record<ExecState, { label: string; short: string; cls: string }> = {
+  done: { label: '已完成', short: '完成', cls: 'bg-emerald-100 text-emerald-700' },
+  todo: { label: '待办', short: '待办', cls: 'bg-blue-100 text-blue-700' },
+  overdue: { label: '已过期', short: '过期', cls: 'bg-rose-100 text-rose-600' },
+};
+
+/** 日历卡片上的执行状态徽标 */
+function ExecBadge({ state, compact }: { state: ExecState; compact?: boolean }) {
+  const meta = EXEC_META[state];
+  const Icon = state === 'done' ? CheckCircle2 : state === 'overdue' ? AlertCircle : Circle;
+  return (
+    <span
+      className={`px-1.5 py-0.5 rounded font-bold flex items-center gap-0.5 ${meta.cls} ${
+        compact ? 'text-[8px]' : ''
+      }`}
+    >
+      <Icon size={compact ? 8 : 10} />
+      {compact ? meta.short : meta.label}
+    </span>
+  );
+}
+
 const DAY_NAMES = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
 
 export default function OpsCalendar({
   items,
-  plans,
   today,
   view,
   navOffset,
   onViewChange,
   onNavOffsetChange,
-  onUpdatePlan,
   onSchedule,
   onExecute,
   onDelete,
   onToggleStatus,
   ticketLogs,
+  opsTickets,
+  onAdvanceTicket,
+  onCreateTicket,
 }: OpsCalendarProps) {
-  const progress = selectPlanProgress(items, plans);
-  const totalTarget = plans.reduce((n, p) => n + p.weeklyTarget, 0);
-  const totalPublished = progress.reduce((n, p) => n + p.publishedCount, 0);
+  /* 排期 → 工单（发布执行阶段）索引 */
+  const ticketMap = useMemo(() => {
+    const m = new Map<string, TicketRecord>();
+    for (const t of opsTickets) {
+      if (t.opsScheduleId && t.opsStage === 'Publish') m.set(t.opsScheduleId, t);
+    }
+    return m;
+  }, [opsTickets]);
+
+  const scheduleById = useMemo(() => new Map(items.map((i) => [i.id, i])), [items]);
+  /** 今日到期待办工单 + 已逾期工单 */
+  const dueTickets = useMemo(
+    () => [
+      ...selectOverdueTickets(opsTickets, today),
+      ...selectTodayTickets(opsTickets, today),
+    ],
+    [opsTickets, today]
+  );
 
   /* 锚定日期：根据视图与导航偏移计算（月视图归一到 1 号避免溢出跳月） */
   const anchorStr = calendarAnchorDate(view, navOffset);
@@ -109,81 +248,8 @@ export default function OpsCalendar({
     return map;
   }, [activeDays, items]);
 
-  /* 待执行任务列表（所有 Planned 状态，按日期+时间排序） */
-  const pendingTasks = useMemo(
-    () =>
-      items
-        .filter((i) => i.status === 'Planned')
-        .sort((a, b) => `${a.date} ${a.time ?? ''}`.localeCompare(`${b.date} ${b.time ?? ''}`)),
-    [items]
-  );
-
   return (
     <div className="space-y-6">
-      {/* 平台进度条（紧凑） */}
-      <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
-        <div className="flex items-center justify-between mb-4">
-          <h3 className="font-bold text-slate-900 flex items-center gap-2 text-sm">
-            <Target size={16} className="text-rose-500" />
-            本周目标进度
-          </h3>
-          <span className="text-xs text-slate-400 font-medium">
-            已发布 {totalPublished}/{totalTarget} 条
-          </span>
-        </div>
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-          {progress.map((plan) => {
-            const pct = Math.min(100, (plan.publishedCount / plan.weeklyTarget) * 100);
-            return (
-              <div key={plan.platform} className="space-y-2">
-                <div className="flex justify-between items-center">
-                  <div className="flex items-center gap-2">
-                    <PlatformIcon platform={plan.platform} />
-                    <span className="text-xs font-bold text-slate-900">
-                      {PLATFORM_LABEL[plan.platform]}
-                    </span>
-                  </div>
-                  <div className="flex items-center gap-1.5">
-                    <button
-                      onClick={() =>
-                        onUpdatePlan(plan.platform, {
-                          weeklyTarget: Math.max(1, plan.weeklyTarget - 1),
-                        })
-                      }
-                      className="w-4 h-4 flex items-center justify-center rounded border border-slate-200 text-slate-400 hover:text-slate-700 hover:border-slate-300"
-                    >
-                      <span className="text-[10px]">-</span>
-                    </button>
-                    <span
-                      className={`text-xs font-bold ${
-                        plan.publishedCount >= plan.weeklyTarget ? 'text-emerald-600' : 'text-slate-500'
-                      }`}
-                    >
-                      {plan.publishedCount}/{plan.weeklyTarget}
-                    </span>
-                    <button
-                      onClick={() =>
-                        onUpdatePlan(plan.platform, { weeklyTarget: plan.weeklyTarget + 1 })
-                      }
-                      className="w-4 h-4 flex items-center justify-center rounded border border-slate-200 text-slate-400 hover:text-slate-700 hover:border-slate-300"
-                    >
-                      <span className="text-[10px]">+</span>
-                    </button>
-                  </div>
-                </div>
-                <div className="h-1.5 bg-slate-100 rounded-full overflow-hidden">
-                  <motion.div
-                    animate={{ width: `${pct}%` }}
-                    transition={{ duration: 0.5 }}
-                    className={`h-full ${plan.publishedCount >= plan.weeklyTarget ? 'bg-emerald-500' : 'bg-blue-500'}`}
-                  />
-                </div>
-              </div>
-            );
-          })}
-        </div>
-      </div>
-
       {/* 日历 */}
       <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm">
         <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 mb-6">
@@ -194,6 +260,20 @@ export default function OpsCalendar({
             <div>
               <h3 className="font-bold text-slate-900">运营日历</h3>
               <p className="text-xs text-slate-500">{periodLabel} · 点击卡片编辑</p>
+              <div className="flex items-center gap-3 mt-1 text-[10px] font-medium">
+                <span className="flex items-center gap-1 text-emerald-600">
+                  <CheckCircle2 size={10} />
+                  已完成
+                </span>
+                <span className="flex items-center gap-1 text-blue-600">
+                  <Circle size={10} />
+                  待办
+                </span>
+                <span className="flex items-center gap-1 text-rose-500">
+                  <AlertCircle size={10} />
+                  已过期
+                </span>
+              </div>
             </div>
           </div>
           <div className="flex items-center gap-3">
@@ -241,16 +321,17 @@ export default function OpsCalendar({
         {view === 'day' ? (
           <div className="space-y-2">
             {(dayItemsMap.get(anchorStr) ?? []).map((item) => {
-              const overdue = item.status === 'Planned' && item.date < today;
+              const state = execStateOf(item, today);
               const hasContent = !!(item.content && item.content.trim());
+              const ticket = ticketMap.get(item.id);
               return (
                 <motion.div
                   key={item.id}
                   whileHover={{ x: 2 }}
                   className={`flex items-center gap-4 p-4 rounded-xl border transition-all ${
-                    item.status === 'Published'
+                    state === 'done'
                       ? 'bg-emerald-50/60 border-emerald-200'
-                      : overdue
+                      : state === 'overdue'
                         ? 'bg-rose-50/60 border-rose-200'
                         : hasContent
                           ? 'bg-violet-50/60 border-violet-200'
@@ -260,32 +341,32 @@ export default function OpsCalendar({
                   <PlatformIcon platform={item.platform} />
 
                   <div className="flex-1 min-w-0">
-                    <p className="text-sm font-bold text-slate-800 truncate">{item.title}</p>
+                    <div className="flex items-center gap-1.5">
+                      {state === 'done' && (
+                        <CheckCircle2 size={13} className="text-emerald-500 shrink-0" />
+                      )}
+                      <p
+                        className={`text-sm font-bold truncate ${
+                          state === 'done' ? 'text-slate-500' : 'text-slate-800'
+                        }`}
+                      >
+                        {item.title}
+                      </p>
+                    </div>
                     <div className="flex items-center flex-wrap gap-2.5 mt-1 text-[11px] text-slate-500">
                       <span className="flex items-center gap-1">
                         <Clock size={11} />
                         {item.time || '待定'}
                       </span>
                       <span>{getContentKind(item) === 'video' ? '短视频' : '图文'}</span>
-                      {item.status === 'Published' ? (
-                        <span className="px-1.5 py-0.5 bg-emerald-100 text-emerald-700 font-bold rounded">
-                          已发布
-                        </span>
-                      ) : overdue ? (
-                        <span className="px-1.5 py-0.5 bg-rose-100 text-rose-600 font-bold rounded">
-                          已逾期
-                        </span>
-                      ) : (
-                        <span className="px-1.5 py-0.5 bg-blue-100 text-blue-700 font-bold rounded">
-                          待发布
-                        </span>
-                      )}
+                      <ExecBadge state={state} />
                       {hasContent && item.status !== 'Published' && (
                         <span className="px-1.5 py-0.5 bg-violet-100 text-violet-600 font-bold rounded flex items-center gap-0.5">
                           <Sparkles size={9} />
                           内容已就绪
                         </span>
                       )}
+                      <TicketBadge ticket={ticket} />
                       {item.status === 'Published' && (
                         <span className="text-slate-400">
                           曝光 {item.exposure ?? 0} · 点击 {item.clicks ?? 0} · 留资 {item.leadsCaptured ?? 0}
@@ -331,6 +412,12 @@ export default function OpsCalendar({
                         >
                           <Edit3 size={14} />
                         </button>
+                        <TicketAction
+                          item={item}
+                          ticket={ticket}
+                          onAdvance={onAdvanceTicket}
+                          onCreate={onCreateTicket}
+                        />
                         <button
                           onClick={() => onExecute(item)}
                           className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-sm font-bold transition-all shadow-sm ${
@@ -409,7 +496,8 @@ export default function OpsCalendar({
 
                 <div className="p-1.5 flex-1 space-y-1.5">
                   {dayItem.map((item) => {
-                    const overdue = item.status === 'Planned' && isPast && !dimmed;
+                    const state = execStateOf(item, today);
+                    const ticket = ticketMap.get(item.id);
                     return (
                       <motion.div
                         key={item.id}
@@ -420,45 +508,34 @@ export default function OpsCalendar({
                             : onSchedule(item.date, item)
                         }
                         className={`group relative p-1.5 rounded-lg border shadow-sm cursor-pointer ${
-                          item.status === 'Published'
+                          state === 'done'
                             ? 'bg-emerald-50/50 border-emerald-100'
-                            : overdue
+                            : state === 'overdue'
                               ? 'bg-rose-50/50 border-rose-200'
                               : 'bg-white border-dashed border-blue-200'
                         }`}
                       >
                         <div className="flex items-center justify-between mb-0.5">
                           <PlatformIcon platform={item.platform} />
-                          {item.status === 'Published' ? (
-                            <span className="text-[8px] px-1 py-0.5 bg-emerald-100 text-emerald-700 rounded font-bold">
-                              已发
-                            </span>
-                          ) : overdue ? (
-                            <span className="text-[8px] px-1 py-0.5 bg-rose-100 text-rose-700 rounded font-bold">
-                              逾期
-                            </span>
-                          ) : (
-                            <span className="text-[8px] px-1 py-0.5 bg-blue-100 text-blue-700 rounded font-bold">
-                              待发
-                            </span>
-                          )}
+                          <ExecBadge state={state} compact />
                         </div>
                         <p
                           className={`text-[10px] font-bold line-clamp-2 leading-relaxed ${
-                            item.status === 'Published'
+                            state === 'done'
                               ? 'text-emerald-900'
-                              : overdue
+                              : state === 'overdue'
                                 ? 'text-rose-900'
                                 : 'text-slate-800'
                           }`}
                         >
                           {item.title}
                         </p>
-                        <div className="mt-1 flex items-center justify-between">
+                        <div className="mt-1 flex items-center justify-between gap-1">
                           <div className="flex items-center gap-1 text-slate-400">
                             <Clock size={9} />
                             <span className="text-[8px]">{item.time || '待定'}</span>
                           </div>
+                          <TicketBadge ticket={ticket} compact />
                           {item.content ? (
                             <span className="text-[8px] px-1 py-0.5 bg-violet-100 text-violet-700 rounded font-bold">
                               内容就绪
@@ -549,86 +626,47 @@ export default function OpsCalendar({
         )}
       </div>
 
-      {/* 待执行任务面板 —— 让用户一眼看到要做什么 */}
-      {pendingTasks.length > 0 && (
-        <div className="bg-gradient-to-r from-blue-50 to-violet-50 p-5 rounded-2xl border border-blue-100 shadow-sm">
-          <div className="flex items-center justify-between mb-4">
+      {/* 今日工单 —— 运营计划生成的待办，这里就是当天要完成的动作清单 */}
+      {dueTickets.length > 0 && (
+        <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+          <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between gap-3 flex-wrap">
             <h3 className="font-bold text-slate-900 flex items-center gap-2 text-sm">
-              <ListTodo size={16} className="text-blue-600" />
-              待执行任务队列
-              <span className="px-1.5 py-0.5 bg-blue-600 text-white text-[10px] font-bold rounded">
-                {pendingTasks.length}
+              <BellRing size={16} className="text-amber-500" />
+              今日要完成的工单
+              <span className="px-1.5 py-0.5 bg-amber-500 text-white text-[10px] font-bold rounded">
+                {dueTickets.length}
               </span>
             </h3>
-            <p className="text-xs text-slate-500">点击"执行"按钮 → AI 生成内容并完成发布</p>
+            <p className="text-[11px] text-slate-400">
+              完成后排期自动标记为已发布，效果数据录入后反哺下一轮 AI 规划
+            </p>
           </div>
-
-          <div className="grid gap-2">
-            {pendingTasks.map((task) => {
-              const overdue = task.date < today;
-              const hasContent = !!(task.content && task.content.trim());
+          <div className="divide-y divide-slate-50">
+            {dueTickets.map((t) => {
+              const item = t.opsScheduleId ? scheduleById.get(t.opsScheduleId) ?? null : null;
+              const overdue = !!t.dueDate && t.dueDate < today;
               return (
-                <motion.div
-                  key={task.id}
-                  whileHover={{ x: 2 }}
-                  className={`flex items-center gap-3 p-3 rounded-xl border transition-all ${
-                    overdue
-                      ? 'bg-rose-50/60 border-rose-200'
-                      : hasContent
-                        ? 'bg-violet-50/60 border-violet-200'
-                        : 'bg-white border-slate-200 hover:border-blue-300'
-                  }`}
-                >
-                  <PlatformIcon platform={task.platform} />
-
+                <div key={t.id} className="px-5 py-3 flex items-center gap-3">
+                  <PlatformIcon platform={item?.platform ?? 'TikTok'} />
                   <div className="flex-1 min-w-0">
-                    <p className="text-sm font-bold text-slate-800 truncate">{task.title}</p>
-                    <div className="flex items-center gap-3 mt-1 text-[11px] text-slate-500">
-                      <span className="flex items-center gap-1">
-                        <Clock size={11} />
-                        {task.date.slice(5)} {task.time || '待定'}
+                    <p className="text-sm font-medium text-slate-800 truncate">{t.customerName}</p>
+                    <div className="flex items-center flex-wrap gap-2 mt-1">
+                      <TicketBadge ticket={t} compact />
+                      <span className="text-[11px] text-slate-400">
+                        {t.opsStage === 'DataCollect' ? '回收发布数据' : '完成内容创作与发布'}
                       </span>
-                      <span>{getContentKind(task) === 'video' ? '短视频' : '图文'}</span>
-                      {overdue && (
-                        <span className="px-1.5 py-0.5 bg-rose-100 text-rose-600 font-bold rounded">
-                          已逾期
-                        </span>
-                      )}
-                      {hasContent && (
-                        <span className="px-1.5 py-0.5 bg-violet-100 text-violet-600 font-bold rounded flex items-center gap-0.5">
-                          <Sparkles size={9} />
-                          内容已就绪
-                        </span>
-                      )}
-                      {!hasContent && (
-                        <span className="px-1.5 py-0.5 bg-amber-100 text-amber-600 font-bold rounded">
-                          待开发内容
-                        </span>
-                      )}
+                      <span className={`text-[11px] ${overdue ? 'text-rose-500 font-bold' : 'text-slate-400'}`}>
+                        {overdue ? `已逾期（${t.dueDate}）` : `截止 ${t.dueDate}`}
+                      </span>
                     </div>
                   </div>
-
-                  <div className="flex items-center gap-2 shrink-0">
-                    <button
-                      onClick={() => onSchedule(task.date, task)}
-                      className="p-2 rounded-lg border border-slate-200 text-slate-400 hover:text-slate-700 hover:bg-slate-50 transition-all"
-                      title="编辑排期"
-                    >
-                      <Edit3 size={14} />
-                    </button>
-                    <button
-                      onClick={() => onExecute(task)}
-                      className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-sm font-bold transition-all shadow-sm ${
-                        hasContent
-                          ? 'bg-violet-600 text-white hover:bg-violet-700 shadow-violet-500/20'
-                          : 'bg-blue-600 text-white hover:bg-blue-700 shadow-blue-500/20'
-                      }`}
-                    >
-                      <Play size={13} />
-                      {hasContent ? '完成发布' : '执行 / 开发内容'}
-                    </button>
-                  </div>
-                </motion.div>
+                  <TicketAction
+                    item={item}
+                    ticket={t}
+                    onAdvance={onAdvanceTicket}
+                    onCreate={onCreateTicket}
+                  />
+                </div>
               );
             })}
           </div>

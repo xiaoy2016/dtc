@@ -3,6 +3,7 @@ import { Check, Clock, X } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import type { ContentPlatform, ContentType, ScheduleItem } from '../../../types';
 import { addDays, todayStr } from '@/store/online-ops';
+import { WEEKDAY_LABELS } from '@/lib/utils';
 
 interface ScheduleModalProps {
   open: boolean;
@@ -54,12 +55,11 @@ export default function ScheduleModal({
   /** 日期范围：从前 3 天到后 14 天，覆盖月视图需求 */
   const dateOptions = useMemo(() => {
     const today = todayStr();
-    const WEEKDAYS = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
     const options: { date: string; day: string; isPast: boolean }[] = [];
     for (let i = -3; i <= 14; i++) {
       const d = addDays(today, i);
       const dayIdx = new Date(`${d}T00:00:00`).getDay();
-      options.push({ date: d, day: WEEKDAYS[dayIdx], isPast: d < today });
+      options.push({ date: d, day: WEEKDAY_LABELS[dayIdx], isPast: d < today });
     }
     return options;
   }, []);

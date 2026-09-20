@@ -12,8 +12,8 @@ export type CaptureStatus =
   | 'analyzed' // 分析完成
   | 'error';
 
-/** 输入渠道：截图走本地 OCR；文本渠道跳过 OCR 直接分析 */
-export type CaptureChannel = 'screenshot' | 'text';
+/** 输入渠道：截图走本地 OCR；文本渠道跳过 OCR 直接分析；AI 挖掘渠道直接生成 B 端线索 */
+export type CaptureChannel = 'screenshot' | 'text' | 'ai-mine';
 
 /** 内容来源平台 */
 export type SourcePlatform =
@@ -121,6 +121,7 @@ export const useCaptureStore = create<CaptureState>()(
       add: (item) => {
         const id = uid('cap');
         const isText = item.channel === 'text';
+        const isMine = item.channel === 'ai-mine';
         const text = item.text ?? '';
         set((s) => ({
           items: [
@@ -130,10 +131,10 @@ export const useCaptureStore = create<CaptureState>()(
               channel: item.channel,
               platform: item.platform,
               imageBase64: item.imageBase64 ?? '',
-              // 文本渠道直接把原文作为待分析内容，状态置为“文本就绪”
-              ocrText: isText ? text : undefined,
+              // 文本渠道直接把原文作为待分析内容；AI 挖掘渠道无需 OCR 文本
+              ocrText: isText ? text : isMine ? (text || undefined) : undefined,
               ocrLineCount: isText ? (text ? text.split('\n').length : 0) : undefined,
-              // 截图渠道待 OCR；文本渠道跳过 OCR，直接待 AI 分析
+              // 截图渠道待 OCR；文本渠道跳过 OCR 待 AI 分析；AI 挖掘渠道待挖掘
               status: (isText ? 'ocr-done' : 'pending') as CaptureStatus,
               leads: [],
               createdAt: new Date().toISOString(),
@@ -169,7 +170,8 @@ export const useCaptureStore = create<CaptureState>()(
           );
           if (!fresh.length) return s;
           added = fresh.length;
-          const leadSource = PLATFORM_TO_LEAD_SOURCE[cap.platform] ?? 'SystemCaptured';
+          const leadSource =
+            cap.channel === 'ai-mine' ? 'AiMined' : (PLATFORM_TO_LEAD_SOURCE[cap.platform] ?? 'SystemCaptured');
           const poolAdds: PoolLead[] = fresh.map((l) => ({
             id: uid('pl'),
             name: l.authorName,

@@ -22,7 +22,7 @@ interface ChannelAccountsState {
   load: () => Promise<void>;
   save: (input: ChannelAccountInput) => Promise<void>;
   remove: (id: string) => Promise<void>;
-  test: (id: string) => Promise<{ ok: boolean; message: string }>;
+  test: (id: string) => Promise<{ ok: boolean; message: string; browserOpened?: boolean; currentUrl?: string }>;
 }
 
 export const useChannelAccountsStore = create<ChannelAccountsState>((set, get) => ({
@@ -57,7 +57,8 @@ export const useChannelAccountsStore = create<ChannelAccountsState>((set, get) =
   },
 
   test: async (id) => {
-    const result = await bridge.channel.testConnection(id);
+    // 统一登录测试入口：api 模式实调凭证，semi-auto 弹 BrowserView 轮询
+    const result = await bridge.channel.testLogin(id);
     await get().load(); // 状态可能被主进程更新（connected/expired）
     return result;
   },

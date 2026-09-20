@@ -20,7 +20,7 @@ export default function ArticleComposer({
   generating,
   onGenerate,
 }: ArticleComposerProps) {
-  const configured = useSettingsStore((s) => Boolean(s.settings.apiKey));
+  const configured = useSettingsStore((s) => Boolean(s.settings.apiKeyConfigured));
   const bodyWords = wordCount(draft.body);
 
   return (

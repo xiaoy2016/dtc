@@ -1,6 +1,6 @@
 import { LucideIcon } from 'lucide-react';
 
-export type LeadStatus = 'Following' | 'Valid' | 'Invalid' | 'Appointed';
+export type LeadStatus = 'Following' | 'Valid' | 'Invalid' | 'Appointed' | 'Converted';
 export type LeadSource =
   | 'HQ_Recommended'
   | 'ShortVideo'       // 抖音/快手等短视频
@@ -11,10 +11,10 @@ export type LeadSource =
   | 'Store'
   | 'Referral'
   | 'SystemCaptured'
-  | 'ManualEntry';
+  | 'ManualEntry'
+  | 'AiMined';         // AI 挖掘线索（主要面向 B 端客户）
 export type LeadGrade = 'A' | 'B' | 'C';
 export type CustomerSegment = 'Premium' | 'Standard' | 'Potential';
-export type ContractStatus = 'Quoted' | 'Signed' | 'Paid' | 'Completed';
 
 export type ContentPlatform = 'TikTok' | 'WeChatChannels' | 'OfficialAccount';
 export type ContentType = 'Video' | 'Article' | 'Campaign';
@@ -31,7 +31,7 @@ export type TicketType =
   | 'OperationalExecution';   // 运营执行
 
 export type TicketStatus = 
-  | 'Pending'       // 待处理（刚派单）
+  | 'Pending'       // 待处理（刚创建）
   | 'InProgress'    // 处理中
   | 'ToBeAppointed' // 待预约（跟进完成，等待客户确认时间）
   | 'Appointed'     // 已预约
@@ -225,17 +225,6 @@ export interface Customer {
   totalSpent: number;
   lastOrderDate: string;
   referralCount: number;
-}
-
-export interface Contract {
-  id: string;
-  leadId: string;
-  customerName: string;
-  amount: number;
-  status: ContractStatus;
-  items: string[];
-  cdsDeliveryId?: string;
-  createdAt: string;
 }
 
 export interface ScheduleItem {

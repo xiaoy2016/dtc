@@ -1,9 +1,33 @@
 /**
  * 公众号适配器（L1 官方直投）
  *
- * 链路：AppID/AppSecret → access_token → 草稿箱(draft/add) → 发布(freepublish/submit)
- * 发布为异步审核，submit 后短轮询 freepublish/get 拿文章链接。
- * 依赖账号存储的 token 缓存，避免频繁刷新触发平台限流。
+ * ─── 账号获取方式 ───
+ * 1. 注册微信公众号：
+ *    - 访问 https://mp.weixin.qq.com/ → 「立即注册」
+ *    - 订阅号（个人/企业）：每日可推送 1 次，适合高频内容运营
+ *    - 服务号（需企业资质）：每周推送 4 次，但可挂载菜单、消息模板等高级能力
+ *    ⚠️ 建议注册「订阅号」（无企业资质也能注册，满足日常营销推文需求）
+ *
+ * 2. 获取 API 凭证（AppID / AppSecret）：
+ *    - 登录 https://mp.weixin.qq.com/
+ *    - 左侧菜单「设置与开发」→「基本配置」
+ *    - 开发者 ID(AppID)：直接复制
+ *    - 开发者密码(AppSecret)：点击「重置」→ 扫码确认 → 复制保存（仅显示一次）
+ *
+ * 3. 配置 IP 白名单（重要，否则 API 调用会被微信拦截）：
+ *    - 同样在「基本配置」→「IP 白名单」→ 填入运行本系统的服务器出口 IP
+ *
+ * ─── 资质要求 ───
+ * - 订阅号：个人/企业均可注册，需微信实名认证
+ * - 服务号：必须企业营业执照 + 对公账户验证，审核约 3-7 工作日
+ * - API 调用频率限制：access_token 2000 次/天，建议走本系统缓存机制
+ * - 内容审核：公众号是微信风控最严的平台，禁营销违规词、禁夸大宣传、禁诱导关注
+ *
+ * ─── 技术链路 ───
+ * 官方完整 API 支持，当前已实现全自动直投：
+ *   AppID/AppSecret → access_token → 草稿箱(draft/add) → 发布(freepublish/submit)
+ *   发布为异步审核，submit 后短轮询 freepublish/get 拿文章链接。
+ *   依赖账号存储的 token 缓存，避免频繁刷新触发平台限流。
  */
 import type {
   ChannelPublishPayload,
@@ -276,6 +300,11 @@ export const wechatOaAdapter: ChannelAdapter = {
         '粘贴标题、摘要与正文',
         '发布后复制文章链接回填',
       ],
+    },
+    // API 渠道可选浏览器登录（mp.weixin.qq.com 扫码登录 → Cookie 持久化）
+    loginUrl: 'https://mp.weixin.qq.com/',
+    loginSuccess: {
+      urlPattern: 'mp.weixin.qq.com/cgi-bin/home',
     },
   },
   modes: () => ['api', 'semi-auto'],

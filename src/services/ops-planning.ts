@@ -192,7 +192,7 @@ export function planToScheduleItems(plan: OpsPlan): Omit<ScheduleItem, 'id'>[] {
   }
 
   allTopics.forEach((entry, idx) => {
-    // 单日规划全部落在同一天；多日规划轮询分配
+    // 单日规划全部落在同一天；多日规划按天依次铺开
     const dayOffset = spanDays === 1 ? 0 : idx % spanDays;
     // 公众号默认为图文，其余平台默认为短视频
     const contentType = entry.platform === 'OfficialAccount' ? 'Article' as const : 'Video' as const;

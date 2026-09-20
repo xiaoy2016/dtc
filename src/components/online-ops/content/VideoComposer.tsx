@@ -24,7 +24,7 @@ export default function VideoComposer({
   generating,
   onGenerate,
 }: VideoComposerProps) {
-  const configured = useSettingsStore((s) => Boolean(s.settings.apiKey));
+  const configured = useSettingsStore((s) => Boolean(s.settings.apiKeyConfigured));
 
   const updateShot = (id: string, patch: Partial<VideoShot>) =>
     onChange({

@@ -11,8 +11,25 @@ import {
 } from 'lucide-react';
 import { PlatformIcon } from './Common';
 import { motion } from 'motion/react';
-import { MOCK_INSPIRATIONS } from '../../constants';
 import type { ContentPlatform, ScheduleItem } from '../../types';
+
+/** 灵感条目结构（接入全网实时爆款后由接口返回） */
+interface InspirationItem {
+  id: string;
+  title: string;
+  platform: ContentPlatform;
+  category: string;
+  tags: string[];
+  thumbnail: string;
+  likes: number;
+}
+
+/**
+ * 灵感库数据源。
+ * 原先是 src/constants.ts 里写死的示例数据（编造的点赞数 + picsum 占位图），
+ * 按「禁止编造数据冒充真实数据」移除；接入真实数据源前保持空态并给出引导。
+ */
+const INSPIRATIONS: InspirationItem[] = [];
 import { useSettingsStore } from '@/store/settings';
 import { chatText } from '@/services/llm';
 import { extractJson } from '@/lib/utils';
@@ -38,7 +55,7 @@ export default function ContentWorkshop({ onSchedule, items = [], onExecute, onP
   const [generating, setGenerating] = useState(false);
   const [aiResults, setAiResults] = useState<string[]>([]);
   const [searchKeyword, setSearchKeyword] = useState('');
-  const configured = useSettingsStore((s) => Boolean(s.settings.apiKey));
+  const configured = useSettingsStore((s) => Boolean(s.settings.apiKeyConfigured));
 
   const categories = [
     { id: 'All', label: '全部' },
@@ -50,7 +67,7 @@ export default function ContentWorkshop({ onSchedule, items = [], onExecute, onP
 
   const filteredInspirations = useMemo(() => {
     const kw = searchKeyword.trim().toLowerCase();
-    return MOCK_INSPIRATIONS.filter((item) => {
+    return INSPIRATIONS.filter((item) => {
       const matchCategory = filter === 'All' || item.category === filter;
       const matchKeyword = !kw || item.title.toLowerCase().includes(kw) || item.tags.some((t) => t.toLowerCase().includes(kw));
       return matchCategory && matchKeyword;
@@ -195,7 +212,7 @@ export default function ContentWorkshop({ onSchedule, items = [], onExecute, onP
             </div>
             <div>
               <h3 className="font-bold text-slate-900">爆款灵感库</h3>
-              <p className="text-xs text-slate-500">示例数据 · 后续接入全网实时爆款</p>
+              <p className="text-xs text-slate-500">暂未接入实时数据源 · 可用下方 AI 生成选题</p>
             </div>
           </div>
           <div className="relative w-full sm:w-64">
@@ -227,6 +244,13 @@ export default function ContentWorkshop({ onSchedule, items = [], onExecute, onP
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
+          {filteredInspirations.length === 0 && (
+            <div className="col-span-full py-10 text-center">
+              <Lightbulb size={28} className="mx-auto text-slate-300 mb-3" />
+              <p className="text-sm font-bold text-slate-500">灵感库暂未接入数据源</p>
+              <p className="text-xs text-slate-400 mt-1">可先用「AI 生成选题」获取选题建议</p>
+            </div>
+          )}
           {filteredInspirations.map((item) => (
             <motion.div
               key={item.id}

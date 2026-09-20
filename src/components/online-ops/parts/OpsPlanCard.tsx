@@ -1,5 +1,5 @@
 import { motion } from 'motion/react';
-import { Sparkles, CheckCircle2, CalendarPlus, Target } from 'lucide-react';
+import { Sparkles, CheckCircle2, CalendarPlus, Target, Loader2, ListChecks } from 'lucide-react';
 import type { OpsPlan } from '../../../types';
 import { PlatformIcon } from '../Common';
 import { PLATFORM_LABEL, CATEGORY_COLORS } from '../shared-constants';
@@ -10,9 +10,11 @@ interface OpsPlanCardProps {
   onSchedule: (platform: OpsPlan['platformPlans'][0]['platform'], title: string) => void;
   /** 嵌入弹窗模式：去掉外层卡片边框 */
   embedded?: boolean;
+  /** 正在写入排期并生成工单 */
+  applying?: boolean;
 }
 
-export default function OpsPlanCard({ plan, onApply, onSchedule, embedded }: OpsPlanCardProps) {
+export default function OpsPlanCard({ plan, onApply, onSchedule, embedded, applying }: OpsPlanCardProps) {
   const totalTopics = plan.platformPlans.reduce((n, p) => n + p.topics.length, 0);
 
   return (
@@ -50,10 +52,11 @@ export default function OpsPlanCard({ plan, onApply, onSchedule, embedded }: Ops
         </div>
         <button
           onClick={onApply}
-          className="inline-flex items-center gap-2 px-4 h-9 rounded-lg text-sm font-bold bg-violet-600 text-white hover:bg-violet-700 transition-colors"
+          disabled={applying}
+          className="inline-flex items-center gap-2 px-4 h-9 rounded-lg text-sm font-bold bg-violet-600 text-white hover:bg-violet-700 disabled:opacity-60 disabled:cursor-not-allowed transition-colors"
         >
-          <CalendarPlus size={14} />
-          一键写入日历
+          {applying ? <Loader2 size={14} className="animate-spin" /> : <CalendarPlus size={14} />}
+          {applying ? '正在生成工单…' : '写入日历并生成工单'}
         </button>
       </div>
 
@@ -130,8 +133,8 @@ export default function OpsPlanCard({ plan, onApply, onSchedule, embedded }: Ops
         ))}
 
         <div className="flex items-center gap-2 pt-2 text-[11px] text-slate-400">
-          <CheckCircle2 size={12} className="text-emerald-500" />
-          点击「一键写入日历」将所有选题自动创建为排期草稿
+          <ListChecks size={12} className="text-violet-500" />
+          一键写入：选题进入运营日历，并生成待办工单（今日到期工单会推送消息提醒）
         </div>
       </div>
     </motion.div>

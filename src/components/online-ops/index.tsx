@@ -1,8 +1,12 @@
 import { useState, useCallback, useEffect } from 'react';
-import { Calendar as CalendarIcon, Lightbulb, BarChart3, Plus, Sparkles, Rocket, Database, CircleDot, Wand2 } from 'lucide-react';
+import { Calendar as CalendarIcon, Lightbulb, BarChart3, Plus, Sparkles, Rocket, Database, CircleDot, Wand2, ListChecks } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import type { ContentPlatform, ScheduleItem, CalendarViewMode } from '../../types';
 import { useOnlineOpsStore, todayStr, selectWeekItems } from '@/store/online-ops';
+import { useOpsTicketsStore, useOpsTickets, selectTodayTickets } from '@/store/ops-tickets';
+import { useNotificationsStore } from '@/store/notifications';
+import type { TicketRecord, TicketStatus } from '@/store/tickets';
+import { nextTicketStatuses } from '../../../electron/shared/ticket-flow';
 import { useSettingsStore } from '@/store/settings';
 import { toast } from '@/components/ui/Toast';
 import OpsCalendar from './OpsCalendar';
@@ -46,15 +50,74 @@ export default function OnlineOps({
   }, [loaded, loadFromDb]);
 
   const items = useOnlineOpsStore((s) => s.items);
-  const plans = useOnlineOpsStore((s) => s.plans);
   const ticketLogs = useOnlineOpsStore((s) => s.ticketLogs);
   const addItem = useOnlineOpsStore((s) => s.addItem);
   const updateItem = useOnlineOpsStore((s) => s.updateItem);
   const removeItem = useOnlineOpsStore((s) => s.removeItem);
   const togglePublished = useOnlineOpsStore((s) => s.togglePublished);
   const logTicket = useOnlineOpsStore((s) => s.logTicket);
-  const updatePlan = useOnlineOpsStore((s) => s.updatePlan);
-  const aiConfigured = useSettingsStore((s) => Boolean(s.settings.apiKey));
+  const aiConfigured = useSettingsStore((s) => Boolean(s.settings.apiKeyConfigured));
+
+  /* ---------- 运营工单（按运营计划生成 → 按完成状态推进） ---------- */
+  const opsTickets = useOpsTickets();
+  const loadOpsTickets = useOpsTicketsStore((s) => s.load);
+  const advanceOpsTicket = useOpsTicketsStore((s) => s.advance);
+  const createOpsTicket = useOpsTicketsStore((s) => s.createFor);
+  const pushNotification = useNotificationsStore((s) => s.push);
+  const syncNotifications = useNotificationsStore((s) => s.syncFromTickets);
+
+  useEffect(() => {
+    void loadOpsTickets();
+  }, [loadOpsTickets]);
+
+  /** 推进工单状态：待处理 → 进行中 → 已完成；完成后同步排期为已发布 */
+  const handleAdvanceTicket = useCallback(
+    async (item: ScheduleItem | null, ticket: TicketRecord) => {
+      // 下一步状态由状态机定义给出，避免这里再写一份流转规则
+      const next: TicketStatus =
+        nextTicketStatuses(ticket.type, ticket.status).find((s) => s !== 'Terminated') ??
+        'Completed';
+      try {
+        await advanceOpsTicket(ticket.id, next, '我');
+
+        if (next === 'Completed' && ticket.opsStage === 'Publish' && item) {
+          updateItem(item.id, { status: 'Published', publishedAt: new Date().toISOString() });
+          pushNotification({
+            dedupeKey: `done:${ticket.id}`,
+            kind: 'workflow',
+            title: '工单已完成 · 排期已发布',
+            body: `${ticket.customerName} 已完成，效果数据可在「数据复盘」录入`,
+            ticketId: ticket.id,
+            target: 'marketing',
+          });
+          toast.success('工单已完成，排期同步为已发布');
+        } else {
+          toast.success(next === 'Completed' ? '工单已完成' : '工单已开始处理');
+        }
+      } catch (e) {
+        toast.error(`工单推进失败：${(e as Error).message}`);
+      }
+    },
+    [advanceOpsTicket, updateItem, pushNotification]
+  );
+
+  /** 为单条排期补建工单（手动添加的排期也纳入待办） */
+  const handleCreateTicket = useCallback(
+    async (item: ScheduleItem) => {
+      try {
+        const result = await createOpsTicket([item]);
+        if (result.created.length) {
+          syncNotifications(result.created, todayStr());
+          toast.success('已生成待办工单，到期日与排期日期一致');
+        } else {
+          toast.info('该排期已有未完成工单，无需重复建单');
+        }
+      } catch (e) {
+        toast.error(`生成工单失败：${(e as Error).message}`);
+      }
+    },
+    [createOpsTicket, syncNotifications]
+  );
 
   const [modal, setModal] = useState<{
     open: boolean;
@@ -227,6 +290,7 @@ export default function OnlineOps({
 
   /* ---------- 工作流进度统计 ---------- */
   const weekItems = selectWeekItems(items);
+  const todayTickets = selectTodayTickets(opsTickets, todayStr());
   const plannedCount = weekItems.filter((i) => i.status === 'Planned').length;
   const publishedCount = weekItems.filter((i) => i.status === 'Published').length;
   const withContentCount = weekItems.filter((i) => i.content && i.content.trim()).length;
@@ -333,6 +397,11 @@ export default function OnlineOps({
                 <span className="text-slate-400">内容就绪</span>
                 <span className="font-bold text-violet-400">{withContentCount}</span>
               </div>
+              <div className="flex items-center gap-1.5 text-xs">
+                <ListChecks size={12} className="text-amber-400" />
+                <span className="text-slate-400">今日工单</span>
+                <span className="font-bold text-amber-400">{todayTickets.length}</span>
+              </div>
             </div>
           </div>
 
@@ -387,13 +456,11 @@ export default function OnlineOps({
           {activeTab === 'calendar' && (
             <OpsCalendar
               items={items}
-              plans={plans}
               today={todayStr()}
               view={calendarView}
               navOffset={calendarNavOffset}
               onViewChange={setCalendarView}
               onNavOffsetChange={setCalendarNavOffset}
-              onUpdatePlan={updatePlan}
               onSchedule={(date, item) => openModal(date, item)}
               onExecute={handleExecute}
               onDelete={(id) => {
@@ -402,6 +469,9 @@ export default function OnlineOps({
               }}
               onToggleStatus={handleToggle}
               ticketLogs={ticketLogs}
+              opsTickets={opsTickets}
+              onAdvanceTicket={(item, ticket) => void handleAdvanceTicket(item, ticket)}
+              onCreateTicket={(item) => void handleCreateTicket(item)}
             />
           )}
 

@@ -1,30 +1,63 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { AppShell } from '@/components/layout/AppShell';
 import TabNav from '@/components/TabNav';
 import { ToastHost } from '@/components/ui/Toast';
 import { ErrorBoundary } from '@/components/ui/ErrorBoundary';
 import Dashboard from '@/components/Dashboard';
-import LeadManagement from '@/components/LeadManagement';
+import LeadManagement from '@/components/lead-management';
 import LTCManagement from '@/components/LTCManagement';
 import OnlineOps from '@/components/online-ops';
 import ServiceTracking from '@/components/ServiceTracking';
-import Acquisition from '@/features/acquisition';
-import ChannelConfig from '@/features/channel-config';
-import PublishCenter from '@/features/publish';
-import SettingsView from '@/features/settings';
-import IndustryWelcome from '@/features/onboarding/IndustryWelcome';
+import Acquisition from '@/components/acquisition';
+import ChannelConfig from '@/components/channel-config';
+import PublishCenter from '@/components/publish';
+import SettingsView from '@/components/settings';
+import IndustryWelcome from '@/components/onboarding/IndustryWelcome';
 import { useSettingsStore } from '@/store/settings';
+import { useOpsTicketsStore, useOpsTickets } from '@/store/ops-tickets';
+import { useNotificationsStore } from '@/store/notifications';
+import { todayStr } from '@/store/online-ops';
 
 export default function App() {
   const [activeTab, setActiveTab] = useState('dashboard');
   const industry = useSettingsStore((s) => s.settings.industry);
+
+  /* 启动即拉取运营工单，并把「今日待完成」推送到消息中心 + 系统通知 */
+  const loadOpsTickets = useOpsTicketsStore((s) => s.load);
+  const opsTickets = useOpsTickets();
+  const syncNotifications = useNotificationsStore((s) => s.syncFromTickets);
+
+  useEffect(() => {
+    void loadOpsTickets();
+  }, [loadOpsTickets]);
+
+  /* 启动即完成 API Key 的存量迁移与状态同步，保证任何页面都能拿到正确的配置态 */
+  const migrateLegacyApiKey = useSettingsStore((s) => s.migrateLegacyApiKey);
+  const loadKeyStatus = useSettingsStore((s) => s.loadKeyStatus);
+
+  useEffect(() => {
+    void (async () => {
+      await migrateLegacyApiKey();
+      await loadKeyStatus();
+    })();
+  }, [migrateLegacyApiKey, loadKeyStatus]);
+
+  useEffect(() => {
+    if (opsTickets.length) {
+      syncNotifications(opsTickets, todayStr());
+    }
+  }, [opsTickets, syncNotifications]);
 
   const renderContent = () => {
     switch (activeTab) {
       case 'dashboard':
         return <Dashboard />;
       case 'leads':
-        return <LeadManagement />;
+        return (
+          <ErrorBoundary label="线索管理">
+            <LeadManagement />
+          </ErrorBoundary>
+        );
       case 'ltc':
         return <LTCManagement />;
       case 'channel-config':

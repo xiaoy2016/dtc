@@ -3,6 +3,7 @@ import { motion } from 'motion/react';
 import { X, Loader2, Wand2, AlertCircle, RotateCw } from 'lucide-react';
 import type { ContentPlatform, OpsPlan, ScheduleItem, CalendarViewMode } from '../../../types';
 import { useOnlineOpsStore } from '@/store/online-ops';
+import { useOpsTicketsStore } from '@/store/ops-tickets';
 import { useSettingsStore } from '@/store/settings';
 import { generateOpsReview } from '@/services/ops-analysis';
 import { generateOpsPlan, planToScheduleItems } from '@/services/ops-planning';
@@ -39,12 +40,15 @@ interface AiPlanModalProps {
 export default function AiPlanModal({ open, items, planStart, planSpan, onClose, onSchedule }: AiPlanModalProps) {
   const addDraftItems = useOnlineOpsStore((s) => s.addDraftItems);
   const setOpsPlan = useOnlineOpsStore((s) => s.setOpsPlan);
-  const configured = useSettingsStore((s) => Boolean(s.settings.apiKey));
+  const createTicketsFor = useOpsTicketsStore((s) => s.createFor);
+  const configured = useSettingsStore((s) => Boolean(s.settings.apiKeyConfigured));
   const industry = useSettingsStore((s) => s.settings.industry);
 
   const [stage, setStage] = useState<Stage>('planning');
   const [plan, setPlan] = useState<OpsPlan | null>(null);
   const [error, setError] = useState('');
+  /** 正在写入排期并生成工单 */
+  const [applying, setApplying] = useState(false);
   /** 是否存在可分析的效果数据（已发布且录入过指标） */
   const hasMetrics =
     items.filter(
@@ -81,12 +85,39 @@ export default function AiPlanModal({ open, items, planStart, planSpan, onClose,
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
 
-  const handleApply = () => {
-    if (!plan) return;
-    const drafts = planToScheduleItems(plan);
-    addDraftItems(drafts);
-    toast.success(`已创建 ${drafts.length} 条排期，可在「运营日历」中查看编辑`);
-    onClose();
+  /**
+   * 应用计划：写入排期 → 按排期生成运营待办工单
+   * 工单到期日即排期日期，今日到期的会在消息中心与系统通知中提醒。
+   */
+  const handleApply = async () => {
+    if (!plan || applying) return;
+    setApplying(true);
+    try {
+      const drafts = planToScheduleItems(plan);
+      const ids = addDraftItems(drafts);
+      const scheduled = drafts.map((d, i) => ({ ...d, id: ids[i] }));
+
+      const reasonMap = new Map<string, string>();
+      for (const pp of plan.platformPlans) {
+        for (const t of pp.topics) if (t.reason) reasonMap.set(t.title, t.reason);
+      }
+
+      const result = await createTicketsFor(scheduled, {
+        theme: plan.theme,
+        reasonOf: (title) => reasonMap.get(title),
+      });
+
+      toast.success(
+        result.created.length
+          ? `已创建 ${drafts.length} 条排期，生成 ${result.created.length} 个待办工单`
+          : `已创建 ${drafts.length} 条排期（${result.skipped} 条已有未完成工单，已跳过）`
+      );
+      onClose();
+    } catch (e) {
+      toast.error(`生成工单失败：${(e as Error).message}`);
+    } finally {
+      setApplying(false);
+    }
   };
 
   if (!open) return null;
@@ -179,9 +210,10 @@ export default function AiPlanModal({ open, items, planStart, planSpan, onClose,
           {configured && stage === 'done' && plan && (
             <OpsPlanCard
               plan={plan}
-              onApply={handleApply}
+              onApply={() => void handleApply()}
               onSchedule={onSchedule}
               embedded
+              applying={applying}
             />
           )}
         </div>

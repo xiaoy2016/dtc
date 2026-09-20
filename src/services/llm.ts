@@ -40,11 +40,16 @@ export async function chat(
   const maxRetries = options.retries ?? 2;
   let lastErr: unknown = null;
 
+  // Key 未配置时给出明确引导，不发无意义的请求
+  if (!s.apiKeyConfigured) {
+    throw new Error('未配置 API Key，请前往「设置 - AI 模型服务」填写。');
+  }
+
   for (let attempt = 0; attempt <= maxRetries; attempt++) {
     try {
       return await bridge.llm.chat({
         provider: s.provider,
-        apiKey: s.apiKey,
+        // apiKey 不再由渲染层传递：明文只存在主进程加密区，由主进程注入
         model: s.model,
         baseUrl: s.baseUrl || undefined,
         messages,

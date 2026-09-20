@@ -44,8 +44,9 @@ import { getContentKind } from './content/types';
 import OpsPlanCard from './parts/OpsPlanCard';
 import { PLATFORM_LABEL, PLATFORM_COLORS } from './shared-constants';
 import { Skeleton } from '@/components/ui/primitives';
+import { formatNumber } from '@/lib/utils';
 
-const fmt = (n: number) => (n >= 10000 ? `${(n / 10000).toFixed(1)}w` : n.toLocaleString());
+const fmt = (n: number) => formatNumber(n);
 
 interface DataReviewProps {
   items: ScheduleItem[];
@@ -68,7 +69,7 @@ export default function DataReview({
   const overdue = selectOverdue(items);
   const today = todayStr();
   const weekDays = currentWeek();
-  const configured = useSettingsStore((s) => Boolean(s.settings.apiKey));
+  const configured = useSettingsStore((s) => Boolean(s.settings.apiKeyConfigured));
   const addDraftItems = useOnlineOpsStore((s) => s.addDraftItems);
   const setOpsPlan = useOnlineOpsStore((s) => s.setOpsPlan);
 

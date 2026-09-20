@@ -95,43 +95,68 @@ export function accountSave(input: ChannelAccountInput): { id: string } {
   const d = getDb();
   const now = new Date().toISOString();
 
-  // 更新：未提供的凭证字段保留旧值（掩码回显时不覆盖）
   let merged = { ...input.credentials };
+  let credsChanged = false;
   if (input.id) {
     const old = accountCredentials(input.id);
     for (const key of Object.keys(old)) {
-      if (!merged[key] || isMasked(merged[key])) merged[key] = old[key];
+      if (!merged[key] || isMasked(merged[key])) {
+        merged[key] = old[key];
+      } else if (merged[key] !== old[key]) {
+        credsChanged = true;
+      }
+    }
+    if (!credsChanged) {
+      const oldKeys = new Set(Object.keys(old));
+      const newKeys = new Set(Object.keys(merged));
+      if (oldKeys.size !== newKeys.size || [...oldKeys].some((k) => !newKeys.has(k))) {
+        credsChanged = true;
+      }
     }
   }
-  // 过滤空值
   const cleaned: Record<string, string> = {};
   for (const [k, v] of Object.entries(merged)) {
     if (v && v.trim()) cleaned[k] = v.trim();
   }
 
+  const isUpdate = !!input.id && !!accountGet(input.id);
   const id = input.id ?? newId();
-  d.prepare(`
-    INSERT INTO channel_accounts
-      (id, platform, name, mode, credentials, token_cache, status, last_checked, created_at, updated_at)
-    VALUES
-      (@id, @platform, @name, @mode, @credentials, NULL, 'unverified', NULL, @now, @now)
-    ON CONFLICT(id) DO UPDATE SET
-      platform     = excluded.platform,
-      name         = excluded.name,
-      mode         = excluded.mode,
-      credentials  = excluded.credentials,
-      token_cache  = NULL,
-      status       = 'unverified',
-      last_checked = NULL,
-      updated_at   = excluded.updated_at
-  `).run({
-    id,
-    platform: input.platform,
-    name: input.name.trim(),
-    mode: input.mode,
-    credentials: encryptCredentials(cleaned),
-    now,
-  });
+
+  if (isUpdate) {
+    d.prepare(`
+      UPDATE channel_accounts SET
+        platform     = @platform,
+        name         = @name,
+        mode         = @mode,
+        credentials  = @credentials,
+        ${credsChanged ? 'token_cache  = NULL,' : ''}
+        status       = ${credsChanged ? "'unverified'" : 'status'},
+        last_checked = ${credsChanged ? 'NULL' : 'last_checked'},
+        updated_at   = @now
+      WHERE id = @id
+    `).run({
+      id,
+      platform: input.platform,
+      name: input.name.trim(),
+      mode: input.mode,
+      credentials: encryptCredentials(cleaned),
+      now,
+    });
+  } else {
+    d.prepare(`
+      INSERT INTO channel_accounts
+        (id, platform, name, mode, credentials, token_cache, status, last_checked, created_at, updated_at)
+      VALUES
+        (@id, @platform, @name, @mode, @credentials, NULL, 'unverified', NULL, @now, @now)
+    `).run({
+      id,
+      platform: input.platform,
+      name: input.name.trim(),
+      mode: input.mode,
+      credentials: encryptCredentials(cleaned),
+      now,
+    });
+  }
   return { id };
 }
 
@@ -163,12 +188,26 @@ interface CachedToken {
   expiresAt: number;
 }
 
-/** 读取缓存的 access_token（有效期外返回 null） */
-export function getTokenCache(id: string): CachedToken | null {
-  const row = accountGet(id);
-  if (!row?.tokenCache) return null;
+function encryptTokenCache(cached: CachedToken): string {
+  const json = JSON.stringify(cached);
+  if (safeStorage.isEncryptionAvailable()) {
+    return `enc:${safeStorage.encryptString(json).toString('base64')}`;
+  }
+  return `plain:${Buffer.from(json, 'utf-8').toString('base64')}`;
+}
+
+function decryptTokenCache(stored: string): CachedToken | null {
   try {
-    const cached = JSON.parse(row.tokenCache) as CachedToken;
+    let json: string;
+    if (stored.startsWith('enc:')) {
+      const buf = Buffer.from(stored.slice(4), 'base64');
+      json = safeStorage.decryptString(buf);
+    } else if (stored.startsWith('plain:')) {
+      json = Buffer.from(stored.slice(6), 'base64').toString('utf-8');
+    } else {
+      return null;
+    }
+    const cached = JSON.parse(json) as CachedToken;
     if (cached.token && cached.expiresAt > Date.now() + 60_000) return cached;
     return null;
   } catch {
@@ -176,12 +215,19 @@ export function getTokenCache(id: string): CachedToken | null {
   }
 }
 
-/** 写入 token 缓存（内存态字段，跟随账号更新/删除而重置） */
+/** 读取缓存的 access_token（有效期外返回 null） */
+export function getTokenCache(id: string): CachedToken | null {
+  const row = accountGet(id);
+  if (!row?.tokenCache) return null;
+  return decryptTokenCache(row.tokenCache);
+}
+
+/** 写入 token 缓存（加密存储，跟随账号更新/删除而重置） */
 export function setTokenCache(id: string, token: string, expiresInSeconds: number): void {
   const d = getDb();
   const cached: CachedToken = { token, expiresAt: Date.now() + expiresInSeconds * 1000 };
   d.prepare('UPDATE channel_accounts SET token_cache = ? WHERE id = ?').run(
-    JSON.stringify(cached),
+    encryptTokenCache(cached),
     id
   );
 }

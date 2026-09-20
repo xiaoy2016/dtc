@@ -15,6 +15,7 @@ import { NavItem } from '../types';
 import { cn } from '@/lib/utils';
 import { motion } from 'motion/react';
 import { useSettingsStore } from '@/store/settings';
+import NotificationCenter from './layout/NotificationCenter';
 
 interface TabNavProps {
   children: React.ReactNode;
@@ -74,6 +75,7 @@ export default function TabNav({ children, activeTab, setActiveTab }: TabNavProp
           </div>
 
           <div className="flex items-center gap-3">
+            <NotificationCenter onNavigate={setActiveTab} />
             <div className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-slate-50 border border-slate-100">
               <Building2 size={14} className="text-slate-400" />
               <span className="text-xs text-slate-500">所属行业</span>

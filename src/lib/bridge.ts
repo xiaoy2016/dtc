@@ -29,15 +29,21 @@ const webStore = {
     memory.delete(key);
   },
   async keys(): Promise<string[]> {
-    return Object.keys(window.localStorage);
+    // set 是 localStorage + memory 双写，keys 必须合并两处并去重
+    return Array.from(new Set([...Object.keys(window.localStorage), ...memory.keys()]));
   },
   async clear(): Promise<void> {
+    // 与 set 的双写对称：两边都要清，否则会出现「清不掉」的脏数据
+    window.localStorage.clear();
     memory.clear();
   },
 };
 
 const fallback: BridgeApi = {
   isElectron: false,
+  notify: {
+    push: async () => false,
+  },
   getAppInfo: async () => ({
     name: '智客 DTC',
     version: '0.1.0',
@@ -50,6 +56,13 @@ const fallback: BridgeApi = {
     isPackaged: false,
   }),
   store: webStore,
+  secure: {
+    get: async () => ({ configured: false, preview: '' }),
+    set: async () => {
+      throw new Error('浏览器模式不支持加密存储，请使用桌面端');
+    },
+    remove: async () => {},
+  },
   window: {
     minimize: async () => {},
     toggleMaximize: async () => {},
@@ -108,6 +121,30 @@ const fallback: BridgeApi = {
     ticketLogClear: async () => {},
     dbPath: async () => '-',
   },
+  lead: {
+    list: async () => [],
+    get: async () => null,
+    upsert: async (item) => ({ id: item.id }),
+    batchInsert: async (items) => items.map((i) => i.id),
+    update: async () => {},
+    remove: async () => {},
+    clear: async () => {},
+    count: async () => 0,
+  },
+  ticket: {
+    list: async () => [],
+    get: async () => null,
+    insert: async (item) => ({ id: item.id ?? 'web-fallback' }),
+    update: async () => {},
+    remove: async () => {},
+    // 浏览器模式不支持工单推进：必须抛错由调用方 Toast，
+    // 不能返回 null 冒充 TicketAdvanceResult（会把 null 写进 items 导致渲染崩溃）
+    advance: async () => {
+      throw new Error('浏览器模式不支持工单状态推进，请使用桌面端');
+    },
+    clear: async () => {},
+    count: async () => 0,
+  },
   channel: {
     describeAll: async () => [],
     accountList: async () => [],
@@ -117,7 +154,24 @@ const fallback: BridgeApi = {
       ok: false,
       message: '浏览器模式不支持渠道直投，请使用桌面端',
     }),
+    testLogin: async () => ({
+      ok: false,
+      message: '浏览器模式不支持内嵌浏览器登录，请使用桌面端',
+    }),
     publish: async () => ({ ok: false, message: '浏览器模式不支持渠道直投，请使用桌面端' }),
+    openLoginWindow: async () => ({ ok: false, message: '浏览器模式不支持内嵌浏览器登录，请使用桌面端' }),
+    closeLoginWindow: async () => ({ ok: false, message: '浏览器模式不支持' }),
+    checkLoginStatus: async () => ({ loggedIn: false, reason: '浏览器模式不支持' }),
+    listOpenLoginWindows: async () => [],
+  },
+  contract: {
+    list: async () => [],
+    get: async () => null,
+    insert: async (item) => ({ id: item.id ?? 'web' }),
+    update: async () => {},
+    remove: async () => {},
+    clear: async () => {},
+    count: async () => 0,
   },
   on: () => () => {},
 };

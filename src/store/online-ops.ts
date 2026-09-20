@@ -1,31 +1,19 @@
 import { create } from 'zustand';
 import { bridge } from '@/lib/bridge';
-import { uid } from '@/lib/utils';
+import {
+  uid,
+  toDateStr,
+  weekStart,
+  addDays,
+  todayStr,
+  WEEK_VIEW_LABELS,
+} from '@/lib/utils';
 import type { ContentPlatform, ContentPlan, ScheduleItem, OpsPlan, CalendarViewMode } from '@/types';
 
 /* ------------------------------ 周工具 ------------------------------ */
+/* 日期工具统一收敛在 src/lib/utils.ts，此处 re-export 让既有调用方无需改动 */
 
-export function weekStart(today = new Date()): string {
-  const d = new Date(today);
-  const day = d.getDay();
-  const diff = day === 0 ? -6 : 1 - day;
-  d.setDate(d.getDate() + diff);
-  const pad = (n: number) => String(n).padStart(2, '0');
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-}
-
-export function addDays(dateStr: string, n: number): string {
-  const d = new Date(`${dateStr}T00:00:00`);
-  d.setDate(d.getDate() + n);
-  const pad = (x: number) => String(x).padStart(2, '0');
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-}
-
-export function todayStr(): string {
-  const d = new Date();
-  const pad = (n: number) => String(n).padStart(2, '0');
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-}
+export { weekStart, addDays, todayStr };
 
 /**
  * 根据日历视图模式与导航偏移计算锚定日期（YYYY-MM-DD）。
@@ -49,17 +37,14 @@ export function calendarAnchorDate(
       d.setMonth(d.getMonth() + navOffset);
     }
   }
-  const pad = (n: number) => String(n).padStart(2, '0');
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  return toDateStr(d);
 }
-
-const WEEKDAYS = ['周一', '周二', '周三', '周四', '周五', '周六', '周日'];
 
 export function currentWeek(today = new Date()): { date: string; day: string }[] {
   const start = weekStart(today);
   return Array.from({ length: 7 }, (_, i) => ({
     date: addDays(start, i),
-    day: WEEKDAYS[i],
+    day: WEEK_VIEW_LABELS[i],
   }));
 }
 
@@ -71,8 +56,7 @@ export function monthGridStart(today = new Date()): string {
   const day = d.getDay();
   const diff = day === 0 ? -6 : 1 - day;
   d.setDate(d.getDate() + diff);
-  const pad = (n: number) => String(n).padStart(2, '0');
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  return toDateStr(d);
 }
 
 /** 月视图 42 格（6 行 × 7 列） */
@@ -82,7 +66,7 @@ export function currentMonthGrid(today = new Date()): { date: string; day: strin
   return Array.from({ length: 42 }, (_, i) => {
     const date = addDays(start, i);
     const d = new Date(`${date}T00:00:00`);
-    return { date, day: WEEKDAYS[i % 7], inCurrentMonth: d.getMonth() === curMonth };
+    return { date, day: WEEK_VIEW_LABELS[i % 7], inCurrentMonth: d.getMonth() === curMonth };
   });
 }
 
@@ -119,7 +103,8 @@ interface OnlineOpsState {
   togglePublished: (id: string, metrics?: { exposure?: number; clicks?: number; leadsCaptured?: number }) => void;
   updatePlan: (platform: ContentPlatform, patch: Partial<ContentPlan>) => void;
   logTicket: (title: string, platform: ContentPlatform) => void;
-  addDraftItems: (drafts: Omit<ScheduleItem, 'id'>[]) => void;
+  /** 批量写入排期草稿，返回生成的排期 id 列表（用于生成工单） */
+  addDraftItems: (drafts: Omit<ScheduleItem, 'id'>[]) => string[];
   setOpsPlan: (plan: OpsPlan | null) => void;
   setBusinessProfile: (profile: string) => void;
   /** 清空所有排期（保留 plans 配置） */
@@ -176,6 +161,7 @@ export const useOnlineOpsStore = create<OnlineOpsState>((set, get) => ({
         leadsCaptured: r.leadsCaptured ?? 0,
         publishedAt: r.publishedAt ?? undefined,
         publishedUrl: r.publishedUrl ?? undefined,
+        channelAccountId: r.channelAccountId ?? undefined,
       }));
 
       const plans: ContentPlan[] = dbPlans.length > 0
@@ -297,6 +283,7 @@ export const useOnlineOpsStore = create<OnlineOpsState>((set, get) => ({
         content: item.content ?? null,
       });
     }
+    return newItems.map((i) => i.id);
   },
 
   setOpsPlan: (plan) => {
