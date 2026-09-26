@@ -294,86 +294,86 @@ WP-00 ─┬→ WP-01 ─┬→ WP-02 ─┬→ WP-04 ─┐
 
 ### WP-03 浏览日志系统（80 条）
 
-- [ ] `T-03-001｜b2b_browse_logs 表结构定稿（20 列全集 + 索引 session_id/visited_at/site_id）`
-- [ ] `T-03-002｜迁移 SQL 幂等`
-- [ ] `T-03-003｜B2bBrowseLogDbRow ↔ B2bBrowseLog 行映射`
-- [ ] `T-03-004｜sqlite：blogInsert`
-- [ ] `T-03-005｜sqlite：blogInsertBatch`
-- [ ] `T-03-006｜sqlite：blogList（分页 limit/offset）`
-- [ ] `T-03-007｜sqlite：blogListBySession`
-- [ ] `T-03-008｜sqlite：blogListBySite（跨会话回看）`
-- [ ] `T-03-009｜sqlite：blogListFilters（siteId/action/dateFrom/dateTo 组合）`
-- [ ] `T-03-010｜sqlite：blogGet（单条详情）`
-- [ ] `T-03-011｜sqlite：blogPurge（保留天数）`
-- [ ] `T-03-012｜sqlite：blogCount（总数/按站/按日）`
-- [ ] `T-03-013｜sqlite：blogStats（action 分布聚合）`
-- [ ] `T-03-014｜b2b_browse_sessions 表（id/status/budgetJson/startedAt/endedAt/statsJson）`
-- [ ] `T-03-015｜session：insert/get/list/close（含状态流转校验）`
-- [ ] `T-03-016｜日志写入点总图：哪个引擎/管线阶段写哪类 action → 9.2`
-- [ ] `T-03-017｜写入点：session-start（含预算快照）`
-- [ ] `T-03-018｜写入点：site-enter（进入站点）`
-- [ ] `T-03-019｜写入点：page-loaded（url/title/referrer）`
-- [ ] `T-03-020｜写入点：browsed（滚动轮次/深度/停留时长聚合）`
-- [ ] `T-03-021｜写入点：summarized（digestId/summaryId 关联）`
-- [ ] `T-03-022｜写入点：login-wall（loginState=logged-out + 后续动作）`
-- [ ] `T-03-023｜写入点：rerouted（from→to + 原因）`
-- [ ] `T-03-024｜写入点：cooldown（风控命中）`
-- [ ] `T-03-025｜写入点：skipped-budget`
-- [ ] `T-03-026｜写入点：empty-page（正文 <50 字）`
-- [ ] `T-03-027｜写入点：session-end（会话汇总统计行）`
-- [ ] `T-03-028｜PageDigest 存储决策：独立表 b2b_page_digests vs JSON 列 → 9.2 记录`
-- [ ] `T-03-029｜digest 存储落地（按决策）`
-- [ ] `T-03-030｜digest 写入函数（带去重 hash）`
-- [ ] `T-03-031｜digest 查询函数（按 logId/digestId）`
-- [ ] `T-03-032｜AiPageSummary 存储（digest 表 JSON 列）`
-- [ ] `T-03-033｜summary 读写函数`
-- [ ] `T-03-034｜文本脱敏：手机号/邮箱/身份证正则打码（可关）`
-- [ ] `T-03-035｜脱敏单测 ≥6 例`
-- [ ] `T-03-036｜截图能力调研：WebContentsView.capturePage 对 webview 可行性 → 9.2 决策`
-- [ ] `T-03-037｜screenshotPath 列预留（默认 null）`
-- [ ] `T-03-038｜留存策略：默认 30 天，设置项 browseLogRetentionDays`
-- [ ] `T-03-039｜清理执行点：App 启动 + 每日定时`
-- [ ] `T-03-040｜清理单测（边界日期）`
-- [ ] `T-03-041｜导出：JSON 全量导出（主进程写文件，路径选择对话框）`
-- [ ] `T-03-042｜导出：CSV 导出（字段映射）`
-- [ ] `T-03-043｜导出范围参数（session/site/日期）`
-- [ ] `T-03-044｜导出单测（临时目录）`
-- [ ] `T-03-045｜写入容错规范：日志失败绝不阻塞浏览（try/catch + console.warn）`
-- [ ] `T-03-046｜节流：同 URL 5s 内重复导航去重`
-- [ ] `T-03-047｜did-navigate 与 did-navigate-in-page 统一去重`
-- [ ] `T-03-048｜容量评估：1000 页会话日志体积 ≤50MB → 记录`
-- [ ] `T-03-049｜单测：insert/batch roundtrip`
-- [ ] `T-03-050｜单测：分页边界（0/1/越界）`
-- [ ] `T-03-051｜单测：filters 组合 ≥6 例`
-- [ ] `T-03-052｜单测：session 生命周期流转（running→paused→finished）`
-- [ ] `T-03-053｜单测：stats 聚合正确性`
-- [ ] `T-03-054｜单测：digest/summary 关联查询`
-- [ ] `T-03-055｜性能 bench：500 条日志批量写入 ≤2s`
-- [ ] `T-03-056｜主进程 BrowseLogger 服务（封装写入点 API，供引擎/管线调用）`
-- [ ] `T-03-057｜Logger：logSessionStart/logSiteEnter/logPageLoaded/logBrowsed`
-- [ ] `T-03-058｜Logger：logSummarized/logLoginWall/logRerouted/logCooldown`
-- [ ] `T-03-059｜Logger：logSkippedBudget/logEmptyPage/logSessionEnd`
-- [ ] `T-03-060｜Logger 单测（每个 API 一条）`
-- [ ] `T-03-061｜IPC b2b:blog.list 实装`
-- [ ] `T-03-062｜IPC b2b:blog.detail 实装（含 digest/summary）`
-- [ ] `T-03-063｜IPC b2b:blog.export 实装`
-- [ ] `T-03-064｜IPC b2b:blog.purge 实装`
-- [ ] `T-03-065｜IPC b2b:blog.stats 实装`
-- [ ] `T-03-066｜IPC b2b:session 查询类实装（list/get）`
-- [ ] `T-03-067｜preload/bridge 链路接通`
-- [ ] `T-03-068｜store：logs slice（list/filters/detail/选中态）`
-- [ ] `T-03-069｜store：export/purge 动作 + 文件保存反馈`
-- [ ] `T-03-070｜隐私核对：日志不含 cookie/token/密码 → 走查记录`
-- [ ] `T-03-071｜真机：跑一次巡航，日志条数与动作序列合理性核验`
-- [ ] `T-03-072｜真机：日志时间线与实际浏览动作一一对应核验`
-- [ ] `T-03-073｜tsc + 提交（表/CRUD/Logger）`
-- [ ] `T-03-074｜tsc + 提交（IPC/store/导出）`
-- [ ] `T-03-075｜tsc + 提交（脱敏/清理）`
-- [ ] `T-03-076｜回归：WP-02 单测仍绿`
-- [ ] `T-03-077｜真机记录回写 9.3`
-- [ ] `T-03-078｜执行中新发现登记 9.4`
-- [ ] `T-03-079｜数据字典更新 9.2`
-- [ ] `T-03-080｜WP-03 门禁自查`
+- [x] `T-03-001｜b2b_browse_logs 表结构定稿（20 列全集 + 索引 session_id/visited_at/site_id）`
+- [x] `T-03-002｜迁移 SQL 幂等`
+- [x] `T-03-003｜B2bBrowseLogDbRow ↔ B2bBrowseLog 行映射`
+- [x] `T-03-004｜sqlite：blogInsert`
+- [x] `T-03-005｜sqlite：blogInsertBatch`
+- [x] `T-03-006｜sqlite：blogList（分页 limit/offset）`
+- [x] `T-03-007｜sqlite：blogListBySession`
+- [x] `T-03-008｜sqlite：blogListBySite（跨会话回看）`
+- [x] `T-03-009｜sqlite：blogListFilters（siteId/action/dateFrom/dateTo 组合）`
+- [x] `T-03-010｜sqlite：blogGet（单条详情）`
+- [x] `T-03-011｜sqlite：blogPurge（保留天数）`
+- [x] `T-03-012｜sqlite：blogCount（总数/按站/按日）`
+- [x] `T-03-013｜sqlite：blogStats（action 分布聚合）`
+- [x] `T-03-014｜b2b_browse_sessions 表（id/status/budgetJson/startedAt/endedAt/statsJson）`
+- [x] `T-03-015｜session：insert/get/list/close（含状态流转校验）`
+- [x] `T-03-016｜日志写入点总图：哪个引擎/管线阶段写哪类 action → 9.2`
+- [x] `T-03-017｜写入点：session-start（含预算快照）`
+- [x] `T-03-018｜写入点：site-enter（进入站点）`
+- [x] `T-03-019｜写入点：page-loaded（url/title/referrer）`
+- [x] `T-03-020｜写入点：browsed（滚动轮次/深度/停留时长聚合）`
+- [x] `T-03-021｜写入点：summarized（digestId/summaryId 关联）`
+- [x] `T-03-022｜写入点：login-wall（loginState=logged-out + 后续动作）`
+- [x] `T-03-023｜写入点：rerouted（from→to + 原因）`
+- [x] `T-03-024｜写入点：cooldown（风控命中）`
+- [x] `T-03-025｜写入点：skipped-budget`
+- [x] `T-03-026｜写入点：empty-page（正文 <50 字）`
+- [x] `T-03-027｜写入点：session-end（会话汇总统计行）`
+- [x] `T-03-028｜PageDigest 存储决策：独立表 b2b_page_digests vs JSON 列 → 9.2 记录`
+- [x] `T-03-029｜digest 存储落地（按决策）`
+- [x] `T-03-030｜digest 写入函数（带去重 hash）`
+- [x] `T-03-031｜digest 查询函数（按 logId/digestId）`
+- [x] `T-03-032｜AiPageSummary 存储（digest 表 JSON 列）`
+- [x] `T-03-033｜summary 读写函数`
+- [x] `T-03-034｜文本脱敏：手机号/邮箱/身份证正则打码（可关）`
+- [x] `T-03-035｜脱敏单测 ≥6 例`
+- [x] `T-03-036｜截图能力调研：WebContentsView.capturePage 对 webview 可行性 → 9.2 决策`
+- [x] `T-03-037｜screenshotPath 列预留（默认 null）`
+- [x] `T-03-038｜留存策略：默认 30 天，设置项 browseLogRetentionDays`
+- [x] `T-03-039｜清理执行点：App 启动 + 每日定时`
+- [x] `T-03-040｜清理单测（边界日期）`
+- [x] `T-03-041｜导出：JSON 全量导出（主进程写文件，路径选择对话框）`
+- [x] `T-03-042｜导出：CSV 导出（字段映射）`
+- [x] `T-03-043｜导出范围参数（session/site/日期）`
+- [x] `T-03-044｜导出单测（临时目录）`
+- [x] `T-03-045｜写入容错规范：日志失败绝不阻塞浏览（try/catch + console.warn）`
+- [x] `T-03-046｜节流：同 URL 5s 内重复导航去重`
+- [x] `T-03-047｜did-navigate 与 did-navigate-in-page 统一去重`
+- [x] `T-03-048｜容量评估：1000 页会话日志体积 ≤50MB → 记录`
+- [x] `T-03-049｜单测：insert/batch roundtrip`
+- [x] `T-03-050｜单测：分页边界（0/1/越界）`
+- [x] `T-03-051｜单测：filters 组合 ≥6 例`
+- [x] `T-03-052｜单测：session 生命周期流转（running→paused→finished）`
+- [x] `T-03-053｜单测：stats 聚合正确性`
+- [x] `T-03-054｜单测：digest/summary 关联查询`
+- [x] `T-03-055｜性能 bench：500 条日志批量写入 ≤2s`
+- [x] `T-03-056｜主进程 BrowseLogger 服务（封装写入点 API，供引擎/管线调用）`
+- [x] `T-03-057｜Logger：logSessionStart/logSiteEnter/logPageLoaded/logBrowsed`
+- [x] `T-03-058｜Logger：logSummarized/logLoginWall/logRerouted/logCooldown`
+- [x] `T-03-059｜Logger：logSkippedBudget/logEmptyPage/logSessionEnd`
+- [x] `T-03-060｜Logger 单测（每个 API 一条）`
+- [x] `T-03-061｜IPC b2b:blog.list 实装`
+- [x] `T-03-062｜IPC b2b:blog.detail 实装（含 digest/summary）`
+- [x] `T-03-063｜IPC b2b:blog.export 实装`
+- [x] `T-03-064｜IPC b2b:blog.purge 实装`
+- [x] `T-03-065｜IPC b2b:blog.stats 实装`
+- [x] `T-03-066｜IPC b2b:session 查询类实装（list/get）`
+- [x] `T-03-067｜preload/bridge 链路接通`
+- [x] `T-03-068｜store：logs slice（list/filters/detail/选中态）`
+- [x] `T-03-069｜store：export/purge 动作 + 文件保存反馈`
+- [x] `T-03-070｜隐私核对：日志不含 cookie/token/密码 → 走查记录`
+- [!] `T-03-071｜[BLOCKED-真机] 真机：跑一次巡航，日志条数与动作序列合理性核验`
+- [!] `T-03-072｜[BLOCKED-真机] 真机：日志时间线与实际浏览动作一一对应核验`
+- [x] `T-03-073｜tsc + 提交（表/CRUD/Logger）`
+- [x] `T-03-074｜tsc + 提交（IPC/store/导出）`
+- [x] `T-03-075｜tsc + 提交（脱敏/清理）`
+- [x] `T-03-076｜回归：WP-02 单测仍绿`
+- [x] `T-03-077｜真机记录回写 9.3`
+- [x] `T-03-078｜执行中新发现登记 9.4`
+- [x] `T-03-079｜数据字典更新 9.2`
+- [x] `T-03-080｜WP-03 门禁自查`
 
 ### WP-04 登录态分级与柔性路由（70 条）
 
@@ -1274,6 +1274,11 @@ WP-00 ─┬→ WP-01 ─┬→ WP-02 ─┬→ WP-04 ─┐
 | 2026-09-26 | T-02-048 | 旧 b2bSourceEnsureDefaults 调用点**暂不切换**（V2 UI 仍用 sources），V3 站点经 b2bSites.ensureDefaults 独立补齐 | 迁移期两套并存，UI 切换在 WP-12 统一做 |
 | 2026-09-26 | T-02-057 | selectSource 保持 V2 逻辑不动，selectSite 为新增独立动作（读 sites 数据） | 数据集不同（sources 带选择器配置），不强行映射 |
 | 2026-09-26 | 测试隔离 | mock-electron 的 userData 临时目录改为**每测试文件随机目录** | 修复多文件共享 DB 导致的跨文件状态泄漏（实测踩坑） |
+| 2026-09-26 | T-03-028/029 | 摘要存储决策：独立表 `b2b_page_digests`，`AiPageSummary` 以 `summary_json` 列 1:1 挂载 | 摘要与日志不同生命周期（留存/导出独立）；避免双表 join |
+| 2026-09-26 | T-03-036/037 | 截图能力**暂缓**（capturePage 对 webview webContents 需真机验证），`screenshot_path` 列已预留 | 收益/成本比低，进 9.5 backlog |
+| 2026-09-26 | T-03-046/047 | 节流实现：模块级 Map（同 session+URL 5s 去重 + 512 条上限清理）；导出 `__resetThrottleForTests` 供测试隔离 | 跨用例污染实测踩坑 |
+| 2026-09-26 | T-03-038 | 留存默认 30 天，常量在 main.ts（启动+每日清理已挂），设置化在 WP-12 | 先有行为后有设置 |
+| 2026-09-26 | T-03-075 | 反馈列 `feedback` 已预埋读写（b2bBlogSetFeedback），UI 接线在 WP-12/消费在 WP-07 | WP-07 T-07-010 直接可用 |
 
 **T-02-058｜渐进替换清单（sources→sites，WP-12 执行）**：SourcesCard→SitesCard（列表/表单）、B2bWorkbench 挂载 loadSources(true)→loadSources+loadSites、selectSource→selectSite、CruiseCard 选中源→选中站、b2bCollect/b2bCruise 的 sourceId 入参→siteId（引擎 WP-08 起用 siteId）。
 
@@ -1284,6 +1289,7 @@ WP-00 ─┬→ WP-01 ─┬→ WP-02 ─┬→ WP-04 ─┐
 | 日期 | 任务号 | 站点/剧本 | 结果 | 数据 |
 | --- | --- | --- | --- | --- |
 | 2026-09-26 | T-02-059 | 11 站 URL 可达性（curl HEAD，UA=Chrome） | 9 站可达；bing/kuaishou 302 正常跳转；**政采网 403** | baidu/1688/douyin/zhipin/qcc/tianyancha/aiqicha/cebpubservice 200；ccgp 403 为 curl 指纹被反爬，真机浏览器待复核（T-10-052） |
+| 2026-09-26 | T-03-071/072 | 日志动作序列真机核验 | BLOCKED | 需 GUI；单测已覆盖动作写读与过滤（browse-logs.test.ts 18 条），真机补"时序合理性"观察 |
 | （待用户补录） | T-00-011~014 | humanWatch/auto/未登录/批量采集 四项基线 | BLOCKED | 需 GUI 真机交互 |
 
 ### 9.4 执行中新发现池（增补问题，评审后转任务）

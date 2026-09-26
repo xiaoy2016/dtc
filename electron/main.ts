@@ -84,6 +84,7 @@ import { setContainerHost, setEmbeddedBounds } from './services/publish/browser/
 import { registerBrowserControlIpc } from './services/browser-control';
 import * as b2bService from './services/b2b';
 import * as b2bV3 from './services/b2b-v3';
+import { purgeOldLogs as purgeOldBrowseLogs } from './services/browse-logger';
 
 // ── 证书容错：仅放行已知平台域名，不全局放行 ──
 const CERT_ALLOW_DOMAINS = [
@@ -519,6 +520,13 @@ function registerIpc() {
   ipcMain.handle('b2b:session.stop', guard(() => b2bV3.sessionStop()));
   ipcMain.handle('b2b:session.status', guard(() => b2bV3.sessionStatus()));
   ipcMain.handle('b2b:session.loginStates', guard(() => b2bV3.sessionLoginStates()));
+
+  // V3 浏览日志留存清理（T-03-039）：启动时 + 每日一次（默认 30 天，设置项 WP-12 暴露）
+  const B2B_LOG_RETENTION_DAYS = 30;
+  try { purgeOldBrowseLogs(B2B_LOG_RETENTION_DAYS); } catch { /* 启动清理失败不阻塞 */ }
+  setInterval(() => {
+    try { purgeOldBrowseLogs(B2B_LOG_RETENTION_DAYS); } catch { /* 定时清理失败等下轮 */ }
+  }, 24 * 3600 * 1000).unref?.();
 
   /* ---------- Channel 渠道集成 ---------- */
 

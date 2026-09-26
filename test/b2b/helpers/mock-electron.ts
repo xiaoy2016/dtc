@@ -43,5 +43,8 @@ vi.mock('electron', async () => {
       getPrimaryDisplay: () => ({ workArea: { x: 0, y: 0, width: 1280, height: 800 } }),
     },
     ipcMain: { handle: () => {}, on: () => {} },
+    dialog: {
+      showSaveDialog: async () => ({ canceled: true, filePath: undefined }),
+    },
   };
 });

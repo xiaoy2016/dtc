@@ -42,19 +42,23 @@ describe('b2b-v3 服务（sites 已实装，blog/session 仍为桩）', () => {
     expect(sitesList().length).toBe(seeded.length);
   });
 
-  it('写入类：参数校验先行，校验不过抛参数错误', () => {
+  it('写入类：参数校验先行，校验不过抛参数错误', async () => {
     expect(() => sitesUpsert({ homepage: 'ftp://x' } as never)).toThrow('http');
     expect(() => sitesUpsert({ homepage: 'https://x.com', name: '' } as never)).toThrow('名称');
     expect(() => sitesRemove('')).toThrow('id');
     // sitesToggle 已实装：非布尔实参走真实路径（站点不存在）——按真实行为断言
     expect(() => sitesToggle('id1', 'yes' as never)).toThrow();
     expect(() => blogDetail('')).toThrow('id');
-    expect(() => blogExport({ format: 'xml' } as never)).toThrow('json 或 csv');
+    // blogExport 已实装且为 async：非法格式走 rejects
+    await expect(blogExport({ format: 'xml' } as never)).rejects.toThrow('json 或 csv');
     expect(() => blogPurge(0)).toThrow('≥1');
   });
 
-  it('未实装类：校验通过后抛「未实装」而非假成功（blog/session 写入面）', () => {
-    expect(() => blogExport({ format: 'json' })).toThrow('尚未实装');
+  it('blog 导出已实装：对话框取消时返回空路径（mock 默认取消）', async () => {
+    await expect(blogExport({ format: 'json' })).resolves.toEqual({ path: '' });
+  });
+
+  it('未实装类：session 写入面抛「未实装」而非假成功', () => {
     expect(() => sessionStart({})).toThrow('尚未实装');
     expect(() => sessionPause()).toThrow('尚未实装');
   });

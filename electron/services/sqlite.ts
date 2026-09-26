@@ -303,6 +303,65 @@ function initSchema() {
       value TEXT NOT NULL
     );
 
+    -- V3 巡航会话（T-03-014）：引擎一次"慢慢看网站池"的完整上下文
+    CREATE TABLE IF NOT EXISTS b2b_browse_sessions (
+      id              TEXT PRIMARY KEY,
+      status          TEXT NOT NULL DEFAULT 'running'
+                      CHECK (status IN ('running','paused','stopped','finished','failed')),
+      budgets         TEXT NOT NULL DEFAULT '{}',
+      site_queue      TEXT NOT NULL DEFAULT '[]',
+      current_site_id TEXT,
+      started_at      TEXT NOT NULL,
+      ended_at        TEXT,
+      stats           TEXT NOT NULL DEFAULT '{}'
+    );
+    CREATE INDEX IF NOT EXISTS idx_b2b_sessions_started ON b2b_browse_sessions(started_at);
+
+    -- V3 浏览日志（T-03-001，R4 一等公民）：一行 = 引擎一次可审计动作
+    CREATE TABLE IF NOT EXISTS b2b_browse_logs (
+      id              TEXT PRIMARY KEY,
+      session_id      TEXT NOT NULL,
+      site_id         TEXT NOT NULL DEFAULT '',
+      url             TEXT NOT NULL,
+      title           TEXT NOT NULL DEFAULT '',
+      visited_at      TEXT NOT NULL,
+      dwell_ms        INTEGER,
+      scroll_depth    REAL,
+      action          TEXT NOT NULL CHECK (action IN
+        ('session-start','session-end','site-enter','page-loaded','browsed','summarized',
+         'login-wall','rerouted','cooldown','skipped-budget','empty-page','lead-found')),
+      login_state     TEXT,
+      digest_id       TEXT,
+      summary_id      TEXT,
+      relevance       TEXT,
+      relevance_score INTEGER,
+      extract_count   INTEGER,
+      lead_count      INTEGER,
+      referrer_url    TEXT,
+      reason          TEXT NOT NULL DEFAULT '',
+      feedback        TEXT
+    );
+    CREATE INDEX IF NOT EXISTS idx_b2b_logs_session ON b2b_browse_logs(session_id);
+    CREATE INDEX IF NOT EXISTS idx_b2b_logs_visited ON b2b_browse_logs(visited_at);
+    CREATE INDEX IF NOT EXISTS idx_b2b_logs_site    ON b2b_browse_logs(site_id);
+    CREATE INDEX IF NOT EXISTS idx_b2b_logs_action  ON b2b_browse_logs(action);
+
+    -- V3 页面摘要（T-03-028/029 决策：独立表；AiPageSummary 以 JSON 列 1:1 挂在 digest 上）
+    CREATE TABLE IF NOT EXISTS b2b_page_digests (
+      id            TEXT PRIMARY KEY,
+      url           TEXT NOT NULL,
+      url_hash      TEXT NOT NULL,
+      title         TEXT NOT NULL DEFAULT '',
+      headings      TEXT NOT NULL DEFAULT '[]',
+      blocks        TEXT NOT NULL DEFAULT '[]',
+      entities      TEXT NOT NULL DEFAULT '{}',
+      keywords_hit  TEXT NOT NULL DEFAULT '[]',
+      relevance_pre INTEGER NOT NULL DEFAULT 0,
+      summary_json  TEXT,
+      created_at    TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_b2b_digests_url_hash ON b2b_page_digests(url_hash);
+
     CREATE TABLE IF NOT EXISTS b2b_companies (
       id            TEXT PRIMARY KEY,
       icp_id        TEXT NOT NULL DEFAULT '',
@@ -2611,6 +2670,301 @@ export function b2bMetaGet(key: string): string | undefined {
 
 export function b2bMetaSet(key: string, value: string): void {
   getDb().prepare('INSERT OR REPLACE INTO b2b_meta (key, value) VALUES (?, ?)').run(key, value);
+}
+
+/* ---------- B2B V3 浏览日志（b2b_browse_logs / sessions / digests，T-03-004..013） ---------- */
+
+export type B2bBrowseActionRow =
+  | 'session-start' | 'session-end' | 'site-enter' | 'page-loaded' | 'browsed' | 'summarized'
+  | 'login-wall' | 'rerouted' | 'cooldown' | 'skipped-budget' | 'empty-page' | 'lead-found';
+
+export interface B2bBrowseLogRow {
+  id: string;
+  sessionId: string;
+  siteId: string;
+  url: string;
+  title: string;
+  visitedAt: string;
+  dwellMs?: number;
+  scrollDepth?: number;
+  action: B2bBrowseActionRow;
+  loginState?: 'logged-in' | 'logged-out' | 'unknown' | 'cooldown';
+  digestId?: string;
+  summaryId?: string;
+  relevance?: 'relevant' | 'partial' | 'noise';
+  relevanceScore?: number;
+  extractCount?: number;
+  leadCount?: number;
+  referrerUrl?: string;
+  reason?: string;
+  feedback?: 'up' | 'down';
+}
+
+interface B2bBrowseLogDbRow {
+  id: string; session_id: string; site_id: string; url: string; title: string; visited_at: string;
+  dwell_ms: number | null; scroll_depth: number | null; action: B2bBrowseLogRow['action'];
+  login_state: B2bBrowseLogRow['loginState'] | null; digest_id: string | null; summary_id: string | null;
+  relevance: B2bBrowseLogRow['relevance'] | null; relevance_score: number | null;
+  extract_count: number | null; lead_count: number | null; referrer_url: string | null;
+  reason: string | null; feedback: B2bBrowseLogRow['feedback'] | null;
+}
+
+function mapBrowseLogRow(r: B2bBrowseLogDbRow): B2bBrowseLogRow {
+  return {
+    id: r.id, sessionId: r.session_id, siteId: r.site_id, url: r.url, title: r.title,
+    visitedAt: r.visited_at, dwellMs: r.dwell_ms ?? undefined, scrollDepth: r.scroll_depth ?? undefined,
+    action: r.action, loginState: r.login_state ?? undefined, digestId: r.digest_id ?? undefined,
+    summaryId: r.summary_id ?? undefined, relevance: r.relevance ?? undefined,
+    relevanceScore: r.relevance_score ?? undefined, extractCount: r.extract_count ?? undefined,
+    leadCount: r.lead_count ?? undefined, referrerUrl: r.referrer_url ?? undefined,
+    reason: r.reason ?? undefined, feedback: r.feedback ?? undefined,
+  };
+}
+
+const LOG_INSERT = `
+  INSERT INTO b2b_browse_logs
+    (id, session_id, site_id, url, title, visited_at, dwell_ms, scroll_depth, action,
+     login_state, digest_id, summary_id, relevance, relevance_score, extract_count, lead_count,
+     referrer_url, reason, feedback)
+  VALUES
+    (@id, @sessionId, @siteId, @url, @title, @visitedAt, @dwellMs, @scrollDepth, @action,
+     @loginState, @digestId, @summaryId, @relevance, @relevanceScore, @extractCount, @leadCount,
+     @referrerUrl, @reason, @feedback)`;
+
+function logParams(l: B2bBrowseLogRow) {
+  return {
+    id: l.id, sessionId: l.sessionId, siteId: l.siteId ?? '', url: l.url, title: l.title ?? '',
+    visitedAt: l.visitedAt, dwellMs: l.dwellMs ?? null, scrollDepth: l.scrollDepth ?? null,
+    action: l.action, loginState: l.loginState ?? null, digestId: l.digestId ?? null,
+    summaryId: l.summaryId ?? null, relevance: l.relevance ?? null,
+    relevanceScore: l.relevanceScore ?? null, extractCount: l.extractCount ?? null,
+    leadCount: l.leadCount ?? null, referrerUrl: l.referrerUrl ?? null,
+    reason: l.reason ?? '', feedback: l.feedback ?? null,
+  };
+}
+
+export function b2bBlogInsert(log: B2bBrowseLogRow): void {
+  getDb().prepare(LOG_INSERT).run(logParams(log));
+}
+
+export function b2bBlogInsertBatch(logs: B2bBrowseLogRow[]): void {
+  if (logs.length === 0) return;
+  const d = getDb();
+  const stmt = d.prepare(LOG_INSERT);
+  const tx = d.transaction((items: B2bBrowseLogRow[]) => {
+    for (const l of items) stmt.run(logParams(l));
+  });
+  tx(logs);
+}
+
+export interface B2bBlogQueryRow {
+  sessionId?: string;
+  siteId?: string;
+  action?: B2bBrowseActionRow;
+  dateFrom?: string;
+  dateTo?: string;
+  limit?: number;
+  offset?: number;
+}
+
+/** 日志查询（T-03-006..009：分页 + session/site/action/日期组合过滤，时间倒序） */
+export function b2bBlogList(query: B2bBlogQueryRow = {}): { items: B2bBrowseLogRow[]; total: number } {
+  const clauses: string[] = [];
+  const params: Record<string, unknown> = {};
+  if (query.sessionId) { clauses.push('session_id = @sessionId'); params.sessionId = query.sessionId; }
+  if (query.siteId) { clauses.push('site_id = @siteId'); params.siteId = query.siteId; }
+  if (query.action) { clauses.push('action = @action'); params.action = query.action; }
+  if (query.dateFrom) { clauses.push('visited_at >= @dateFrom'); params.dateFrom = query.dateFrom; }
+  if (query.dateTo) { clauses.push('visited_at <= @dateTo'); params.dateTo = query.dateTo; }
+  const where = clauses.length ? `WHERE ${clauses.join(' AND ')}` : '';
+  const d = getDb();
+  const total = (d.prepare(`SELECT COUNT(*) AS c FROM b2b_browse_logs ${where}`).get(params) as { c: number }).c;
+  const limit = Math.min(Math.max(1, query.limit ?? 50), 500);
+  const offset = Math.max(0, query.offset ?? 0);
+  const rows = d
+    .prepare(`SELECT * FROM b2b_browse_logs ${where} ORDER BY visited_at DESC, id DESC LIMIT ${limit} OFFSET ${offset}`)
+    .all(params) as B2bBrowseLogDbRow[];
+  return { items: rows.map(mapBrowseLogRow), total };
+}
+
+export function b2bBlogGet(id: string): B2bBrowseLogRow | undefined {
+  const row = getDb().prepare('SELECT * FROM b2b_browse_logs WHERE id = ?').get(id) as
+    | B2bBrowseLogDbRow
+    | undefined;
+  return row ? mapBrowseLogRow(row) : undefined;
+}
+
+/** 留存清理（T-03-011）：删除 visited_at 早于 N 天前的日志；返回删除行数 */
+export function b2bBlogPurge(retentionDays: number): number {
+  const cutoff = new Date(Date.now() - retentionDays * 864e5).toISOString();
+  return getDb().prepare('DELETE FROM b2b_browse_logs WHERE visited_at < ?').run(cutoff).changes;
+}
+
+/** 统计（T-03-012/013）：action 分布 + 总数；可选按站过滤 */
+export function b2bBlogStats(siteId?: string): { actionCounts: Record<string, number>; total: number } {
+  const d = getDb();
+  const where = siteId ? 'WHERE site_id = ?' : '';
+  const rows = d
+    .prepare(`SELECT action, COUNT(*) AS c FROM b2b_browse_logs ${where} GROUP BY action`)
+    .all(...(siteId ? [siteId] : [])) as Array<{ action: string; c: number }>;
+  const actionCounts: Record<string, number> = {};
+  let total = 0;
+  for (const r of rows) { actionCounts[r.action] = r.c; total += r.c; }
+  return { actionCounts, total };
+}
+
+/** 用户反馈（T-07-010 预埋列）：up=相关 down=不相关 */
+export function b2bBlogSetFeedback(id: string, feedback: 'up' | 'down' | null): void {
+  getDb().prepare('UPDATE b2b_browse_logs SET feedback = ? WHERE id = ?').run(feedback, id);
+}
+
+/* ---------- V3 巡航会话 CRUD（T-03-014/015） ---------- */
+
+export interface B2bSessionRow {
+  id: string;
+  status: 'running' | 'paused' | 'stopped' | 'finished' | 'failed';
+  budgets: Record<string, unknown>;
+  siteQueue: string[];
+  currentSiteId?: string;
+  startedAt: string;
+  endedAt?: string;
+  stats?: Record<string, number>;
+}
+
+interface B2bSessionDbRow {
+  id: string; status: B2bSessionRow['status']; budgets: string; site_queue: string;
+  current_site_id: string | null; started_at: string; ended_at: string | null; stats: string;
+}
+
+function mapSessionRow(r: B2bSessionDbRow): B2bSessionRow {
+  return {
+    id: r.id, status: r.status,
+    budgets: safeParse<Record<string, unknown>>(r.budgets, {}),
+    siteQueue: safeParse<string[]>(r.site_queue, []),
+    currentSiteId: r.current_site_id ?? undefined,
+    startedAt: r.started_at, endedAt: r.ended_at ?? undefined,
+    stats: safeParse<Record<string, number>>(r.stats, {}),
+  };
+}
+
+export function b2bSessionInsert(row: B2bSessionRow): void {
+  getDb()
+    .prepare(
+      `INSERT INTO b2b_browse_sessions (id, status, budgets, site_queue, current_site_id, started_at, ended_at, stats)
+       VALUES (@id, @status, @budgets, @siteQueue, @currentSiteId, @startedAt, @endedAt, @stats)`
+    )
+    .run({
+      ...row,
+      budgets: JSON.stringify(row.budgets ?? {}),
+      siteQueue: JSON.stringify(row.siteQueue ?? []),
+      currentSiteId: row.currentSiteId ?? null,
+      endedAt: row.endedAt ?? null,
+      stats: JSON.stringify(row.stats ?? {}),
+    });
+}
+
+export function b2bSessionGet(id: string): B2bSessionRow | undefined {
+  const row = getDb().prepare('SELECT * FROM b2b_browse_sessions WHERE id = ?').get(id) as
+    | B2bSessionDbRow
+    | undefined;
+  return row ? mapSessionRow(row) : undefined;
+}
+
+export function b2bSessionList(limit = 20): B2bSessionRow[] {
+  const rows = getDb()
+    .prepare('SELECT * FROM b2b_browse_sessions ORDER BY started_at DESC LIMIT ?')
+    .all(limit) as B2bSessionDbRow[];
+  return rows.map(mapSessionRow);
+}
+
+/** 会话状态流转（T-03-052：running→paused→running→finished/stopped/failed） */
+export function b2bSessionSetStatus(id: string, status: B2bSessionRow['status']): void {
+  getDb()
+    .prepare('UPDATE b2b_browse_sessions SET status = ?, ended_at = ? WHERE id = ?')
+    .run(status, status === 'running' || status === 'paused' ? null : new Date().toISOString(), id);
+}
+
+export function b2bSessionUpdateRuntime(id: string, patch: { currentSiteId?: string; stats?: Record<string, number>; siteQueue?: string[] }): void {
+  const sets: string[] = [];
+  const params: Record<string, unknown> = { id };
+  if (patch.currentSiteId !== undefined) { sets.push('current_site_id = @currentSiteId'); params.currentSiteId = patch.currentSiteId; }
+  if (patch.stats !== undefined) { sets.push('stats = @stats'); params.stats = JSON.stringify(patch.stats); }
+  if (patch.siteQueue !== undefined) { sets.push('site_queue = @siteQueue'); params.siteQueue = JSON.stringify(patch.siteQueue); }
+  if (sets.length === 0) return;
+  getDb().prepare(`UPDATE b2b_browse_sessions SET ${sets.join(', ')} WHERE id = @id`).run(params);
+}
+
+/* ---------- V3 页面摘要 CRUD（T-03-029..031/032/033） ---------- */
+
+export interface B2bDigestRow {
+  id: string;
+  url: string;
+  urlHash: string;
+  title: string;
+  headings: string[];
+  blocks: string[];
+  entities: Record<string, string[]>;
+  keywordsHit: string[];
+  relevancePre: number;
+  /** AiPageSummary JSON（1:1 挂载，WP-06 写入） */
+  summary?: Record<string, unknown>;
+  createdAt: string;
+}
+
+interface B2bDigestDbRow {
+  id: string; url: string; url_hash: string; title: string; headings: string; blocks: string;
+  entities: string; keywords_hit: string; relevance_pre: number; summary_json: string | null; created_at: string;
+}
+
+function mapDigestRow(r: B2bDigestDbRow): B2bDigestRow {
+  return {
+    id: r.id, url: r.url, urlHash: r.url_hash, title: r.title,
+    headings: safeParse<string[]>(r.headings, []), blocks: safeParse<string[]>(r.blocks, []),
+    entities: safeParse<Record<string, string[]>>(r.entities, {}),
+    keywordsHit: safeParse<string[]>(r.keywords_hit, []),
+    relevancePre: r.relevance_pre,
+    summary: r.summary_json ? safeParse<Record<string, unknown>>(r.summary_json, {}) : undefined,
+    createdAt: r.created_at,
+  };
+}
+
+export function b2bDigestInsert(row: B2bDigestRow): void {
+  getDb()
+    .prepare(
+      `INSERT INTO b2b_page_digests
+         (id, url, url_hash, title, headings, blocks, entities, keywords_hit, relevance_pre, summary_json, created_at)
+       VALUES
+         (@id, @url, @urlHash, @title, @headings, @blocks, @entities, @keywordsHit, @relevancePre, @summaryJson, @createdAt)`
+    )
+    .run({
+      ...row,
+      headings: JSON.stringify(row.headings ?? []),
+      blocks: JSON.stringify(row.blocks ?? []),
+      entities: JSON.stringify(row.entities ?? {}),
+      keywordsHit: JSON.stringify(row.keywordsHit ?? []),
+      summaryJson: row.summary ? JSON.stringify(row.summary) : null,
+    });
+}
+
+export function b2bDigestGet(id: string): B2bDigestRow | undefined {
+  const row = getDb().prepare('SELECT * FROM b2b_page_digests WHERE id = ?').get(id) as
+    | B2bDigestDbRow
+    | undefined;
+  return row ? mapDigestRow(row) : undefined;
+}
+
+/** URL hash 查摘要（T-06-013 缓存复用判据） */
+export function b2bDigestGetByUrlHash(urlHash: string): B2bDigestRow | undefined {
+  const row = getDb()
+    .prepare('SELECT * FROM b2b_page_digests WHERE url_hash = ? ORDER BY created_at DESC LIMIT 1')
+    .get(urlHash) as B2bDigestDbRow | undefined;
+  return row ? mapDigestRow(row) : undefined;
+}
+
+export function b2bDigestSetSummary(id: string, summary: Record<string, unknown>): void {
+  getDb()
+    .prepare('UPDATE b2b_page_digests SET summary_json = ? WHERE id = ?')
+    .run(JSON.stringify(summary), id);
 }
 
 export interface B2bCompanyRow {

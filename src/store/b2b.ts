@@ -159,6 +159,16 @@ interface B2bState {
   removeSite: (id: string) => Promise<void>;
   toggleSite: (id: string) => Promise<void>;
   selectSite: (id: string) => void;
+  /** V3 浏览日志（WP-03）：分页列表 / 筛选 / 选中详情 */
+  browseLogs: { items: B2bBrowseLog[]; total: number };
+  logFilters: B2bBrowseLogQuery;
+  selectedLogDetail: { log: B2bBrowseLog; digest: PageDigest | null; summary: AiPageSummary | null } | null;
+  loadLogs: (filters?: B2bBrowseLogQuery) => Promise<void>;
+  setLogFilters: (filters: B2bBrowseLogQuery) => void;
+  loadLogDetail: (id: string) => Promise<void>;
+  clearSelectedLog: () => void;
+  setLogFeedback: (id: string, feedback: 'up' | 'down') => Promise<void>;
+  purgeLogs: (days: number) => Promise<void>;
   /** ③ 人工调整已显式确认（点过「确认页面」按钮；重选数据源后复位） */
   manualConfirmed: boolean;
   /** ③ 显式确认当前页面（解锁 ④ 自动巡航的唯一途径） */
@@ -213,6 +223,9 @@ export const useB2bStore = create<B2bState>()((set, get) => ({
   sites: [],
   sitesLoadedV3: false,
   selectedSiteId: null,
+  browseLogs: { items: [], total: 0 },
+  logFilters: {},
+  selectedLogDetail: null,
   manualConfirmed: false,
   cruising: false,
   lastSummary: null,
@@ -411,6 +424,57 @@ export const useB2bStore = create<B2bState>()((set, get) => ({
     set({ selectedSiteId: id, manualConfirmed: false, step: 'manual' });
     // 选中即在浏览器列打开站点主页（与 V2 selectSource 同语义，数据源不同）
     useEmbedBrowser.getState().openUrl(site.homepage, site.name);
+  },
+
+  /* ---------- V3 浏览日志（WP-03）：数据动作，日志面板 UI 在 WP-12 接入 ---------- */
+
+  loadLogs: async (filters) => {
+    const merged = { ...get().logFilters, ...filters };
+    set({ logFilters: merged });
+    try {
+      const res = await bridge.b2bBlog.list({ limit: 50, ...merged });
+      set({ browseLogs: res });
+    } catch (e) {
+      toast.error((e as Error).message || '浏览日志加载失败');
+    }
+  },
+
+  setLogFilters: (filters) => {
+    set({ logFilters: filters });
+    void get().loadLogs(filters);
+  },
+
+  loadLogDetail: async (id) => {
+    try {
+      const detail = await bridge.b2bBlog.detail(id);
+      set({ selectedLogDetail: detail });
+    } catch (e) {
+      toast.error((e as Error).message || '日志详情加载失败');
+    }
+  },
+
+  clearSelectedLog: () => set({ selectedLogDetail: null }),
+
+  setLogFeedback: async (id, feedback) => {
+    // 渲染层侧反馈：主进程通道在 WP-12 接线（b2b:blog.feedback），当前走 detail 桩暂存
+    // 本地乐观更新，避免 UI 无响应
+    set((s) => ({
+      browseLogs: {
+        ...s.browseLogs,
+        items: s.browseLogs.items.map((l) => (l.id === id ? { ...l, feedback } : l)),
+      },
+    }));
+    void id; void feedback;
+  },
+
+  purgeLogs: async (days) => {
+    try {
+      const { removed } = await bridge.b2bBlog.purge(days);
+      toast.success(`已清理 ${removed} 条过期日志`);
+      await get().loadLogs();
+    } catch (e) {
+      toast.error((e as Error).message || '清理失败');
+    }
   },
 
   selectSource: (id) => {
