@@ -379,7 +379,8 @@ function initSchema() {
       updated_at    TEXT NOT NULL,
       relevance       TEXT,
       relevance_score INTEGER,
-      log_id          TEXT
+      log_id          TEXT,
+      dedupe_norm     TEXT
     );
     CREATE UNIQUE INDEX IF NOT EXISTS idx_b2b_companies_key    ON b2b_companies(dedupe_key);
     CREATE INDEX IF NOT EXISTS idx_b2b_companies_score  ON b2b_companies(score);
@@ -690,9 +691,30 @@ function initSchema() {
       d.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_b2b_companies_key ON b2b_companies(dedupe_key)');
       d.exec('CREATE INDEX IF NOT EXISTS idx_b2b_companies_score ON b2b_companies(score)');
       d.exec('CREATE INDEX IF NOT EXISTS idx_b2b_companies_status ON b2b_companies(status)');
-    });
+      d.exec('CREATE INDEX IF NOT EXISTS idx_b2b_companies_norm ON b2b_companies(dedupe_norm)');
+      });
     migrateCompanies();
   }
+
+  // V3 WP-11（T-11-007/009）：b2b_companies 增加 dedupe_norm 列（跨类型归一去重）+ 历史回填
+  const companyCols2 = (d.prepare('PRAGMA table_info(b2b_companies)').all() as Array<{ name: string }>).map((c) => c.name);
+  if (!companyCols2.includes('dedupe_norm')) {
+    d.exec('ALTER TABLE b2b_companies ADD COLUMN dedupe_norm TEXT');
+  }
+  // 回填幂等：每次启动把 norm 为 NULL 的行补齐（含重建迁移拷贝过来的历史行）
+  const nullNorm = d.prepare('SELECT id, dedupe_key FROM b2b_companies WHERE dedupe_norm IS NULL').all() as
+    Array<{ id: string; dedupe_key: string }>;
+  if (nullNorm.length > 0) {
+    const upd = d.prepare('UPDATE b2b_companies SET dedupe_norm = ? WHERE id = ?');
+    const tx = d.transaction(() => {
+      for (const r of nullNorm) {
+        const i = r.dedupe_key.lastIndexOf('::');
+        upd.run(i > 0 ? r.dedupe_key.slice(0, i) : r.dedupe_key, r.id);
+      }
+    });
+    tx();
+  }
+  d.exec('CREATE INDEX IF NOT EXISTS idx_b2b_companies_norm ON b2b_companies(dedupe_norm)');
 
   // V3 WP-07：b2b_companies 相关性列（幂等；新建表已含，旧表补列）
   ensureB2bCompanyRelevanceColumns(d);
@@ -3043,6 +3065,8 @@ export interface B2bCompanyRow {
   relevanceScore?: number;
   /** 来源浏览日志 id（T-11-034 预埋） */
   logId?: string;
+  /** V3 跨类型归一名（T-11-006）：不含源类型的去重键；同司 bid+media 合并 */
+  dedupeNorm?: string;
   score: number;
   status: 'New' | 'Imported' | 'Ignored';
   firstSeenAt: string;
@@ -3067,6 +3091,7 @@ interface B2bCompanyDbRow {
   relevance: B2bCompanyRow['relevance'] | null;
   relevance_score: number | null;
   log_id: string | null;
+  dedupe_norm: string | null;
 }
 
 function mapCompanyRow(r: B2bCompanyDbRow): B2bCompanyRow {
@@ -3088,6 +3113,7 @@ function mapCompanyRow(r: B2bCompanyDbRow): B2bCompanyRow {
     relevance: r.relevance ?? undefined,
     relevanceScore: r.relevance_score ?? undefined,
     logId: r.log_id ?? undefined,
+    dedupeNorm: r.dedupe_norm ?? undefined,
   };
 }
 
@@ -3139,9 +3165,9 @@ export function b2bCompanyUpsertBatch(
   const d = getDb();
   const stmt = d.prepare(
     `INSERT INTO b2b_companies
-       (id, icp_id, name, dedupe_key, source, source_url, website, region, scale, signals, score, status, first_seen_at, updated_at, relevance, relevance_score, log_id)
+       (id, icp_id, name, dedupe_key, source, source_url, website, region, scale, signals, score, status, first_seen_at, updated_at, relevance, relevance_score, log_id, dedupe_norm)
      VALUES
-       (@id, @icpId, @name, @dedupeKey, @source, @sourceUrl, @website, @region, @scale, @signals, @score, @status, @firstSeenAt, @updatedAt, @relevance, @relevanceScore, @logId)
+       (@id, @icpId, @name, @dedupeKey, @source, @sourceUrl, @website, @region, @scale, @signals, @score, @status, @firstSeenAt, @updatedAt, @relevance, @relevanceScore, @logId, @dedupeNorm)
      ON CONFLICT(dedupe_key) DO UPDATE SET
        name = CASE WHEN excluded.name != '' THEN excluded.name ELSE b2b_companies.name END,
        icp_id = excluded.icp_id,
@@ -3165,19 +3191,55 @@ export function b2bCompanyUpsertBatch(
   let created = 0;
   let deduped = 0;
   const rows: B2bCompanyRow[] = [];
+  const normStmt = d.prepare('SELECT * FROM b2b_companies WHERE dedupe_norm = ? LIMIT 1');
+  const mergeStmt = d.prepare(
+    `UPDATE b2b_companies SET
+       score = MAX(score, @score),
+       signals = @signals,
+       region = CASE WHEN @region != '' THEN @region ELSE region END,
+       source_url = CASE WHEN @sourceUrl != '' THEN @sourceUrl ELSE source_url END,
+       relevance = COALESCE(@relevance, relevance),
+       relevance_score = COALESCE(@relevanceScore, relevance_score),
+       log_id = COALESCE(@logId, log_id),
+       updated_at = @updatedAt
+     WHERE id = @existingId`
+  );
   const tx = d.transaction((items: B2bCompanyRow[]) => {
     for (const item of items) {
-      const existed = selStmt.get(item.dedupeKey) as { id: string } | undefined;
-      if (existed) deduped += 1;
-      else created += 1;
-      stmt.run({
+      const params = {
         ...item,
         signals: JSON.stringify(item.signals),
-        // better-sqlite3 不接受 undefined：可选字段归一为 null
         relevance: item.relevance ?? null,
         relevanceScore: item.relevanceScore ?? null,
         logId: item.logId ?? null,
-      });
+        dedupeNorm: item.dedupeNorm ?? null,
+      };
+      // T-11-008：先按归一键查（跨类型合并），命中即 JS 合并（评分取高/信号并集），不再插入
+      const normHit = item.dedupeNorm
+        ? (normStmt.get(item.dedupeNorm) as B2bCompanyDbRow | undefined)
+        : undefined;
+      if (normHit && normHit.dedupe_key !== item.dedupeKey) {
+        const existing = mapCompanyRow(normHit);
+        const mergedSignals = [...new Set([...existing.signals, ...item.signals])];
+        mergeStmt.run({
+          existingId: normHit.id,
+          score: Math.max(existing.score, item.score),
+          signals: JSON.stringify(mergedSignals),
+          region: item.region ?? '',
+          sourceUrl: item.sourceUrl ?? '',
+          relevance: item.relevance ?? null,
+          relevanceScore: item.relevanceScore ?? null,
+          logId: item.logId ?? null,
+          updatedAt: item.updatedAt,
+        });
+        deduped += 1;
+        rows.push({ ...existing, score: Math.max(existing.score, item.score), signals: mergedSignals });
+        continue;
+      }
+      const existed = selStmt.get(item.dedupeKey) as { id: string } | undefined;
+      if (existed) deduped += 1;
+      else created += 1;
+      stmt.run(params);
       rows.push(item);
     }
   });

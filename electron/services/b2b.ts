@@ -316,6 +316,12 @@ const COMPANY_LIKE = /(公司|集团|厂|店铺|门市|中心|商行|工作室|�
  *  不做"必须像企业"的强匹配（强匹配会让抖音评论/搜索结果几乎全扔）。 */
 const NICKNAME_NOISE = /^(楼主|层主|回复|视频|赞|踩|关注|分享|收藏|查看更多|更多评论|展开|收起|点赞|评论|首页|上一页|下一页|加载更多|暂无|空)$/;
 
+/** T-11-006：双键去重（key=类型隔离兼容旧数据；norm=跨类型归一） */
+function makeDedupeKeys(rawName: string, srcType: B2bSourceType): { key: string; norm: string } {
+  const clean = cleanName(rawName);
+  return { key: `${clean}::${srcType}`, norm: clean };
+}
+
 /** ③清洗 + ④信号 + ⑤评分：提取条目 → 企业行（批量采集 / 自动巡航共用管线） */
 export function buildCompanyRows(
   entries: RawEntry[],
@@ -350,11 +356,13 @@ export function buildCompanyRows(
     if (opts?.requireCompanyLike && !COMPANY_LIKE.test(rawName)) { filtered += 1; continue; }
     const signals = recognizeSignals(src.type, `${e.title || ''} ${e.company || ''}`);
     const region = e.region || normalizeRegionSafe(e.title, icp);
+    const keys = makeDedupeKeys(rawName, src.type);
     rows.push({
       id: uid('co'),
       icpId: icp.id,
       name: name.slice(0, 80) || dedupe,
-      dedupeKey: `${dedupe}::${src.type}`,
+      dedupeKey: keys.key,
+      dedupeNorm: keys.norm,
       source: src.type,
       sourceUrl: e.url || src.url,
       website: '',
@@ -1414,13 +1422,14 @@ function buildCrmRow(
   fromCaptureId: string;
 } {
   const signalLabels = c.signals.map((s) => SIGNAL_LABELS[s] ?? s).join('/');
+  const relevanceLabel = c.relevance === 'partial' ? '低置信' : c.relevance === 'relevant' ? 'AI 相关' : '—';
   return {
     id: uid('b2b'),
     name: c.name,
     phone: '',
     source: 'B2B',
     grade: c.score >= 8 ? 'A' : c.score >= 6 ? 'B' : 'C',
-    demand: `【B端】信号：${signalLabels || '—'}｜来源：${SOURCE_LABELS[c.source]}｜${c.region || '区域未知'}`,
+    demand: `【B端】信号：${signalLabels || '—'}｜来源：${SOURCE_LABELS[c.source]}｜${c.region || '区域未知'}｜相关度：${relevanceLabel}`,
     status: 'Following',
     nextFollowUp: c.score >= 8 ? new Date(now + 3 * 864e5 + 8 * 36e5).toISOString().slice(0, 10) : '',
     initialScore: c.score * 10,

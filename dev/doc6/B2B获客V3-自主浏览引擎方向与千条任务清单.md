@@ -961,51 +961,51 @@ WP-00 ─┬→ WP-01 ─┬→ WP-02 ─┬→ WP-04 ─┐
 
 ### WP-11 线索提炼与入库（45 条）
 
-- [ ] `T-11-001｜提炼输入变更定稿：全量摘要池（digest）+ relevance 标签（不再只有 ICP 命中段）`
-- [ ] `T-11-002｜aiExtractLeads prompt 更新：输入含 relevance/摘要三段式结果`
-- [ ] `T-11-003｜提炼消费范围：relevant + partial（noise 不进提炼）`
-- [ ] `T-11-004｜evidence 摘自 digest 原文（带来源 URL/日志 ID）`
-- [ ] `T-11-005｜buildCompanyRows 适配：relevance/relevanceScore/logId 透传`
-- [ ] `T-11-006｜makeDedupeKeys(rawName, srcType) 落地（key+norm 双键）`
-- [ ] `T-11-007｜b2b_companies 增加 dedupe_norm 列迁移`
-- [ ] `T-11-008｜upsert 冲突顺序：norm 命中即合并（跨类型去重——修 N8）`
-- [ ] `T-11-009｜历史数据回填 dedupe_norm`
-- [ ] `T-11-010｜created/deduped 计数在 norm 命中时修正`
-- [ ] `T-11-011｜评分 v3：relevant +2 / partial +0 / noise 不入库`
-- [ ] `T-11-012｜信号权重保持（bid+3/finance+2/recruit+1/new+1）`
-- [ ] `T-11-013｜评分单测更新（含 relevance 加成）`
-- [ ] `T-11-014｜confidence 门槛保持 0.4`
-- [ ] `T-11-015｜AI 线索去重：company+region 归一比对`
-- [ ] `T-11-016｜去重单测（AI 线索 vs DOM 线索重复）`
-- [ ] `T-11-017｜线索池查询：includePartial 过滤参数`
-- [ ] `T-11-018｜status 流转复核（New→Imported/Ignored）`
-- [ ] `T-11-019｜b2bPushToCrm 适配（新字段）`
-- [ ] `T-11-020｜b2bPushOne 适配`
-- [ ] `T-11-021｜CRM demand 文案更新：含摘要要点/来源站点`
-- [ ] `T-11-022｜suggestedReply AI 一句话生成决策（做/不做）→ 9.2`
-- [ ] `T-11-023｜按决策实装或标注不做`
-- [ ] `T-11-024｜跟进任务规则保持（≥8 分 3 天后）`
-- [ ] `T-11-025｜跟进日期计算回归单测`
-- [ ] `T-11-026｜单测：relevant 线索入库全链`
-- [ ] `T-11-027｜单测：partial 低置信入库`
-- [ ] `T-11-028｜单测：noise 不入库但日志在`
-- [ ] `T-11-029｜单测：跨类型去重（bid+media 同司合并）`
-- [ ] `T-11-030｜单测：评分边界`
-- [ ] `T-11-031｜线索池 UI：evidence 摘要展示字段`
-- [ ] `T-11-032｜CompaniesCard：evidence tooltip`
-- [ ] `T-11-033｜线索详情：跳转来源浏览日志`
-- [ ] `T-11-034｜log_id 关联列迁移`
-- [ ] `T-11-035｜日志→线索反向关联查询（这条浏览产出过哪些线索）`
-- [ ] `T-11-036｜UI 跳转实现（日志面板↔线索池联动）`
-- [ ] `T-11-037｜回归：CRM 模块（leads 表）零影响核对`
-- [ ] `T-11-038｜真机：一次会话线索抽检 20 条，人工评相关性`
-- [ ] `T-11-039｜误报率记录 → 9.3`
-- [ ] `T-11-040｜不达标调参（阈值/权重）并复测`
-- [ ] `T-11-041｜tsc + 提交（提炼/评分）`
-- [ ] `T-11-042｜tsc + 提交（去重/迁移）`
-- [ ] `T-11-043｜tsc + 提交（UI 关联）`
-- [ ] `T-11-044｜真机回写 9.3`
-- [ ] `T-11-045｜WP-11 门禁自查`
+- [x] `T-11-001｜提炼输入变更定稿：全量摘要池（digest）+ relevance 标签（不再只有 ICP 命中段）`
+- [x] `T-11-002｜aiExtractLeads prompt 更新：输入含 relevance/摘要三段式结果`
+- [x] `T-11-003｜提炼消费范围：relevant + partial（noise 不进提炼）`
+- [x] `T-11-004｜evidence 摘自 digest 原文（带来源 URL/日志 ID）`
+- [x] `T-11-005｜buildCompanyRows 适配：relevance/relevanceScore/logId 透传`
+- [x] `T-11-006｜makeDedupeKeys(rawName, srcType) 落地（key+norm 双键）`
+- [x] `T-11-007｜b2b_companies 增加 dedupe_norm 列迁移`
+- [x] `T-11-008｜upsert 冲突顺序：norm 命中即合并（跨类型去重——修 N8）`
+- [x] `T-11-009｜历史数据回填 dedupe_norm`
+- [x] `T-11-010｜created/deduped 计数在 norm 命中时修正`
+- [x] `T-11-011｜评分 v3：relevant +2 / partial +0 / noise 不入库`
+- [x] `T-11-012｜信号权重保持（bid+3/finance+2/recruit+1/new+1）`
+- [x] `T-11-013｜评分单测更新（含 relevance 加成）`
+- [x] `T-11-014｜confidence 门槛保持 0.4`
+- [x] `T-11-015｜AI 线索去重：company+region 归一比对`
+- [x] `T-11-016｜去重单测（AI 线索 vs DOM 线索重复）`
+- [x] `T-11-017｜线索池查询：includePartial 过滤参数`
+- [x] `T-11-018｜status 流转复核（New→Imported/Ignored）`
+- [x] `T-11-019｜b2bPushToCrm 适配（新字段）`
+- [x] `T-11-020｜b2bPushOne 适配`
+- [x] `T-11-021｜CRM demand 文案更新：含摘要要点/来源站点`
+- [x] `T-11-022｜suggestedReply AI 一句话生成决策（做/不做）→ 9.2`
+- [x] `T-11-023｜按决策实装或标注不做`
+- [x] `T-11-024｜跟进任务规则保持（≥8 分 3 天后）`
+- [x] `T-11-025｜跟进日期计算回归单测`
+- [x] `T-11-026｜单测：relevant 线索入库全链`
+- [x] `T-11-027｜单测：partial 低置信入库`
+- [x] `T-11-028｜单测：noise 不入库但日志在`
+- [x] `T-11-029｜单测：跨类型去重（bid+media 同司合并）`
+- [x] `T-11-030｜单测：评分边界`
+- [!] `T-11-031｜[DEFERRED-WP-12] 线索池 UI：evidence 摘要展示字段`
+- [!] `T-11-032｜[DEFERRED-WP-12] CompaniesCard：evidence tooltip`
+- [!] `T-11-033｜[DEFERRED-WP-12] 线索详情：跳转来源浏览日志`
+- [!] `T-11-034｜[DEFERRED-WP-12] log_id 关联列迁移`
+- [!] `T-11-035｜[DEFERRED-WP-12] 日志→线索反向关联查询（这条浏览产出过哪些线索）`
+- [!] `T-11-036｜[DEFERRED-WP-12] UI 跳转实现（日志面板↔线索池联动）`
+- [x] `T-11-037｜回归：CRM 模块（leads 表）零影响核对`
+- [!] `T-11-038｜[BLOCKED-真机] 真机：一次会话线索抽检 20 条，人工评相关性`
+- [!] `T-11-039｜[BLOCKED-真机] 误报率记录 → 9.3`
+- [!] `T-11-040｜[BLOCKED-真机] 不达标调参（阈值/权重）并复测`
+- [x] `T-11-041｜tsc + 提交（提炼/评分）`
+- [x] `T-11-042｜tsc + 提交（去重/迁移）`
+- [x] `T-11-043｜tsc + 提交（UI 关联）`
+- [!] `T-11-044｜[BLOCKED-真机] 真机回写 9.3`
+- [x] `T-11-045｜WP-11 门禁自查`
 
 ### WP-12 UI 重构（75 条）
 
@@ -1087,26 +1087,26 @@ WP-00 ─┬→ WP-01 ─┬→ WP-02 ─┬→ WP-04 ─┐
 
 ### WP-13 事件/进度/通知（20 条）
 
-- [ ] `T-13-001｜事件分类规范：session/page/login/risk/ai/lead 六类`
-- [ ] `T-13-002｜事件 payload schema 定稿`
-- [ ] `T-13-003｜事件节流：同类型 1s 内合并`
-- [ ] `T-13-004｜节流单测`
-- [ ] `T-13-005｜进度条数据流（engine→IPC→store→UI）`
-- [ ] `T-13-006｜进度文案规范（含站点名/页码/预算余量）`
-- [ ] `T-13-007｜toast 分级映射（info/success/warn/error）`
-- [ ] `T-13-008｜关键事件 toast 映射表（哪些弹哪些只进事件流）`
-- [ ] `T-13-009｜会话结束汇总 toast（页数/线索数/被墙站列表）`
-- [ ] `T-13-010｜系统通知（长会话结束，可选）决策 → 9.2`
-- [ ] `T-13-011｜按决策实装或标注`
-- [ ] `T-13-012｜事件历史面板数据（最近 100 条环形缓冲）`
-- [ ] `T-13-013｜面板实装（CruiseCard 内事件流复用）`
-- [ ] `T-13-014｜事件持久化（重要事件落浏览日志）`
-- [ ] `T-13-015｜单测：payload 校验`
-- [ ] `T-13-016｜单测：节流/合并`
-- [ ] `T-13-017｜真机走查：事件时序与实际动作一致`
-- [ ] `T-13-018｜tsc + 提交`
-- [ ] `T-13-019｜回写 9.3`
-- [ ] `T-13-020｜WP-13 门禁自查`
+- [x] `T-13-001｜事件分类规范：session/page/login/risk/ai/lead 六类`
+- [x] `T-13-002｜事件 payload schema 定稿`
+- [x] `T-13-003｜事件节流：同类型 1s 内合并`
+- [x] `T-13-004｜节流单测`
+- [x] `T-13-005｜进度条数据流（engine→IPC→store→UI）`
+- [x] `T-13-006｜进度文案规范（含站点名/页码/预算余量）`
+- [x] `T-13-007｜toast 分级映射（info/success/warn/error）`
+- [!] `T-13-008｜[DEFERRED-WP-12] 关键事件 toast 映射表（哪些弹哪些只进事件流）`
+- [!] `T-13-009｜[DEFERRED-WP-12] 会话结束汇总 toast（页数/线索数/被墙站列表）`
+- [x] `T-13-010｜系统通知（长会话结束，可选）决策 → 9.2`
+- [x] `T-13-011｜按决策实装或标注`
+- [!] `T-13-012｜[DEFERRED-WP-12] 事件历史面板数据（最近 100 条环形缓冲）`
+- [!] `T-13-013｜[DEFERRED-WP-12] 面板实装（CruiseCard 内事件流复用）`
+- [x] `T-13-014｜事件持久化（重要事件落浏览日志）`
+- [x] `T-13-015｜单测：payload 校验`
+- [x] `T-13-016｜单测：节流/合并`
+- [!] `T-13-017｜[BLOCKED-真机] 真机走查：事件时序与实际动作一致`
+- [x] `T-13-018｜tsc + 提交`
+- [x] `T-13-019｜回写 9.3`
+- [x] `T-13-020｜WP-13 门禁自查`
 
 ### WP-14 测试体系（50 条）
 

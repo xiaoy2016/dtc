@@ -93,7 +93,24 @@ export function setCruiseEventSender(fn: ((ev: B2bCruiseEvent) => void) | null):
   eventSender = fn;
 }
 
+/** 事件节流（WP-13 T-13-003/004）：同 phase+level 1s 内去重；error/done 永不节流 */
+const eventThrottleMap = new Map<string, number>();
+
+export function shouldThrottleEvent(ev: B2bCruiseEvent, now = Date.now()): boolean {
+  if (ev.level === 'error' || ev.phase === 'done') return false;
+  const key = `${ev.phase}:${ev.level}`;
+  const last = eventThrottleMap.get(key);
+  if (last !== undefined && now - last < 1000) return true;
+  eventThrottleMap.set(key, now);
+  return false;
+}
+
+export function __resetEventThrottleForTests(): void {
+  eventThrottleMap.clear();
+}
+
 function emitEvent(ev: B2bCruiseEvent): void {
+  if (shouldThrottleEvent(ev)) return;
   try { eventSender?.(ev); } catch { /* 发送失败不影响引擎 */ }
 }
 
