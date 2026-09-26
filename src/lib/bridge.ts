@@ -175,6 +175,43 @@ const fallback: BridgeApi = {
       throw new Error('浏览器模式不支持 B 端获客流水线，请使用桌面端');
     },
   },
+  // B2B V3：浏览器模式降级（查询空集合，写入类抛错——与 b2b 同策略，不造假数据）
+  b2bSites: {
+    list: async () => [],
+    upsert: async () => {
+      throw new Error('浏览器模式不支持网站池写入，请使用桌面端');
+    },
+    remove: async () => {},
+    toggle: async () => {
+      throw new Error('浏览器模式不支持网站池写入，请使用桌面端');
+    },
+    ensureDefaults: async () => [],
+  },
+  b2bBlog: {
+    list: async () => ({ items: [], total: 0 }),
+    detail: async () => null,
+    exportLogs: async () => {
+      throw new Error('浏览器模式不支持日志导出，请使用桌面端');
+    },
+    purge: async () => ({ removed: 0 }),
+    stats: async () => ({ actionCounts: {}, total: 0 }),
+  },
+  b2bSession: {
+    start: async () => {
+      throw new Error('浏览器模式不支持自主巡航，请使用桌面端');
+    },
+    pause: async () => {
+      throw new Error('浏览器模式不支持自主巡航，请使用桌面端');
+    },
+    resume: async () => {
+      throw new Error('浏览器模式不支持自主巡航，请使用桌面端');
+    },
+    stop: async () => {
+      throw new Error('浏览器模式不支持自主巡航，请使用桌面端');
+    },
+    status: async () => null,
+    loginStates: async () => [],
+  },
   llm: {
     chat: async () => {
       throw new Error(

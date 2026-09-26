@@ -83,6 +83,7 @@ import { openInAppBrowser, setBrowserParent } from './services/inapp-browser';
 import { setContainerHost, setEmbeddedBounds } from './services/publish/browser/container';
 import { registerBrowserControlIpc } from './services/browser-control';
 import * as b2bService from './services/b2b';
+import * as b2bV3 from './services/b2b-v3';
 
 // ── 证书容错：仅放行已知平台域名，不全局放行 ──
 const CERT_ALLOW_DOMAINS = [
@@ -500,6 +501,24 @@ function registerIpc() {
   ipcMain.handle('b2b:companyIgnore', guard((_e: any, id: string) => b2bService.b2bCompanyIgnore(id)));
   ipcMain.handle('b2b:pushToCrm', guard((_e: any, minScore: number) => b2bService.b2bPushToCrm(minScore)));
   ipcMain.handle('b2b:pushOne', guard((_e: any, id: string) => b2bService.b2bPushOne(id)));
+
+  /* ---------- B2B V3：网站池 / 浏览日志 / 巡航会话（WP-01 骨架，WP-02/03/08 逐个实装） ---------- */
+  ipcMain.handle('b2b:sites.list', guard(() => b2bV3.sitesList()));
+  ipcMain.handle('b2b:sites.upsert', guard((_e: any, site: any) => b2bV3.sitesUpsert(site)));
+  ipcMain.handle('b2b:sites.remove', guard((_e: any, id: string) => b2bV3.sitesRemove(id)));
+  ipcMain.handle('b2b:sites.toggle', guard((_e: any, id: string, enabled: boolean) => b2bV3.sitesToggle(id, enabled)));
+  ipcMain.handle('b2b:sites.ensureDefaults', guard(() => b2bV3.sitesEnsureDefaults()));
+  ipcMain.handle('b2b:blog.list', guard((_e: any, query: any) => b2bV3.blogList(query)));
+  ipcMain.handle('b2b:blog.detail', guard((_e: any, id: string) => b2bV3.blogDetail(id)));
+  ipcMain.handle('b2b:blog.export', guard((_e: any, opts: any) => b2bV3.blogExport(opts)));
+  ipcMain.handle('b2b:blog.purge', guard((_e: any, days: number) => b2bV3.blogPurge(days)));
+  ipcMain.handle('b2b:blog.stats', guard((_e: any, query: any) => b2bV3.blogStats(query)));
+  ipcMain.handle('b2b:session.start', guard((_e: any, input: any) => b2bV3.sessionStart(input)));
+  ipcMain.handle('b2b:session.pause', guard(() => b2bV3.sessionPause()));
+  ipcMain.handle('b2b:session.resume', guard(() => b2bV3.sessionResume()));
+  ipcMain.handle('b2b:session.stop', guard(() => b2bV3.sessionStop()));
+  ipcMain.handle('b2b:session.status', guard(() => b2bV3.sessionStatus()));
+  ipcMain.handle('b2b:session.loginStates', guard(() => b2bV3.sessionLoginStates()));
 
   /* ---------- Channel 渠道集成 ---------- */
 

@@ -10,13 +10,46 @@ import { extractJson } from '@/lib/utils';
 import { chatText } from '@/services/llm';
 import { toast } from '@/components/ui/Toast';
 import type {
+  AiPageSummary,
+  B2bBrowseAction,
+  B2bBrowseLog,
+  B2bBrowseLogQuery,
   B2bCollectSummary,
   B2bCompany,
+  B2bCruiseConfig,
+  B2bCruiseSession,
   B2bIcpProfile,
+  B2bLoginPolicy,
+  B2bLoginState,
+  B2bPublicPath,
+  B2bRelevance,
+  B2bSessionStats,
+  B2bSessionStatus,
+  B2bSite,
   B2bSource,
+  PageDigest,
 } from '../../electron/shared/contract';
 
-export type { B2bCompany, B2bIcpProfile, B2bSource, B2bCollectSummary };
+export type {
+  AiPageSummary,
+  B2bBrowseAction,
+  B2bBrowseLog,
+  B2bBrowseLogQuery,
+  B2bCompany,
+  B2bCruiseConfig,
+  B2bCruiseSession,
+  B2bIcpProfile,
+  B2bLoginPolicy,
+  B2bLoginState,
+  B2bPublicPath,
+  B2bRelevance,
+  B2bSessionStats,
+  B2bSessionStatus,
+  B2bSite,
+  B2bSource,
+  B2bCollectSummary,
+  PageDigest,
+};
 
 /* ---------- 流水线步骤（步骤条 / 页面切换 / 卡片徽章的唯一来源） ---------- */
 

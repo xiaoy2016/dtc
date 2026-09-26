@@ -340,9 +340,10 @@ export interface B2bCruiseAiConfig {
   baseUrl?: string;
 }
 
-/** 巡航模式：
- *  - humanWatch 人盯盘（默认）：AI 只提炼「人当前看到的页面」，一页一分析，由用户手动翻页驱动；
- *  - auto 半自动：滚动+提取+AI 挑页循环（含全部拟人化改造），适用结构化站点（招投标/工商/B2B）。 */
+/** 巡航模式（V3 语义调整）：
+ *  - humanWatch 单步手动模式（V3 起不再是默认）：AI 只提炼「人当前看到的页面」，一页一分析，由用户手动翻页驱动；
+ *  - auto 半自动：滚动+提取+AI 挑页循环；V3 由自主巡航引擎（b2bSession.start）接管为主路径，
+ *    本字段保留兼容 V2 调用方，默认值的切换在 store 层完成（T-01-035）。 */
 export type B2bCruiseMode = 'humanWatch' | 'auto';
 
 /** ④ 自动巡航输入：人工确认的页面（原地巡航，不重载）+ ICP + 模型配置 */
@@ -401,6 +402,203 @@ export interface B2bApi {
   pushToCrm(minScore: number): Promise<{ pushed: number }>;
   /** ⑥ 单条入表（精确推送指定企业，不受阈值影响） */
   pushOne(id: string): Promise<{ pushed: number }>;
+}
+
+/* ---------------- B2B V3：自主浏览引擎（网站池 / 浏览日志 / 巡航会话） ----------------
+ * 契约原则：全部新增字段可选可缺省，不破坏 V2 既有契约（T-01-013）。
+ * 事件通道：'b2b:cruise-event'（主进程 → 渲染层，payload 为 B2bCruiseEvent，引擎 WP-08 实装）。
+ */
+
+/** 站点登录策略：none=全站免登 / optional=部分页面免登 / required=登录后才有浏览价值 */
+export type B2bLoginPolicy = 'none' | 'optional' | 'required';
+
+/** 免登录公共页：登录墙命中后引擎按序尝试的替代页面（R3 柔性路由） */
+export interface B2bPublicPath {
+  url: string;
+  note?: string;
+}
+
+/** 网站池站点（V3 ② 步）：替代 V2 数据源（B2bSource 渐进退役，迁移期并存） */
+export interface B2bSite {
+  id: string;
+  name: string;
+  homepage: string;
+  type: B2bSourceType;
+  loginPolicy: B2bLoginPolicy;
+  /** 免登录公共页（≤10；同域校验由主进程负责） */
+  publicPaths: B2bPublicPath[];
+  /** 用户备注：这个站怎么看 */
+  notes?: string;
+  enabled: boolean;
+  createdAt: string;
+}
+
+/** 浏览动作枚举（browse_logs.action）：引擎/管线的每个可审计阶段一条（R4） */
+export type B2bBrowseAction =
+  | 'session-start'
+  | 'session-end'
+  | 'site-enter'
+  | 'page-loaded'
+  | 'browsed'
+  | 'summarized'
+  | 'login-wall'
+  | 'rerouted'
+  | 'cooldown'
+  | 'skipped-budget'
+  | 'empty-page'
+  | 'lead-found';
+
+/** 登录态：unknown = 判据不足（V3 哲学：按可看处理，不终止） */
+export type B2bLoginState = 'logged-in' | 'logged-out' | 'unknown' | 'cooldown';
+
+/** 弱关联标签：relevant=进管线 / partial=低置信可看 / noise=放弃入库但留日志（R5） */
+export type B2bRelevance = 'relevant' | 'partial' | 'noise';
+
+/** 浏览日志：一行 = 引擎的一次可审计动作 */
+export interface B2bBrowseLog {
+  id: string;
+  sessionId: string;
+  siteId: string;
+  url: string;
+  title: string;
+  visitedAt: string;
+  /** 停留时长 ms（拟人指标，R6） */
+  dwellMs?: number;
+  /** 滚动深度 0-1 */
+  scrollDepth?: number;
+  action: B2bBrowseAction;
+  loginState?: B2bLoginState;
+  digestId?: string;
+  /** AI 三段式摘要 id（关联 AiPageSummary 存储） */
+  summaryId?: string;
+  relevance?: B2bRelevance;
+  relevanceScore?: number;
+  extractCount?: number;
+  leadCount?: number;
+  referrerUrl?: string;
+  /** 路由原因：login-wall='no-login' / rerouted='wall:site' / cooldown='risk' 等 */
+  reason?: string;
+  /** 用户反馈（相关/不相关），驱动 ICP 调优 */
+  feedback?: 'up' | 'down';
+}
+
+/** 浏览日志查询条件（全可选） */
+export interface B2bBrowseLogQuery {
+  sessionId?: string;
+  siteId?: string;
+  action?: B2bBrowseAction;
+  dateFrom?: string;
+  dateTo?: string;
+  limit?: number;
+  offset?: number;
+}
+
+/** 巡航会话状态 */
+export type B2bSessionStatus = 'running' | 'paused' | 'stopped' | 'finished' | 'failed';
+
+/** 会话统计 */
+export interface B2bSessionStats {
+  pages: number;
+  digests: number;
+  leads: number;
+  loginWalls: number;
+  reroutes: number;
+  cooldowns: number;
+  skippedBudget: number;
+  emptyPages: number;
+}
+
+/** 自主巡航会话（R1/R6）：引擎一次"慢慢看网站池"的完整上下文 */
+export interface B2bCruiseSession {
+  id: string;
+  status: B2bSessionStatus;
+  /** 预算快照 */
+  budgets: B2bCruiseConfig;
+  /** 站点轮转队列（siteId 有序，round-robin） */
+  siteQueue: string[];
+  currentSiteId?: string;
+  startedAt: string;
+  endedAt?: string;
+  stats?: B2bSessionStats;
+}
+
+/** 巡航预算与开关（全部可选，主进程负责默认值与夹取） */
+export interface B2bCruiseConfig {
+  /** 每站页数上限（默认 5） */
+  perSitePages?: number;
+  /** 每站停留分钟数上限（默认 8） */
+  perSiteMinutes?: number;
+  /** 全局会话分钟数上限（默认 30） */
+  globalMinutes?: number;
+  /** 能搜就按 ICP 搜（用户目标：看到 → 搜索引导注意），默认 true */
+  allowSearchFill?: boolean;
+  /** AI 摘要模式：off=不摘要 local=仅本地 digest ai=三段式 AI（默认 ai，无 Key 自动降级 local） */
+  aiSummaryMode?: 'off' | 'local' | 'ai';
+  /** 每站搜索关键词轮换预算（默认 3） */
+  searchKeywordsPerSite?: number;
+}
+
+/** 页面摘要（R5「看到什么记什么」）：Reader 全量产出，无前置 ICP 过滤 */
+export interface PageDigest {
+  digestId: string;
+  url: string;
+  title: string;
+  headings: string[];
+  /** 信息量排序后的正文/列表/评论段（≤30 段） */
+  blocks: string[];
+  /** 实体命中（供相关性与信号识别） */
+  entities: { companies: string[]; regions: string[]; dates: string[]; amounts: string[] };
+  /** ICP 关键词命中（只标注，不过滤） */
+  keywordsHit: string[];
+  /** 本地弱相关预分 0-100 */
+  relevancePre: number;
+  createdAt: string;
+}
+
+/** AI 三段式摘要（R7：看到什么 / 发现什么 / 总结什么） */
+export interface AiPageSummary {
+  summaryId: string;
+  digestId: string;
+  /** 看到什么：页面主体 ≤50 字 */
+  saw: string;
+  /** 发现什么：值得注意的信号列表（企业/采购/招聘/融资…） */
+  found: string[];
+  /** 总结什么：对该 ICP 的价值一句话（无关也直说） */
+  summary: string;
+  relevance: B2bRelevance;
+  relevanceScore: number;
+  confidence: number;
+  promptVer: string;
+  model?: string;
+  createdAt: string;
+}
+
+/** 网站池 API */
+export interface B2bSitesApi {
+  list(): Promise<B2bSite[]>;
+  upsert(site: B2bSite): Promise<B2bSite>;
+  remove(id: string): Promise<void>;
+  toggle(id: string, enabled: boolean): Promise<B2bSite>;
+  ensureDefaults(): Promise<B2bSite[]>;
+}
+
+/** 浏览日志 API */
+export interface B2bBlogApi {
+  list(query?: B2bBrowseLogQuery): Promise<{ items: B2bBrowseLog[]; total: number }>;
+  detail(id: string): Promise<{ log: B2bBrowseLog; digest: PageDigest | null; summary: AiPageSummary | null } | null>;
+  exportLogs(opts: { format: 'json' | 'csv'; sessionId?: string; siteId?: string }): Promise<{ path: string }>;
+  purge(retentionDays: number): Promise<{ removed: number }>;
+  stats(query?: { siteId?: string }): Promise<{ actionCounts: Record<string, number>; total: number }>;
+}
+
+/** 巡航会话 API（引擎控制台数据源；WP-08 实装引擎，本契约先行） */
+export interface B2bSessionApi {
+  start(input: { config?: B2bCruiseConfig; siteIds?: string[] }): Promise<B2bCruiseSession>;
+  pause(): Promise<B2bCruiseSession>;
+  resume(): Promise<B2bCruiseSession>;
+  stop(): Promise<B2bCruiseSession>;
+  status(): Promise<B2bCruiseSession | null>;
+  loginStates(): Promise<Array<{ siteId: string; state: B2bLoginState; checkedAt: string }>>;
 }
 
 export interface LlmApi {
@@ -1565,6 +1763,12 @@ export interface BridgeApi {
   /** 浏览器控制标准接口（内容获取 / 操作 / 巡视） */
   readonly browserctl: BrowserControlApi;
   readonly b2b: B2bApi;
+  /** B2B V3：网站池 */
+  readonly b2bSites: B2bSitesApi;
+  /** B2B V3：浏览日志 */
+  readonly b2bBlog: B2bBlogApi;
+  /** B2B V3：自主巡航会话 */
+  readonly b2bSession: B2bSessionApi;
   readonly llm: LlmApi;
   readonly ocr: OcrApi;
   readonly ops: OpsApi;

@@ -178,46 +178,46 @@ WP-00 ─┬→ WP-01 ─┬→ WP-02 ─┬→ WP-04 ─┐
 
 ### WP-01 契约与数据模型重构（40 条）
 
-- [ ] `T-01-001｜B2bSite 契约草案：id/name/homepage/type/loginPolicy/publicPaths/notes/enabled/createdAt`
-- [ ] `T-01-002｜loginPolicy 语义定稿：'none'|'optional'|'required'（none=全站免登/optional=部分页面免登/required=必须登录才有价值）`
-- [ ] `T-01-003｜publicPaths 模型：[{url,note}] ≤10 条，同域校验规则`
-- [ ] `T-01-004｜B2bBrowseLog 契约草案（sessionId/siteId/url/title/visitedAt/dwellMs/scrollDepth/action/loginState/digestId/summaryId/relevance/extractCount/leadCount/referrerUrl）`
-- [ ] `T-01-005｜BrowseAction 枚举：enter/browsed/summarized/login-wall/rerouted/cooldown/skipped-budget/empty-page/session-start/session-end`
-- [ ] `T-01-006｜B2bCruiseSession 契约草案（id/status/budgets/sitesQueue/currentSite/startedAt/endedAt/stats）`
-- [ ] `T-01-007｜SessionStatus 枚举：running/paused/stopped/finished/failed`
-- [ ] `T-01-008｜PageDigest 契约草案（url/title/headings/blocks/entities/keywordsHit/relevancePre/digestId）`
-- [ ] `T-01-009｜AiPageSummary 契约草案（saw/found/summary/relevance/relevanceScore/confidence/promptVer）`
-- [ ] `T-01-010｜CruiseConfig v3 契约草案（perSitePages/perSiteMinutes/globalMinutes/allowSearchFill/aiSummaryMode/budgets）`
-- [ ] `T-01-011｜B2bCollectSummary v3：perSite 统计结构（含 reason/relevance 分布）`
-- [ ] `T-01-012｜B2bCruiseEvent 扩展：session 级事件类型（pause/resume/site-enter/site-leave/reroute/cooldown）`
-- [ ] `T-01-013｜兼容性规则定稿：全部新增字段可选；旧 B2bSource/SourceRow 保留到 WP-02 迁移完成`
-- [ ] `T-01-014｜contract.ts 落地 B2bSite + loginPolicy + publicPaths`
-- [ ] `T-01-015｜contract.ts 落地 BrowseLog/Action`
-- [ ] `T-01-016｜contract.ts 落地 CruiseSession/Status`
-- [ ] `T-01-017｜contract.ts 落地 PageDigest`
-- [ ] `T-01-018｜contract.ts 落地 AiPageSummary`
-- [ ] `T-01-019｜contract.ts 落地 CruiseConfig`
-- [ ] `T-01-020｜tsc 校验（契约零破坏确认）`
-- [ ] `T-01-021｜IPC 规划：b2b:sites.list/upsert/remove/toggle`
-- [ ] `T-01-022｜IPC 规划：b2b:blog.list/detail/export/purge/stats`
-- [ ] `T-01-023｜IPC 规划：b2b:session.start/pause/resume/stop/status/loginStates`
-- [ ] `T-01-024｜IPC 规划：b2b:cruise-event 事件通道（引擎→渲染层）`
-- [ ] `T-01-025｜preload.ts 白名单：sites 四方法`
-- [ ] `T-01-026｜preload.ts 白名单：blog 五方法`
-- [ ] `T-01-027｜preload.ts 白名单：session 六方法 + onCruiseEvent`
-- [ ] `T-01-028｜bridge.ts 渲染层封装：sites`
-- [ ] `T-01-029｜bridge.ts 封装：blog`
-- [ ] `T-01-030｜bridge.ts 封装：session + 事件订阅`
-- [ ] `T-01-031｜main.ts handler 注册骨架（先空实现+参数校验）`
-- [ ] `T-01-032｜旧 b2b:collect/b2b:cruise handler 保留决策与版本注释`
-- [ ] `T-01-033｜渲染层类型 re-export 更新（store/b2b.ts 顶部）`
-- [ ] `T-01-034｜C 端零冲突核对：新表/新通道命名空间核查 → 记录`
-- [ ] `T-01-035｜humanWatch 默认降级的代码注释计划（V3 语义：单步手动模式）`
-- [ ] `T-01-036｜数据字典写入 9.2（新表/新契约字段一览）`
-- [ ] `T-01-037｜tsc + 提交（契约）`
-- [ ] `T-01-038｜tsc + 提交（preload/bridge/main）`
-- [ ] `T-01-039｜渲染层冒烟：bridge 调用空实现无报错`
-- [ ] `T-01-040｜WP-01 门禁自查`
+- [x] `T-01-001｜B2bSite 契约草案：id/name/homepage/type/loginPolicy/publicPaths/notes/enabled/createdAt`
+- [x] `T-01-002｜loginPolicy 语义定稿：'none'|'optional'|'required'（none=全站免登/optional=部分页面免登/required=必须登录才有价值）`
+- [x] `T-01-003｜publicPaths 模型：[{url,note}] ≤10 条，同域校验规则`
+- [x] `T-01-004｜B2bBrowseLog 契约草案（sessionId/siteId/url/title/visitedAt/dwellMs/scrollDepth/action/loginState/digestId/summaryId/relevance/extractCount/leadCount/referrerUrl）`
+- [x] `T-01-005｜BrowseAction 枚举：enter/browsed/summarized/login-wall/rerouted/cooldown/skipped-budget/empty-page/session-start/session-end`
+- [x] `T-01-006｜B2bCruiseSession 契约草案（id/status/budgets/sitesQueue/currentSite/startedAt/endedAt/stats）`
+- [x] `T-01-007｜SessionStatus 枚举：running/paused/stopped/finished/failed`
+- [x] `T-01-008｜PageDigest 契约草案（url/title/headings/blocks/entities/keywordsHit/relevancePre/digestId）`
+- [x] `T-01-009｜AiPageSummary 契约草案（saw/found/summary/relevance/relevanceScore/confidence/promptVer）`
+- [x] `T-01-010｜CruiseConfig v3 契约草案（perSitePages/perSiteMinutes/globalMinutes/allowSearchFill/aiSummaryMode/budgets）`
+- [x] `T-01-011｜B2bCollectSummary v3：perSite 统计结构（含 reason/relevance 分布）`
+- [x] `T-01-012｜B2bCruiseEvent 扩展：session 级事件类型（pause/resume/site-enter/site-leave/reroute/cooldown）`
+- [x] `T-01-013｜兼容性规则定稿：全部新增字段可选；旧 B2bSource/SourceRow 保留到 WP-02 迁移完成`
+- [x] `T-01-014｜contract.ts 落地 B2bSite + loginPolicy + publicPaths`
+- [x] `T-01-015｜contract.ts 落地 BrowseLog/Action`
+- [x] `T-01-016｜contract.ts 落地 CruiseSession/Status`
+- [x] `T-01-017｜contract.ts 落地 PageDigest`
+- [x] `T-01-018｜contract.ts 落地 AiPageSummary`
+- [x] `T-01-019｜contract.ts 落地 CruiseConfig`
+- [x] `T-01-020｜tsc 校验（契约零破坏确认）`
+- [x] `T-01-021｜IPC 规划：b2b:sites.list/upsert/remove/toggle`
+- [x] `T-01-022｜IPC 规划：b2b:blog.list/detail/export/purge/stats`
+- [x] `T-01-023｜IPC 规划：b2b:session.start/pause/resume/stop/status/loginStates`
+- [x] `T-01-024｜IPC 规划：b2b:cruise-event 事件通道（引擎→渲染层）`
+- [x] `T-01-025｜preload.ts 白名单：sites 四方法`
+- [x] `T-01-026｜preload.ts 白名单：blog 五方法`
+- [x] `T-01-027｜preload.ts 白名单：session 六方法 + onCruiseEvent`
+- [x] `T-01-028｜bridge.ts 渲染层封装：sites`
+- [x] `T-01-029｜bridge.ts 封装：blog`
+- [x] `T-01-030｜bridge.ts 封装：session + 事件订阅`
+- [x] `T-01-031｜main.ts handler 注册骨架（先空实现+参数校验）`
+- [x] `T-01-032｜旧 b2b:collect/b2b:cruise handler 保留决策与版本注释`
+- [x] `T-01-033｜渲染层类型 re-export 更新（store/b2b.ts 顶部）`
+- [x] `T-01-034｜C 端零冲突核对：新表/新通道命名空间核查 → 记录`
+- [x] `T-01-035｜humanWatch 默认降级的代码注释计划（V3 语义：单步手动模式）`
+- [x] `T-01-036｜数据字典写入 9.2（新表/新契约字段一览）`
+- [x] `T-01-037｜tsc + 提交（契约）`
+- [x] `T-01-038｜tsc + 提交（preload/bridge/main）`
+- [x] `T-01-039｜渲染层冒烟：bridge 调用空实现无报错`
+- [x] `T-01-040｜WP-01 门禁自查`
 
 ### WP-02 网站池（70 条）
 
@@ -1264,6 +1264,12 @@ WP-00 ─┬→ WP-01 ─┬→ WP-02 ─┬→ WP-04 ─┐
 | 2026-09-26 | T-00-026 | jsdom 环境用 textContent polyfill `innerText` | jsdom 不实现布局属性；提取脚本内 `\s+` 归一后二者等价 |
 | 2026-09-26 | T-00-011~014 | 真机基线豁免出 WP-00 门禁，移交 9.3 用户补录 | 需 GUI 真机交互，AI 无法自动执行 |
 | 2026-09-26 | 基线原则 | 提取基线测试**记录现状而非美化**：百度/企查查兜底选择器零召回作为缺陷基线断言（0 条），改造后由对应任务翻转 | 基线的意义是对照 |
+| 2026-09-26 | T-01-031/032 | 桩服务策略：查询类返回空集合、写入类参数校验后抛「未实装」；V2 旧 handler（b2b:collect/cruise 等）全部原样保留 | 不造假数据写穿；V2/V3 迁移期并存 |
+| 2026-09-26 | T-01-034 | 新命名空间 b2bSites/b2bBlog/b2bSession 与通道 b2b:sites.* / b2b:blog.* / b2b:session.* 全新无冲突（grep 全仓核对） | C 端零影响 |
+| 2026-09-26 | T-01-037/038 | 合并为单笔提交（契约+接线一次落地，tsc/单测同门禁） | 拆分提交无独立可运行价值 |
+| 2026-09-26 | T-01-039 | 渲染层 bridge 调用冒烟以 **stub 单测自动化替代**（v3-stubs.test.ts，4 条）；preload→main 链路真机冒烟移交 9.3 | bridge 桌面端为纯 invoke 转发，单测已覆盖逻辑面 |
+
+**V3 数据字典（T-01-036，契约字段禁改基线）**：`B2bLoginPolicy`(none/optional/required)、`B2bPublicPath{url,note?}`、`B2bSite`、`B2bBrowseAction`(12 枚举)、`B2bLoginState`(4 枚举含 unknown)、`B2bRelevance`(relevant/partial/noise)、`B2bBrowseLog`(18 字段全可选除 id/sessionId/siteId/url/title/visitedAt/action)、`B2bBrowseLogQuery`、`B2bSessionStatus`(5)、`B2bSessionStats`(8 计数)、`B2bCruiseSession`、`B2bCruiseConfig`(6 可选预算项)、`PageDigest`、`AiPageSummary`、API：`B2bSitesApi`(5 方法)/`B2bBlogApi`(5)/`B2bSessionApi`(6)；事件 `b2b:cruise-event`。禁改红线：以上字段一经 WP-02+ 消费，仅允许新增可选字段。
 
 ### 9.3 真机冒烟/验收记录
 

@@ -78,6 +78,29 @@ const bridge: BridgeApi = {
     pushToCrm: (minScore) => ipcRenderer.invoke('b2b:pushToCrm', minScore),
     pushOne: (id) => ipcRenderer.invoke('b2b:pushOne', id),
   },
+  // B2B V3：网站池 / 浏览日志 / 巡航会话（WP-01 契约先行，主进程 WP-02/03/08 逐个实装）
+  b2bSites: {
+    list: () => ipcRenderer.invoke('b2b:sites.list'),
+    upsert: (site) => ipcRenderer.invoke('b2b:sites.upsert', site),
+    remove: (id) => ipcRenderer.invoke('b2b:sites.remove', id),
+    toggle: (id, enabled) => ipcRenderer.invoke('b2b:sites.toggle', id, enabled),
+    ensureDefaults: () => ipcRenderer.invoke('b2b:sites.ensureDefaults'),
+  },
+  b2bBlog: {
+    list: (query) => ipcRenderer.invoke('b2b:blog.list', query),
+    detail: (id) => ipcRenderer.invoke('b2b:blog.detail', id),
+    exportLogs: (opts) => ipcRenderer.invoke('b2b:blog.export', opts),
+    purge: (retentionDays) => ipcRenderer.invoke('b2b:blog.purge', retentionDays),
+    stats: (query) => ipcRenderer.invoke('b2b:blog.stats', query),
+  },
+  b2bSession: {
+    start: (input) => ipcRenderer.invoke('b2b:session.start', input),
+    pause: () => ipcRenderer.invoke('b2b:session.pause'),
+    resume: () => ipcRenderer.invoke('b2b:session.resume'),
+    stop: () => ipcRenderer.invoke('b2b:session.stop'),
+    status: () => ipcRenderer.invoke('b2b:session.status'),
+    loginStates: () => ipcRenderer.invoke('b2b:session.loginStates'),
+  },
   llm: {
     chat: (request) => ipcRenderer.invoke('llm:chat', request),
     abort: (signalId) => ipcRenderer.invoke('llm:abort', signalId),
