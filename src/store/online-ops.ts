@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { bridge } from '@/lib/bridge';
+import { toast } from '@/components/ui/Toast';
 import {
   uid,
   toDateStr,
@@ -78,19 +79,11 @@ export function selectMonthItems(items: ScheduleItem[], today = new Date()): Sch
 
 /* ------------------------------ Store ------------------------------ */
 
-interface TicketLogEntry {
-  id: string;
-  title: string;
-  platform: ContentPlatform;
-  at: string;
-}
-
 interface OnlineOpsState {
   items: ScheduleItem[];
   plans: ContentPlan[];
   opsPlan: OpsPlan | null;
   businessProfile: string;
-  ticketLogs: TicketLogEntry[];
   /** SQLite 是否已加载（仅首次） */
   loaded: boolean;
 
@@ -102,7 +95,6 @@ interface OnlineOpsState {
   removeItem: (id: string) => void;
   togglePublished: (id: string, metrics?: { exposure?: number; clicks?: number; leadsCaptured?: number }) => void;
   updatePlan: (platform: ContentPlatform, patch: Partial<ContentPlan>) => void;
-  logTicket: (title: string, platform: ContentPlatform) => void;
   /** 批量写入排期草稿，返回生成的排期 id 列表（用于生成工单） */
   addDraftItems: (drafts: Omit<ScheduleItem, 'id'>[]) => string[];
   setOpsPlan: (plan: OpsPlan | null) => void;
@@ -127,6 +119,8 @@ const DEFAULT_PLANS: ContentPlan[] = [
   { platform: 'TikTok', weeklyTarget: 2, directions: ['陶瓷装修案例', '产品实测', '装修避坑', '优惠活动'] },
   { platform: 'WeChatChannels', weeklyTarget: 2, directions: ['本地装修案例', '瓷砖铺贴效果', '产品质感实测', '线上专属优惠'] },
   { platform: 'OfficialAccount', weeklyTarget: 1, directions: ['陶瓷装修知识', '产品解读', '门店活动', '客户案例复盘'] },
+  { platform: 'RedNote', weeklyTarget: 2, directions: ['装修效果图种草', '瓷砖避坑笔记', '门店探店', '客户家装故事'] },
+  { platform: 'Kuaishou', weeklyTarget: 1, directions: ['瓷砖铺贴实拍', '装修干货', '门店活动'] },
 ];
 
 export const useOnlineOpsStore = create<OnlineOpsState>((set, get) => ({
@@ -134,16 +128,16 @@ export const useOnlineOpsStore = create<OnlineOpsState>((set, get) => ({
   plans: DEFAULT_PLANS,
   opsPlan: null,
   businessProfile: '',
-  ticketLogs: [],
   loaded: false,
 
   /** 从 SQLite 全量加载所有数据 */
   loadFromDb: async () => {
     try {
-      const [dbItems, dbPlans, dbTickets] = await Promise.all([
+      const [dbItems, dbPlans, dbOpsPlan] = await Promise.all([
         bridge.ops.scheduleList(),
         bridge.ops.planList(),
-        bridge.ops.ticketLogList(50),
+        // OP-02：AI 运营计划按本周周一起始键读回，重启/切 tab 后计划卡片不再丢失
+        bridge.ops.opsPlanGet(weekStart()),
       ]);
 
       // 转换 DB 行到前端类型
@@ -174,14 +168,7 @@ export const useOnlineOpsStore = create<OnlineOpsState>((set, get) => ({
           }))
         : DEFAULT_PLANS;
 
-      const ticketLogs: TicketLogEntry[] = dbTickets.map((r) => ({
-        id: r.id,
-        title: r.title,
-        platform: r.platform,
-        at: r.at,
-      }));
-
-      set({ items, plans, ticketLogs, loaded: true });
+      set({ items, plans, opsPlan: dbOpsPlan, loaded: true });
     } catch (err) {
       console.error('[online-ops] loadFromDb failed:', err);
       set({ loaded: true });
@@ -193,34 +180,51 @@ export const useOnlineOpsStore = create<OnlineOpsState>((set, get) => ({
     const scheduleItem: ScheduleItem = { ...item, id };
     set((s) => ({ items: [...s.items, scheduleItem] }));
 
-    // 异步写入 SQLite（不阻塞 UI）
-    void bridge.ops.scheduleAdd({
-      id,
-      date: scheduleItem.date,
-      platform: scheduleItem.platform,
-      title: scheduleItem.title,
-      type: scheduleItem.type,
-      status: scheduleItem.status,
-      time: scheduleItem.time ?? null,
-      content: scheduleItem.content ?? null,
-      exposure: scheduleItem.exposure ?? 0,
-      clicks: scheduleItem.clicks ?? 0,
-      leadsCaptured: scheduleItem.leadsCaptured ?? 0,
-      publishedAt: scheduleItem.publishedAt ?? null,
-    });
+    // 异步写入 SQLite（不阻塞 UI）；写库失败回滚内存并提示，避免「界面有、重启丢」
+    bridge.ops
+      .scheduleAdd({
+        id,
+        date: scheduleItem.date,
+        platform: scheduleItem.platform,
+        title: scheduleItem.title,
+        type: scheduleItem.type,
+        status: scheduleItem.status,
+        time: scheduleItem.time ?? null,
+        content: scheduleItem.content ?? null,
+        exposure: scheduleItem.exposure ?? 0,
+        clicks: scheduleItem.clicks ?? 0,
+        leadsCaptured: scheduleItem.leadsCaptured ?? 0,
+        publishedAt: scheduleItem.publishedAt ?? null,
+      })
+      .catch((e) => {
+        set((s) => ({ items: s.items.filter((i) => i.id !== id) }));
+        toast.error(`排期保存失败：${(e as Error).message}`);
+      });
     return id;
   },
 
   updateItem: (id, patch) => {
+    const prev = get().items.find((i) => i.id === id);
     set((s) => ({
       items: s.items.map((i) => (i.id === id ? { ...i, ...patch } : i)),
     }));
-    void bridge.ops.scheduleUpdate(id, patch);
+    bridge.ops.scheduleUpdate(id, patch).catch((e) => {
+      if (prev) {
+        set((s) => ({ items: s.items.map((i) => (i.id === id ? prev : i)) }));
+      }
+      toast.error(`排期更新失败：${(e as Error).message}`);
+    });
   },
 
   removeItem: (id) => {
+    const prev = get().items.find((i) => i.id === id);
     set((s) => ({ items: s.items.filter((i) => i.id !== id) }));
-    void bridge.ops.scheduleRemove(id);
+    bridge.ops.scheduleRemove(id).catch((e) => {
+      if (prev) {
+        set((s) => ({ items: [...s.items, prev] }));
+      }
+      toast.error(`排期删除失败：${(e as Error).message}`);
+    });
   },
 
   togglePublished: (id, metrics) => {
@@ -229,11 +233,19 @@ export const useOnlineOpsStore = create<OnlineOpsState>((set, get) => ({
 
     let patch: Partial<ScheduleItem>;
     if (current.status === 'Published') {
-      patch = { status: 'Planned' as const };
+      // OP-13：撤回时一并清理发布痕迹字段（效果数据真值在 publish_records，不会丢历史），
+      // 避免再次发布后 publishedAt 展示旧发布时间的语义混乱
+      patch = {
+        status: 'Planned' as const,
+        exposure: 0,
+        clicks: 0,
+        leadsCaptured: 0,
+        publishedAt: undefined,
+      };
     } else {
+      // v0.3 P04：发布时间真值在 publish_records，此处仅同步状态与效果数据
       patch = {
         status: 'Published' as const,
-        publishedAt: new Date().toISOString(),
         ...(metrics?.exposure != null ? { exposure: metrics.exposure } : {}),
         ...(metrics?.clicks != null ? { clicks: metrics.clicks } : {}),
         ...(metrics?.leadsCaptured != null ? { leadsCaptured: metrics.leadsCaptured } : {}),
@@ -242,27 +254,23 @@ export const useOnlineOpsStore = create<OnlineOpsState>((set, get) => ({
     set((s) => ({
       items: s.items.map((i) => (i.id === id ? { ...i, ...patch } : i)),
     }));
-    void bridge.ops.scheduleUpdate(id, patch);
+    bridge.ops.scheduleUpdate(id, patch).catch((e) => {
+      set((s) => ({ items: s.items.map((i) => (i.id === id ? current : i)) }));
+      toast.error(`状态更新失败：${(e as Error).message}`);
+    });
   },
 
   updatePlan: (platform, patch) => {
+    const prev = get().plans.find((p) => p.platform === platform);
     set((s) => ({
       plans: s.plans.map((p) => (p.platform === platform ? { ...p, ...patch } : p)),
     }));
-    void bridge.ops.planUpdate(platform, patch);
-  },
-
-  logTicket: (title, platform) => {
-    const entry: TicketLogEntry = {
-      id: uid('tkt'),
-      title,
-      platform,
-      at: new Date().toISOString(),
-    };
-    set((s) => ({
-      ticketLogs: [entry, ...s.ticketLogs].slice(0, 50),
-    }));
-    void bridge.ops.ticketLogAdd(title, platform);
+    bridge.ops.planUpdate(platform, patch).catch((e) => {
+      if (prev) {
+        set((s) => ({ plans: s.plans.map((p) => (p.platform === platform ? prev : p)) }));
+      }
+      toast.error(`平台目标保存失败：${(e as Error).message}`);
+    });
   },
 
   addDraftItems: (drafts) => {
@@ -272,16 +280,20 @@ export const useOnlineOpsStore = create<OnlineOpsState>((set, get) => ({
     }));
     // 批量写入 SQLite
     for (const item of newItems) {
-      void bridge.ops.scheduleAdd({
-        id: item.id,
-        date: item.date,
-        platform: item.platform,
-        title: item.title,
-        type: item.type,
-        status: item.status,
-        time: item.time ?? null,
-        content: item.content ?? null,
-      });
+      bridge.ops
+        .scheduleAdd({
+          id: item.id,
+          date: item.date,
+          platform: item.platform,
+          title: item.title,
+          type: item.type,
+          status: item.status,
+          time: item.time ?? null,
+          content: item.content ?? null,
+        })
+        .catch((e) => {
+          toast.error(`排期批量写入失败：${(e as Error).message}`);
+        });
     }
     return newItems.map((i) => i.id);
   },
@@ -289,20 +301,32 @@ export const useOnlineOpsStore = create<OnlineOpsState>((set, get) => ({
   setOpsPlan: (plan) => {
     set({ opsPlan: plan });
     if (plan) {
-      void bridge.ops.opsPlanSave(plan);
+      bridge.ops.opsPlanSave(plan).catch((e) => {
+        toast.error(`AI 计划保存失败：${(e as Error).message}`);
+      });
+    } else {
+      // OP-03：清空时同步持久化清除，避免修复 OP-02 读回后旧计划复活
+      bridge.ops.opsPlanClear().catch((e) => {
+        toast.error(`AI 计划清除失败：${(e as Error).message}`);
+      });
     }
   },
 
   setBusinessProfile: (profile) => {
     set({ businessProfile: profile });
     // businessProfile 暂存 JSON store（低频字段）
-    void bridge.store.set('dtc-dms:businessProfile', profile);
+    bridge.store
+      .set('dtc-dms:businessProfile', profile)
+      .catch((e) => toast.error(`运营条件保存失败：${(e as Error).message}`));
   },
 
   clearAllItems: () => {
-    set({ items: [], ticketLogs: [], opsPlan: null });
-    void bridge.ops.scheduleClear();
-    void bridge.ops.ticketLogClear();
+    set({ items: [] });
+    bridge.ops.scheduleClear().catch((e) => {
+      toast.error(`清空排期失败：${(e as Error).message}`);
+    });
+    // OP-03：连同已持久化的 AI 计划一并清除
+    get().setOpsPlan(null);
   },
 }));
 
@@ -355,15 +379,16 @@ export function selectWeekMetricsByOffset(
 
 /**
  * 计算本周 vs 上周的环比 delta（百分比变化）
- * 返回正数表示上升，负数表示下降
+ * 返回正数表示上升，负数表示下降；上周为 0 且本周有值时返回 null（从无到有不折算百分比，
+ * 展示层显示「—」，避免「1 次曝光与 1 万次曝光都是 +100%」的语义失真）
  */
 export function calcWeekOverWeekDelta(items: ScheduleItem[]) {
   const thisWeek = selectWeekMetricsByOffset(items, 0);
   const lastWeek = selectWeekMetricsByOffset(items, -1);
 
-  const pct = (cur: number, prev: number): number => {
+  const pct = (cur: number, prev: number): number | null => {
     if (prev === 0 && cur === 0) return 0;
-    if (prev === 0) return 100; // 从无到有，显示 +100%
+    if (prev === 0) return null;
     return Math.round(((cur - prev) / prev) * 100);
   };
 

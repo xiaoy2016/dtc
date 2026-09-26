@@ -1,35 +1,31 @@
-import { useState, useCallback, useEffect } from 'react';
-import { Calendar as CalendarIcon, Lightbulb, BarChart3, Plus, Sparkles, Rocket, Database, CircleDot, Wand2, ListChecks } from 'lucide-react';
+import { useState, useCallback, useEffect, useRef } from 'react';
+import { Calendar as CalendarIcon, ClipboardList, BarChart3 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import type { ContentPlatform, ScheduleItem, CalendarViewMode } from '../../types';
 import { useOnlineOpsStore, todayStr, selectWeekItems } from '@/store/online-ops';
-import { useOpsTicketsStore, useOpsTickets, selectTodayTickets } from '@/store/ops-tickets';
+import { useOpsTicketsStore, useOpsTickets, selectTodayTickets, selectTicketBySchedule, isTicketDone } from '@/store/ops-tickets';
+import { useTicketsStore } from '@/store/tickets';
+import { dispatchTicketsForDate } from '@/services/ops-dispatch';
+import { bridge } from '@/lib/bridge';
 import { useNotificationsStore } from '@/store/notifications';
-import type { TicketRecord, TicketStatus } from '@/store/tickets';
-import { nextTicketStatuses } from '../../../electron/shared/ticket-flow';
+import type { TicketRecord } from '@/store/tickets';
 import { useSettingsStore } from '@/store/settings';
 import { toast } from '@/components/ui/Toast';
 import OpsCalendar from './OpsCalendar';
-import ContentWorkshop from './ContentWorkshop';
+import TicketCenter from './TicketCenter';
 import DataReview from './DataReview';
 import ScheduleModal, { type ScheduleFormData } from './parts/ScheduleModal';
+import ConfirmDialog from './parts/ConfirmDialog';
+import OpsHeader from './parts/OpsHeader';
 import ContentComposerModal from './content/ContentComposerModal';
 import PublishModal, { type PublishOutcome } from './publish/PublishModal';
 import AiPlanModal from './parts/AiPlanModal';
 
-type TabType = 'calendar' | 'workshop' | 'review';
-
-/** 四步工作流：编排 → 开发 → 发布 → 收集 */
-const WORKFLOW_STEPS = [
-  { key: 'calendar', label: '编排计划', icon: CalendarIcon, hint: '日历排期 · AI 生成整周' },
-  { key: 'workshop', label: '开发内容', icon: Lightbulb, hint: 'AI 创作 · 灵感库' },
-  { key: 'calendar', label: '按计划发布', icon: Rocket, hint: '日历中执行任务' },
-  { key: 'review', label: '收集数据', icon: Database, hint: '效果录入 · AI 复盘' },
-] as const;
+type TabType = 'calendar' | 'tickets' | 'review';
 
 const TABS: { id: TabType; label: string; icon: typeof CalendarIcon; desc: string; stepIndex: number }[] = [
-  { id: 'calendar', label: '① 编排计划 & 发布', icon: CalendarIcon, desc: '日历排期 → 执行发布', stepIndex: 0 },
-  { id: 'workshop', label: '② 开发内容', icon: Lightbulb, desc: 'AI 创作 · 灵感库', stepIndex: 1 },
+  { id: 'calendar', label: '① 编排计划 & 发布', icon: CalendarIcon, desc: 'AI 规划 · 日历排期', stepIndex: 0 },
+  { id: 'tickets', label: '② 工单', icon: ClipboardList, desc: '收单 → AI 创作 → 投放', stepIndex: 1 },
   { id: 'review', label: '③ 数据复盘', icon: BarChart3, desc: '效果录入 · AI 飞轮', stepIndex: 3 },
 ];
 
@@ -50,15 +46,13 @@ export default function OnlineOps({
   }, [loaded, loadFromDb]);
 
   const items = useOnlineOpsStore((s) => s.items);
-  const ticketLogs = useOnlineOpsStore((s) => s.ticketLogs);
   const addItem = useOnlineOpsStore((s) => s.addItem);
   const updateItem = useOnlineOpsStore((s) => s.updateItem);
   const removeItem = useOnlineOpsStore((s) => s.removeItem);
   const togglePublished = useOnlineOpsStore((s) => s.togglePublished);
-  const logTicket = useOnlineOpsStore((s) => s.logTicket);
   const aiConfigured = useSettingsStore((s) => Boolean(s.settings.apiKeyConfigured));
 
-  /* ---------- 运营工单（按运营计划生成 → 按完成状态推进） ---------- */
+  /* ---------- 运营工单（按运营计划生成 → 业务动作驱动闭环） ---------- */
   const opsTickets = useOpsTickets();
   const loadOpsTickets = useOpsTicketsStore((s) => s.load);
   const advanceOpsTicket = useOpsTicketsStore((s) => s.advance);
@@ -70,35 +64,61 @@ export default function OnlineOps({
     void loadOpsTickets();
   }, [loadOpsTickets]);
 
-  /** 推进工单状态：待处理 → 进行中 → 已完成；完成后同步排期为已发布 */
-  const handleAdvanceTicket = useCallback(
-    async (item: ScheduleItem | null, ticket: TicketRecord) => {
-      // 下一步状态由状态机定义给出，避免这里再写一份流转规则
-      const next: TicketStatus =
-        nextTicketStatuses(ticket.type, ticket.status).find((s) => s !== 'Terminated') ??
-        'Completed';
-      try {
-        await advanceOpsTicket(ticket.id, next, '我');
-
-        if (next === 'Completed' && ticket.opsStage === 'Publish' && item) {
-          updateItem(item.id, { status: 'Published', publishedAt: new Date().toISOString() });
-          pushNotification({
-            dedupeKey: `done:${ticket.id}`,
-            kind: 'workflow',
-            title: '工单已完成 · 排期已发布',
-            body: `${ticket.customerName} 已完成，效果数据可在「数据复盘」录入`,
-            ticketId: ticket.id,
-            target: 'marketing',
-          });
-          toast.success('工单已完成，排期同步为已发布');
-        } else {
-          toast.success(next === 'Completed' ? '工单已完成' : '工单已开始处理');
+  /**
+   * OP-22 按日派单：进入模块 / 跨天时，为「今天到期」且尚无工单的排期自动建单。
+   * 未来排期不预建（等到期当天派发），过去排期不自动补建；去重幂等，可安全重入。
+   * 注意：派单走底层服务直写 DB，创建的工单必须手动 syncFrom 进工单 store
+   *（工单中心是 store 的派生视图），否则要重启应用才可见——数据会「对不上」。
+   */
+  const lastDispatchDate = useRef('');
+  useEffect(() => {
+    if (!loaded || !items.length) return;
+    const t = todayStr();
+    if (lastDispatchDate.current === t) return;
+    lastDispatchDate.current = t;
+    void dispatchTicketsForDate(items, t)
+      .then((result) => {
+        for (const ticket of result.created) {
+          useTicketsStore.getState().syncFrom(ticket);
         }
+        if (result.created.length) {
+          syncNotifications(result.created, t);
+          toast.info(`今日排期已自动生成 ${result.created.length} 个工单`);
+        }
+      })
+      .catch((e) => console.error('[online-ops] 今日自动派单失败:', e));
+  }, [loaded, items, syncNotifications]);
+
+  /** OP-22：排期改期后，级联同步关联未完成工单的到期日与执行时间 */
+  const syncLinkedTicketDates = useCallback(async (scheduleId: string, date: string, time?: string) => {
+    const linked = useTicketsStore
+      .getState()
+      .items.filter((t) => t.opsScheduleId === scheduleId && !isTicketDone(t.status));
+    for (const t of linked) {
+      try {
+        await useTicketsStore.getState().update(t.id, {
+          dueDate: date,
+          executionTime: `${date} ${time || '待定'}`,
+        });
       } catch (e) {
-        toast.error(`工单推进失败：${(e as Error).message}`);
+        toast.error(`同步工单到期日失败：${(e as Error).message}`);
       }
+    }
+  }, []);
+
+  /** 工单 → AI 创作：待处理工单同步推进为进行中，再打开创作弹窗 */
+  const handleExecuteTicket = useCallback(
+    async (item: ScheduleItem, ticket: TicketRecord) => {
+      if (ticket.status === 'Pending') {
+        try {
+          await advanceOpsTicket(ticket.id, 'InProgress', '我', '开始内容创作');
+        } catch (e) {
+          toast.error(`工单推进失败：${(e as Error).message}`);
+        }
+      }
+      setExecuting(item);
     },
-    [advanceOpsTicket, updateItem, pushNotification]
+    [advanceOpsTicket]
   );
 
   /** 为单条排期补建工单（手动添加的排期也纳入待办） */
@@ -132,6 +152,42 @@ export default function OnlineOps({
   const [publishing, setPublishing] = useState<ScheduleItem | null>(null);
   /** AI 规划运营任务弹窗 */
   const [aiPlanOpen, setAiPlanOpen] = useState(false);
+  /** OP-01：待删除排期（二次确认） */
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+
+  /**
+   * 确认删除排期：级联清理该排期名下的发布记录（避免投放中心出现
+   * 「（排期已删除）」孤儿分组）与未完成运营工单（避免工单提醒已不存在的任务）。
+   * 已完结工单与效果数据保留，不随排期删除。
+   */
+  const confirmDelete = useCallback(
+    async (id: string) => {
+      setDeletingId(null);
+      removeItem(id);
+      try {
+        await bridge.channel.publishRecordRemoveByItem(id);
+      } catch (e) {
+        toast.error(`清理发布记录失败：${(e as Error).message}`);
+      }
+      const openTickets = opsTickets.filter(
+        (t) => t.opsScheduleId === id && !isTicketDone(t.status)
+      );
+      let removed = 0;
+      for (const t of openTickets) {
+        try {
+          await useOpsTicketsStore.getState().remove(t.id);
+          removed++;
+        } catch (e) {
+          toast.error(`删除关联工单失败：${(e as Error).message}`);
+          break;
+        }
+      }
+      toast.success(
+        removed > 0 ? `已删除排期，并清理 ${removed} 个未完成工单` : '排期已删除'
+      );
+    },
+    [removeItem, opsTickets]
+  );
 
   /* 日历视图状态（提升到此处，AI 规划跨度跟随当前视图维度） */
   const [calendarView, setCalendarView] = useState<CalendarViewMode>('week');
@@ -168,8 +224,9 @@ export default function OnlineOps({
     (form: ScheduleFormData) => {
       if (!form.title.trim()) return;
 
-      if (modal.editing) {
-        const wasPublished = modal.editing.status === 'Published';
+      const editing = modal.editing;
+      if (editing) {
+        const wasPublished = editing.status === 'Published';
         const willPublish = form.markPublished;
 
         const patch: Partial<ScheduleItem> = {
@@ -191,11 +248,40 @@ export default function OnlineOps({
           patch.clicks = Number(form.clicks) || 0;
           patch.leadsCaptured = Number(form.leadsCaptured) || 0;
         } else if (!willPublish && wasPublished) {
+          // OP-13：撤回时一并清理发布痕迹字段（发布明细真值在 publish_records，不丢历史），
+          // 避免再次发布后 publishedAt 语义混乱（展示旧发布时间）
           patch.status = 'Planned';
+          patch.publishedAt = undefined;
+          patch.exposure = 0;
+          patch.clicks = 0;
+          patch.leadsCaptured = 0;
         }
 
-        updateItem(modal.editing.id, patch);
+        updateItem(editing.id, patch);
         toast.success('排期已更新');
+
+        // OP-22：改期级联同步关联未完成工单的到期日/执行时间，保证工单与排期对应
+        if (form.date !== editing.date) {
+          void syncLinkedTicketDates(editing.id, form.date, form.time);
+        }
+        // OP-22：排期改到今天且尚无工单时，自动补建（今天到期才建工单）
+        if (form.date === todayStr()) {
+          const hasActiveTicket = useTicketsStore
+            .getState()
+            .items.some(
+              (t) => t.opsScheduleId === editing.id && !isTicketDone(t.status)
+            );
+          if (!hasActiveTicket) {
+            void createOpsTicket([{ ...editing, ...patch, id: editing.id }])
+              .then((result) => {
+                if (result.created.length) {
+                  syncNotifications(result.created, todayStr());
+                  toast.info('今日排期已同步生成待办工单');
+                }
+              })
+              .catch((e) => toast.error(`生成工单失败：${(e as Error).message}`));
+          }
+        }
       } else {
         const metrics = form.markPublished
           ? {
@@ -205,21 +291,34 @@ export default function OnlineOps({
             }
           : undefined;
 
-        addItem({
+        const newItem: Omit<ScheduleItem, 'id'> = {
           date: form.date,
           title: form.title.trim(),
           platform: form.platform,
           type: form.type,
           time: form.time,
           ...(form.markPublished
-            ? { status: 'Published' as const, ...metrics, publishedAt: new Date().toISOString() }
+            ? { status: 'Published' as const, ...metrics }
             : { status: 'Planned' as const }),
-        });
+        };
+        const id = addItem(newItem);
         toast.success('已加入排期');
+
+        // OP-22：今天的排期立即建单；未来排期等到期当天自动派发
+        if (form.date === todayStr()) {
+          void createOpsTicket([{ ...newItem, id }])
+            .then((result) => {
+              if (result.created.length) {
+                syncNotifications(result.created, todayStr());
+                toast.info('今日排期已同步生成待办工单');
+              }
+            })
+            .catch((e) => toast.error(`生成工单失败：${(e as Error).message}`));
+        }
       }
       setModal((m) => ({ ...m, open: false }));
     },
-    [modal.editing, addItem, updateItem]
+    [modal.editing, addItem, updateItem, createOpsTicket, syncNotifications, syncLinkedTicketDates]
   );
 
   const handleToggle = useCallback(
@@ -253,39 +352,75 @@ export default function OnlineOps({
     [updateItem]
   );
 
+  /** 应用 AI 标题（文章）：同步排期标题并刷新弹窗内标题，保证投放载荷与所见一致 */
+  const handleRename = useCallback(
+    (id: string, title: string) => {
+      updateItem(id, { title });
+      setExecuting((prev) => (prev && prev.id === id ? { ...prev, title } : prev));
+      toast.success('已应用为文章标题（同步到排期）');
+    },
+    [updateItem]
+  );
+
   const handleComplete = useCallback(
     (id: string, content: string) => {
       // 保存内容后进入统一投放入口（直投 / 半自动发布包）
       updateItem(id, { content });
-      const currentItem = executing;
+      // 取 store 最新数据（标题可能刚被 AI 标题应用改名），避免陈旧快照带入投放载荷
+      const fresh =
+        useOnlineOpsStore.getState().items.find((i) => i.id === id) ?? executing;
       setExecuting(null);
-      if (currentItem && currentItem.id === id) {
-        setPublishing({ ...currentItem, content });
+      if (fresh && fresh.id === id) {
+        setPublishing({ ...fresh, content });
       }
     },
     [updateItem, executing]
   );
 
-  /* ---------- 投放完成回写 ---------- */
+  /* ---------- 投放完成回写：工单闭环由投放结果驱动 ---------- */
   const handlePublishComplete = useCallback(
     (outcome: PublishOutcome) => {
       const currentItem = publishing;
       setPublishing(null);
       if (!currentItem) return;
-      updateItem(currentItem.id, {
-        status: 'Published',
-        publishedAt: new Date().toISOString(),
-        ...(outcome.url ? { publishedUrl: outcome.url } : {}),
-        ...(outcome.channelAccountId ? { channelAccountId: outcome.channelAccountId } : {}),
-      });
-      logTicket(currentItem.title, currentItem.platform);
-      toast.success(
-        outcome.url
-          ? '投放完成，作品链接已回填到排期'
-          : '投放完成，效果数据可在「数据复盘」中录入'
-      );
+      // v0.3 P04 真值迁移：发布明细只落 publish_records（bridge 三通道，P03/P04 已写库）；
+      // schedule_items.status 由主进程按记录聚合推进（publishRecordAdvance 内），渲染层不再手工回写
+      const published = outcome.records.find((r) => r.status === 'Published');
+      if (!published) {
+        // OP-25：无 Published 时按工作流阶段提示——草稿箱待审批 / 待执行，均不闭环工单
+        const drafts = outcome.records.filter((r) => r.status === 'DraftSaved').length;
+        const pending = outcome.records.filter((r) => r.status === 'Pending').length;
+        if (drafts > 0) {
+          toast.info(`已存入 ${drafts} 个平台草稿箱，请到「投放中心」审批发布；发布确认后工单自动闭环`);
+        } else if (pending > 0) {
+          toast.info(`投放已记录：${pending} 个渠道待执行，可在「投放中心」补执行`);
+        } else {
+          toast.error('本次投放未完成：没有成功发布的渠道，请处理后重新完成投放');
+        }
+        return;
+      }
+
+      // 投放成功 → 关联工单自动闭环（替代旧版手动「完成即发布」的错位推进）
+      const ticket = selectTicketBySchedule(opsTickets, currentItem.id);
+      if (ticket && !isTicketDone(ticket.status)) {
+        void advanceOpsTicket(ticket.id, 'Completed', '我', '投放完成，工单自动闭环')
+          .then(() => {
+            pushNotification({
+              dedupeKey: `done:${ticket.id}`,
+              kind: 'workflow',
+              title: '工单已完成 · 投放闭环',
+              body: `${ticket.customerName} 投放完成，效果数据可在「数据复盘」录入`,
+              ticketId: ticket.id,
+              target: 'marketing',
+            });
+            toast.success('投放完成，工单已自动闭环');
+          })
+          .catch((e: unknown) => toast.error(`工单闭环失败：${(e as Error).message}`));
+      } else {
+        toast.success('投放完成，作品链接见「投放中心」发布记录');
+      }
     },
-    [publishing, updateItem, logTicket]
+    [publishing, opsTickets, advanceOpsTicket, pushNotification]
   );
 
   /* ---------- 工作流进度统计 ---------- */
@@ -295,135 +430,32 @@ export default function OnlineOps({
   const publishedCount = weekItems.filter((i) => i.status === 'Published').length;
   const withContentCount = weekItems.filter((i) => i.content && i.content.trim()).length;
 
-  /* ---------- 判断当前应该引导用户到哪个阶段 ---------- */
+  /* ---------- 判断当前应该引导用户到哪个阶段（计划 → 工单处理 → 收数据 → 复盘反哺） ---------- */
+  const hasOpenTickets = opsTickets.some((t) => !isTicketDone(t.status));
   let currentStep = 0;
   if (publishedCount > 0 && plannedCount === 0) {
-    currentStep = 3; // 全发布了 → 收集数据
-  } else if (publishedCount > 0 || withContentCount > 0) {
-    currentStep = 2; // 有已发布或已写内容 → 发布/收集
-  } else if (weekItems.length > 0) {
-    currentStep = 1; // 有排期但没内容 → 开发内容
+    currentStep = 3; // 全发布了 → AI 复盘反哺
+  } else if (publishedCount > 0) {
+    currentStep = 2; // 有已发布 → 收集数据
+  } else if (weekItems.length > 0 || hasOpenTickets) {
+    currentStep = 1; // 有排期/工单 → 工单处理（AI 创作 · 投放）
   } else {
     currentStep = 0; // 无排期 → 编排计划
   }
 
   return (
     <div className="space-y-6 pb-12">
-      {/* 页面头部 + 四步工作流进度条 */}
-      <div className="bg-gradient-to-br from-slate-900 to-slate-800 rounded-2xl p-6 text-white shadow-xl">
-        <div className="flex flex-col lg:flex-row justify-between items-start lg:items-center gap-6">
-          {/* 左侧标题 */}
-          <div className="flex-1">
-            <div className="flex items-center gap-3 mb-3">
-              <div className="w-10 h-10 rounded-xl bg-white/10 flex items-center justify-center">
-                <Sparkles size={20} className="text-blue-400" />
-              </div>
-              <div>
-                <h2 className="text-xl font-bold flex items-center gap-2">
-                  线上运营管理
-                  <span className="px-2 py-0.5 bg-blue-500/20 text-blue-300 text-[10px] font-bold rounded border border-blue-400/30 uppercase tracking-wider">
-                    智客飞轮
-                  </span>
-                </h2>
-                <p className="text-xs text-slate-400 mt-0.5">按流程走：编排计划 → 开发内容 → 按计划发布 → 收集数据 → AI 反哺下周</p>
-              </div>
-            </div>
-
-            {/* 四步工作流进度可视化 */}
-            <div className="mt-4 flex items-center gap-2">
-              {WORKFLOW_STEPS.map((step, idx) => {
-                const isActive = idx === currentStep;
-                const isDone = idx < currentStep;
-                return (
-                  <div key={idx} className="flex items-center gap-2 flex-1">
-                    <div
-                      className={`flex items-center gap-2 px-3 py-2 rounded-xl transition-all ${
-                        isActive
-                          ? 'bg-white/15 ring-2 ring-blue-400/50'
-                          : isDone
-                            ? 'bg-emerald-500/20 text-emerald-300'
-                            : 'bg-white/5 text-slate-400'
-                      }`}
-                    >
-                      <div
-                        className={`w-6 h-6 rounded-lg flex items-center justify-center text-xs font-bold shrink-0 ${
-                          isActive
-                            ? 'bg-blue-500 text-white'
-                            : isDone
-                              ? 'bg-emerald-500 text-white'
-                              : 'bg-white/10 text-slate-400'
-                        }`}
-                      >
-                        {isDone ? (
-                          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3">
-                            <polyline points="20 6 9 17 4 12" />
-                          </svg>
-                        ) : (
-                          idx + 1
-                        )}
-                      </div>
-                      <div className="hidden sm:block">
-                        <p className={`text-xs font-bold ${isActive ? 'text-white' : ''}`}>{step.label}</p>
-                      </div>
-                    </div>
-                    {idx < 3 && (
-                      <div
-                        className={`h-0.5 flex-1 rounded ${
-                          idx < currentStep ? 'bg-emerald-500/50' : 'bg-white/10'
-                        }`}
-                      />
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-
-            {/* 统计指标 */}
-            <div className="mt-4 flex flex-wrap gap-4">
-              <div className="flex items-center gap-1.5 text-xs">
-                <CircleDot size={12} className="text-blue-400" />
-                <span className="text-slate-400">本周排期</span>
-                <span className="font-bold text-white">{weekItems.length}</span>
-              </div>
-              <div className="flex items-center gap-1.5 text-xs">
-                <span className="text-slate-400">已发布</span>
-                <span className="font-bold text-emerald-400">{publishedCount}</span>
-              </div>
-              <div className="flex items-center gap-1.5 text-xs">
-                <span className="text-slate-400">待发布</span>
-                <span className="font-bold text-amber-400">{plannedCount}</span>
-              </div>
-              <div className="flex items-center gap-1.5 text-xs">
-                <span className="text-slate-400">内容就绪</span>
-                <span className="font-bold text-violet-400">{withContentCount}</span>
-              </div>
-              <div className="flex items-center gap-1.5 text-xs">
-                <ListChecks size={12} className="text-amber-400" />
-                <span className="text-slate-400">今日工单</span>
-                <span className="font-bold text-amber-400">{todayTickets.length}</span>
-              </div>
-            </div>
-          </div>
-
-          {/* 右侧操作按钮 */}
-          <div className="flex items-center gap-3">
-            <button
-              onClick={() => openModal(todayStr())}
-              className="inline-flex items-center gap-2 px-4 py-2.5 bg-blue-600 text-white rounded-xl text-sm font-bold hover:bg-blue-500 transition-all shadow-lg shadow-blue-500/30"
-            >
-              <Plus size={16} />
-              添加任务
-            </button>
-            <button
-              onClick={handleAiPlan}
-              className="inline-flex items-center gap-2 px-4 py-2.5 bg-violet-600 text-white rounded-xl text-sm font-bold hover:bg-violet-500 transition-all shadow-lg shadow-violet-500/30"
-            >
-              <Wand2 size={16} />
-              AI 规划运营任务
-            </button>
-          </div>
-        </div>
-      </div>
+      {/* 页面头部 + 四步工作流进度条（视图下沉至 parts/OpsHeader） */}
+      <OpsHeader
+        currentStep={currentStep}
+        weekCount={weekItems.length}
+        publishedCount={publishedCount}
+        plannedCount={plannedCount}
+        withContentCount={withContentCount}
+        todayTicketCount={todayTickets.length}
+        onAddTask={() => openModal(todayStr())}
+        onAiPlan={handleAiPlan}
+      />
 
       <div className="bg-white p-1.5 rounded-2xl border border-slate-200 flex flex-wrap gap-1 shadow-sm">
         {TABS.map((tab) => (
@@ -463,24 +495,24 @@ export default function OnlineOps({
               onNavOffsetChange={setCalendarNavOffset}
               onSchedule={(date, item) => openModal(date, item)}
               onExecute={handleExecute}
-              onDelete={(id) => {
-                removeItem(id);
-                toast.info('已删除');
-              }}
+              onDelete={setDeletingId}
               onToggleStatus={handleToggle}
-              ticketLogs={ticketLogs}
               opsTickets={opsTickets}
-              onAdvanceTicket={(item, ticket) => void handleAdvanceTicket(item, ticket)}
+              onExecuteTicket={(item, ticket) => void handleExecuteTicket(item, ticket)}
+              onPublish={handlePublish}
               onCreateTicket={(item) => void handleCreateTicket(item)}
             />
           )}
 
-          {activeTab === 'workshop' && (
-            <ContentWorkshop
-              onSchedule={openPreset}
+          {activeTab === 'tickets' && (
+            <TicketCenter
               items={items}
-              onExecute={handleExecute}
+              opsTickets={opsTickets}
+              today={todayStr()}
+              onExecuteTicket={(item, ticket) => void handleExecuteTicket(item, ticket)}
               onPublish={handlePublish}
+              onCreateTicket={(item) => void handleCreateTicket(item)}
+              onAiPlan={handleAiPlan}
             />
           )}
 
@@ -506,17 +538,35 @@ export default function OnlineOps({
         onSave={handleSave}
       />
 
+      {/* OP-01：删除排期二次确认（级联清理发布记录与未完成工单） */}
+      <ConfirmDialog
+        open={!!deletingId}
+        title="删除这条排期？"
+        message="将同时删除该排期的发布记录与未完成工单；已完结工单与效果数据保留。此操作不可撤销。"
+        confirmText="删除"
+        tone="danger"
+        onConfirm={() => deletingId && void confirmDelete(deletingId)}
+        onCancel={() => setDeletingId(null)}
+      />
+
       <ContentComposerModal
         item={executing}
         onClose={() => setExecuting(null)}
         onSaveDraft={handleSaveDraft}
         onComplete={handleComplete}
+        onRename={handleRename}
       />
 
       <PublishModal
         item={publishing}
         onComplete={handlePublishComplete}
         onClose={() => setPublishing(null)}
+        onEditContent={() => {
+          // 发布失败后返回编辑：关掉发布弹窗，打开内容创作弹窗
+          const current = publishing;
+          setPublishing(null);
+          if (current) setExecuting(current);
+        }}
       />
 
       <AiPlanModal

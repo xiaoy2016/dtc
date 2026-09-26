@@ -76,6 +76,8 @@ const fallback: BridgeApi = {
   fs: {
     readText: async () => '',
     writeText: async () => {},
+    saveCoverImage: async () => '',
+    readImageBase64: async () => '',
   },
   shell: {
     openExternal: async (url) => {
@@ -86,6 +88,91 @@ const fallback: BridgeApi = {
   browser: {
     open: async (url) => {
       window.open(url, '_blank', 'noopener');
+    },
+  },
+  embedHost: {
+    setBounds: async () => {},
+  },
+  browserctl: {
+    sessionEnsure: async () => {
+      throw new Error('浏览器模式不支持内嵌浏览器控制，请使用桌面端');
+    },
+    sessionGet: async () => {
+      throw new Error('浏览器模式不支持内嵌浏览器控制，请使用桌面端');
+    },
+    sessionList: async () => ({ ok: true, data: [] }),
+    sessionClose: async () => {
+      throw new Error('浏览器模式不支持内嵌浏览器控制，请使用桌面端');
+    },
+    navigate: async () => {
+      throw new Error('浏览器模式不支持内嵌浏览器控制，请使用桌面端');
+    },
+    getContent: async () => {
+      throw new Error('浏览器模式不支持内嵌浏览器控制，请使用桌面端');
+    },
+    screenshot: async () => {
+      throw new Error('浏览器模式不支持内嵌浏览器控制，请使用桌面端');
+    },
+    execute: async () => {
+      throw new Error('浏览器模式不支持内嵌浏览器控制，请使用桌面端');
+    },
+    scroll: async () => {
+      throw new Error('浏览器模式不支持内嵌浏览器控制，请使用桌面端');
+    },
+    click: async () => {
+      throw new Error('浏览器模式不支持内嵌浏览器控制，请使用桌面端');
+    },
+    waitUrl: async () => {
+      throw new Error('浏览器模式不支持内嵌浏览器控制，请使用桌面端');
+    },
+    back: async () => {
+      throw new Error('浏览器模式不支持内嵌浏览器控制，请使用桌面端');
+    },
+    patrolStart: async () => {
+      throw new Error('浏览器模式不支持巡视功能，请使用桌面端');
+    },
+    patrolStop: async () => ({ ok: true, data: true }),
+    patrolStatus: async () => ({
+      ok: true,
+      data: {
+        running: false,
+        runId: null,
+        index: 0,
+        total: 0,
+        round: 1,
+        rounds: 1,
+        detail: '空闲',
+      },
+    }),
+  },
+  b2b: {
+    icpGet: async () => null,
+    icpSave: async () => {
+      throw new Error('浏览器模式不支持 B 端获客流水线，请使用桌面端');
+    },
+    sourceList: async () => [],
+    sourceSave: async () => {
+      throw new Error('浏览器模式不支持 B 端获客流水线，请使用桌面端');
+    },
+    sourceRemove: async () => {},
+    sourceEnsureDefaults: async () => [],
+    collect: async () => {
+      throw new Error('浏览器模式不支持 B 端获客流水线，请使用桌面端');
+    },
+    cruise: async () => {
+      throw new Error('浏览器模式不支持 B 端获客流水线，请使用桌面端');
+    },
+    cruiseHumanStep: async () => {
+      throw new Error('浏览器模式不支持 B 端获客流水线，请使用桌面端');
+    },
+    cruiseStop: async () => true,
+    companyList: async () => [],
+    companyIgnore: async () => {},
+    pushToCrm: async () => {
+      throw new Error('浏览器模式不支持 B 端获客流水线，请使用桌面端');
+    },
+    pushOne: async () => {
+      throw new Error('浏览器模式不支持 B 端获客流水线，请使用桌面端');
     },
   },
   llm: {
@@ -116,6 +203,7 @@ const fallback: BridgeApi = {
     planUpdate: async () => {},
     opsPlanGet: async () => null,
     opsPlanSave: async () => {},
+    opsPlanClear: async () => {},
     ticketLogList: async () => [],
     ticketLogAdd: async () => {},
     ticketLogClear: async () => {},
@@ -130,6 +218,93 @@ const fallback: BridgeApi = {
     remove: async () => {},
     clear: async () => {},
     count: async () => 0,
+  },
+  commentLead: {
+    list: async () => [],
+    get: async () => null,
+    upsert: async () => ({ created: 0, updated: 0, records: [] }),
+    // 浏览器模式不支持阶段推进：必须抛错由调用方 Toast（与工单 advance 同策略）
+    advance: async () => {
+      throw new Error('浏览器模式不支持评论线索推进，请使用桌面端');
+    },
+    linkLead: async () => {
+      throw new Error('浏览器模式不支持评论线索转线索，请使用桌面端');
+    },
+    importAsLead: async () => {
+      throw new Error('浏览器模式不支持评论线索转线索，请使用桌面端');
+    },
+    remove: async () => {},
+    stats: async () => ({
+      stageCounts: { New: 0, Replied: 0, Messaged: 0, Contacted: 0, Imported: 0, Discarded: 0 },
+      platformCounts: {},
+      weeklyContacted: 0,
+      last7DaysNew: [0, 0, 0, 0, 0, 0, 0],
+    }),
+  },
+  commentEvidence: {
+    attach: async () => {
+      throw new Error('浏览器模式不支持截图证据留存，请使用桌面端');
+    },
+    list: async () => [],
+    remove: async () => {},
+  },
+  followup: {
+    add: async () => {
+      throw new Error('浏览器模式不支持跟进记录写入，请使用桌面端');
+    },
+    listByLead: async () => [],
+    due: async () => [],
+    complete: async () => {
+      throw new Error('浏览器模式不支持跟进完结，请使用桌面端');
+    },
+    remove: async () => {},
+  },
+  mining: {
+    getConfig: async () => ({
+      level: 'L1' as const,
+      activeHours: [9, 21] as [number, number],
+      dailyLimit: 30,
+      minIntervalSec: 90,
+      maxIntervalSec: 300,
+    }),
+    saveConfig: async () => {
+      throw new Error('浏览器模式不支持自动化配置写入，请使用桌面端');
+    },
+    run: async () => {
+      throw new Error('浏览器模式不支持自动挖掘，请使用桌面端');
+    },
+    cruiseStatus: async () => ({
+      running: false,
+      phase: 'idle' as const,
+      detail: '空闲',
+      targetsDone: 0,
+      targetsTotal: 0,
+      collected: 0,
+      qualified: 0,
+      failed: 0,
+      shotsPending: 0,
+    }),
+    pullShots: async () => [],
+    abort: async () => {},
+    pendingActions: async () => [],
+    dismissPending: async () => {},
+    runEngagement: async () => {
+      throw new Error('浏览器模式不支持自动互动，请使用桌面端');
+    },
+    confirmSend: async () => {
+      throw new Error('浏览器模式不支持互动发送，请使用桌面端');
+    },
+    markContacted: async () => {
+      throw new Error('浏览器模式不支持建联登记，请使用桌面端');
+    },
+    captureEvidence: async () => {
+      throw new Error('浏览器模式不支持执行窗截图，请使用桌面端');
+    },
+    captchaState: async () => null,
+    resolveCaptcha: async () => {},
+    runSelfTest: async () => {
+      throw new Error('浏览器模式不支持巡航自检，请使用桌面端');
+    },
   },
   ticket: {
     list: async () => [],
@@ -158,11 +333,52 @@ const fallback: BridgeApi = {
       ok: false,
       message: '浏览器模式不支持内嵌浏览器登录，请使用桌面端',
     }),
+    sessionSnapshot: async (accountId: string) => ({
+      accountId,
+      platform: '',
+      cookieCount: 0,
+      domainCookieCount: 0,
+      earliestExpiry: null,
+      expiresInMs: null,
+      verdict: 'none' as const,
+      checkedAt: new Date().toISOString(),
+    }),
+    sessionProbe: async () => ({
+      ok: false,
+      loggedIn: false,
+      message: '浏览器模式不支持会话探测，请使用桌面端',
+    }),
+    sessionClear: async () => ({
+      ok: false,
+      message: '浏览器模式不支持会话清理，请使用桌面端',
+    }),
+    browserPublishFill: async () => {
+      throw new Error('浏览器模式不支持渠道发布脚本，请使用桌面端');
+    },
+    browserPublishSend: async () => {
+      throw new Error('浏览器模式不支持渠道发布脚本，请使用桌面端');
+    },
     publish: async () => ({ ok: false, message: '浏览器模式不支持渠道直投，请使用桌面端' }),
     openLoginWindow: async () => ({ ok: false, message: '浏览器模式不支持内嵌浏览器登录，请使用桌面端' }),
     closeLoginWindow: async () => ({ ok: false, message: '浏览器模式不支持' }),
     checkLoginStatus: async () => ({ loggedIn: false, reason: '浏览器模式不支持' }),
     listOpenLoginWindows: async () => [],
+    // 发布记录：web 预览空列表兜底；写入类操作拒绝并提示（不落库不造假）
+    publishRecordList: async () => [],
+    publishRecordStart: async () => {
+      throw new Error('浏览器模式不支持发布记录写入，请使用桌面端');
+    },
+    publishRecordAdvance: async () => {
+      throw new Error('浏览器模式不支持发布记录写入，请使用桌面端');
+    },
+    publishRecordRemoveByItem: async () => {},
+    publishRecordClear: async () => {},
+  },
+  cover: {
+    generate: async () => ({
+      ok: false,
+      message: '浏览器模式不支持生成封面图，请使用桌面端',
+    }),
   },
   contract: {
     list: async () => [],

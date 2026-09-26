@@ -50,6 +50,11 @@ export const tiktokAdapter = createSemiautoAdapter({
     { key: 'clientKey', label: 'Client Key', placeholder: '开放平台应用 Key' },
     { key: 'clientSecret', label: 'Client Secret', placeholder: '开放平台应用密钥', secret: true },
   ],
+  // v0.3 P02：loginFields 自 channels/ 死代码处置后收敛到 adapter descriptor（数据等价迁移）
+  loginFields: [
+    { key: 'phone', label: '手机号', placeholder: '用于登录' },
+    { key: 'password', label: '密码（可选）', placeholder: '设置过密码可直接登录', secret: true },
+  ],
   credentialHelp: {
     url: 'https://developer.open-douyin.com/',
     hint: '开放平台控制台 → 应用管理，选择「企业创作工具」类型获取 Client Key / Secret',
@@ -57,9 +62,10 @@ export const tiktokAdapter = createSemiautoAdapter({
   manualEntry: {
     url: 'https://creator.douyin.com/creator-micro/content/upload',
     steps: [
-      '打开抖音创作服务平台，上传视频',
-      '粘贴作品标题与话题标签',
-      '发布完成（可回填作品链接）',
+      '打开抖音创作服务平台并扫码登录',
+      '上传视频',
+      '粘贴作品标题与话题标签（可从发布包一键复制）',
+      '发布完成后回填作品链接',
     ],
   },
   // 浏览器登录：抖音 App 扫码 → Cookie 持久化

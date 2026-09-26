@@ -32,6 +32,8 @@ const bridge: BridgeApi = {
   fs: {
     readText: (p) => ipcRenderer.invoke('fs:readText', p),
     writeText: (p, content) => ipcRenderer.invoke('fs:writeText', p, content),
+    saveCoverImage: (base64) => ipcRenderer.invoke('fs:saveCoverImage', base64),
+    readImageBase64: (p) => ipcRenderer.invoke('fs:readImageBase64', p),
   },
   shell: {
     openExternal: (url) => ipcRenderer.invoke('shell:openExternal', url),
@@ -39,6 +41,42 @@ const bridge: BridgeApi = {
   },
   browser: {
     open: (url, title) => ipcRenderer.invoke('browser:open', url, title),
+  },
+  embedHost: {
+    setBounds: (rect) => ipcRenderer.invoke('embed-host:bounds', rect),
+  },
+  browserctl: {
+    sessionEnsure: (opts) => ipcRenderer.invoke('browserctl:sessionEnsure', opts),
+    sessionGet: (id) => ipcRenderer.invoke('browserctl:sessionGet', id),
+    sessionList: () => ipcRenderer.invoke('browserctl:sessionList'),
+    sessionClose: (id) => ipcRenderer.invoke('browserctl:sessionClose', id),
+    navigate: (id, url, opts) => ipcRenderer.invoke('browserctl:navigate', id, url, opts),
+    getContent: (id, opts) => ipcRenderer.invoke('browserctl:getContent', id, opts),
+    screenshot: (id) => ipcRenderer.invoke('browserctl:screenshot', id),
+    execute: (id, code) => ipcRenderer.invoke('browserctl:execute', id, code),
+    scroll: (id, px) => ipcRenderer.invoke('browserctl:scroll', id, px),
+    click: (id, selector, opts) => ipcRenderer.invoke('browserctl:click', id, selector, opts),
+    waitUrl: (id, pattern, timeoutMs) => ipcRenderer.invoke('browserctl:waitUrl', id, pattern, timeoutMs),
+    back: (id) => ipcRenderer.invoke('browserctl:back', id),
+    patrolStart: (options) => ipcRenderer.invoke('browserctl:patrolStart', options),
+    patrolStop: () => ipcRenderer.invoke('browserctl:patrolStop'),
+    patrolStatus: () => ipcRenderer.invoke('browserctl:patrolStatus'),
+  },
+  b2b: {
+    icpGet: () => ipcRenderer.invoke('b2b:icpGet'),
+    icpSave: (profile) => ipcRenderer.invoke('b2b:icpSave', profile),
+    sourceList: () => ipcRenderer.invoke('b2b:sourceList'),
+    sourceSave: (source) => ipcRenderer.invoke('b2b:sourceSave', source),
+    sourceRemove: (id) => ipcRenderer.invoke('b2b:sourceRemove', id),
+    sourceEnsureDefaults: () => ipcRenderer.invoke('b2b:sourceEnsureDefaults'),
+    collect: () => ipcRenderer.invoke('b2b:collect'),
+    cruise: (input) => ipcRenderer.invoke('b2b:cruise', input),
+    cruiseHumanStep: (input) => ipcRenderer.invoke('b2b:cruiseHumanStep', input),
+    cruiseStop: () => ipcRenderer.invoke('b2b:cruiseStop'),
+    companyList: (query) => ipcRenderer.invoke('b2b:companyList', query),
+    companyIgnore: (id) => ipcRenderer.invoke('b2b:companyIgnore', id),
+    pushToCrm: (minScore) => ipcRenderer.invoke('b2b:pushToCrm', minScore),
+    pushOne: (id) => ipcRenderer.invoke('b2b:pushOne', id),
   },
   llm: {
     chat: (request) => ipcRenderer.invoke('llm:chat', request),
@@ -59,6 +97,7 @@ const bridge: BridgeApi = {
     planUpdate: (platform, patch) => ipcRenderer.invoke('ops:planUpdate', platform, patch),
     opsPlanGet: (weekStart) => ipcRenderer.invoke('ops:opsPlanGet', weekStart),
     opsPlanSave: (plan) => ipcRenderer.invoke('ops:opsPlanSave', plan),
+    opsPlanClear: () => ipcRenderer.invoke('ops:opsPlanClear'),
     ticketLogList: (limit) => ipcRenderer.invoke('ops:ticketLogList', limit),
     ticketLogAdd: (title, platform) => ipcRenderer.invoke('ops:ticketLogAdd', title, platform),
     ticketLogClear: () => ipcRenderer.invoke('ops:ticketLogClear'),
@@ -73,6 +112,48 @@ const bridge: BridgeApi = {
     remove: (id) => ipcRenderer.invoke('lead:remove', id),
     clear: () => ipcRenderer.invoke('lead:clear'),
     count: () => ipcRenderer.invoke('lead:count'),
+  },
+  commentLead: {
+    list: (query) => ipcRenderer.invoke('commentLead:list', query),
+    get: (id) => ipcRenderer.invoke('commentLead:get', id),
+    upsert: (items) => ipcRenderer.invoke('commentLead:upsert', items),
+    advance: (id, toStage, logEntry) =>
+      ipcRenderer.invoke('commentLead:advance', id, toStage, logEntry),
+    linkLead: (id, leadId) => ipcRenderer.invoke('commentLead:linkLead', id, leadId),
+    importAsLead: (commentLeadId, lead, logEntry) =>
+      ipcRenderer.invoke('commentLead:importAsLead', commentLeadId, lead, logEntry),
+    remove: (id) => ipcRenderer.invoke('commentLead:remove', id),
+    stats: () => ipcRenderer.invoke('commentLead:stats'),
+  },
+  commentEvidence: {
+    attach: (leadId, base64, opts) =>
+      ipcRenderer.invoke('commentEvidence:attach', leadId, base64, opts),
+    list: (leadId) => ipcRenderer.invoke('commentEvidence:list', leadId),
+    remove: (id) => ipcRenderer.invoke('commentEvidence:remove', id),
+  },
+  followup: {
+    add: (input) => ipcRenderer.invoke('followup:add', input),
+    listByLead: (leadId) => ipcRenderer.invoke('followup:listByLead', leadId),
+    due: () => ipcRenderer.invoke('followup:due'),
+    complete: (id) => ipcRenderer.invoke('followup:complete', id),
+    remove: (id) => ipcRenderer.invoke('followup:remove', id),
+  },
+  mining: {
+    getConfig: () => ipcRenderer.invoke('mining:getConfig'),
+    saveConfig: (config) => ipcRenderer.invoke('mining:saveConfig', config),
+    run: (input) => ipcRenderer.invoke('mining:run', input),
+    cruiseStatus: () => ipcRenderer.invoke('mining:cruiseStatus'),
+    pullShots: () => ipcRenderer.invoke('mining:pullShots'),
+    abort: () => ipcRenderer.invoke('mining:abort'),
+    pendingActions: () => ipcRenderer.invoke('mining:pendingActions'),
+    dismissPending: (id, kind) => ipcRenderer.invoke('mining:dismissPending', id, kind),
+    runEngagement: () => ipcRenderer.invoke('mining:runEngagement'),
+    confirmSend: (id, kind, text) => ipcRenderer.invoke('mining:confirmSend', id, kind, text),
+    markContacted: (id, contact) => ipcRenderer.invoke('mining:markContacted', id, contact),
+    captureEvidence: (leadId) => ipcRenderer.invoke('mining:captureEvidence', leadId),
+    captchaState: () => ipcRenderer.invoke('mining:captchaState'),
+    resolveCaptcha: () => ipcRenderer.invoke('mining:resolveCaptcha'),
+    runSelfTest: () => ipcRenderer.invoke('mining:runSelfTest'),
   },
   ticket: {
     list: (query) => ipcRenderer.invoke('ticket:list', query),
@@ -92,12 +173,27 @@ const bridge: BridgeApi = {
     accountRemove: (id) => ipcRenderer.invoke('channel:accountRemove', id),
     testConnection: (id) => ipcRenderer.invoke('channel:testConnection', id),
     testLogin: (id) => ipcRenderer.invoke('channel:testLogin', id),
+    // OP-26 会话监控 / 维护
+    sessionSnapshot: (accountId) => ipcRenderer.invoke('channel:sessionSnapshot', accountId),
+    sessionProbe: (accountId) => ipcRenderer.invoke('channel:sessionProbe', accountId),
+    sessionClear: (accountId) => ipcRenderer.invoke('channel:sessionClear', accountId),
+    // OP-24 渠道发布脚本（半自动架构的自动化发布动作）
+    browserPublishFill: (accountId, payload) =>
+      ipcRenderer.invoke('channel:browserPublishFill', accountId, payload),
+    browserPublishSend: (accountId) => ipcRenderer.invoke('channel:browserPublishSend', accountId),
     publish: (id, payload) => ipcRenderer.invoke('channel:publish', id, payload),
     // 浏览器登录会话
     openLoginWindow: (id) => ipcRenderer.invoke('channel:openLoginWindow', id),
     closeLoginWindow: (id) => ipcRenderer.invoke('channel:closeLoginWindow', id),
     checkLoginStatus: (id) => ipcRenderer.invoke('channel:checkLoginStatus', id),
     listOpenLoginWindows: () => ipcRenderer.invoke('channel:listOpenLoginWindows'),
+    // 发布记录（publish_records 真值表）
+    publishRecordList: (itemId) => ipcRenderer.invoke('channel:publishRecordList', itemId),
+    publishRecordClear: () => ipcRenderer.invoke('channel:publishRecordClear'),
+    publishRecordStart: (input) => ipcRenderer.invoke('channel:publishRecordStart', input),
+    publishRecordAdvance: (id, patch) => ipcRenderer.invoke('channel:publishRecordAdvance', id, patch),
+    publishRecordRemoveByItem: (scheduleItemId) =>
+      ipcRenderer.invoke('channel:publishRecordRemoveByItem', scheduleItemId),
   },
   contract: {
     list: (query) => ipcRenderer.invoke('contract:list', query),
@@ -107,6 +203,9 @@ const bridge: BridgeApi = {
     remove: (id) => ipcRenderer.invoke('contract:remove', id),
     clear: () => ipcRenderer.invoke('contract:clear'),
     count: () => ipcRenderer.invoke('contract:count'),
+  },
+  cover: {
+    generate: (title, platformLabel) => ipcRenderer.invoke('cover:generate', title, platformLabel),
   },
   on: (channel, listener) => {
     const handler = (_: unknown, ...args: unknown[]) => listener(...args);

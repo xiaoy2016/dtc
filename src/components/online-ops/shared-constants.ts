@@ -9,6 +9,8 @@ export const PLATFORM_LABEL: Record<ContentPlatform, string> = {
   TikTok: '抖音',
   WeChatChannels: '视频号',
   OfficialAccount: '公众号',
+  RedNote: '小红书',
+  Kuaishou: '快手',
 };
 
 /** 平台品牌色（用于图表、Badge 等） */
@@ -16,6 +18,8 @@ export const PLATFORM_COLORS: Record<ContentPlatform, string> = {
   TikTok: '#0f172a',
   WeChatChannels: '#10b981',
   OfficialAccount: '#059669',
+  RedNote: '#ff2442',
+  Kuaishou: '#ff6a00',
 };
 
 /** 内容方向分类的人类可读描述 */
@@ -56,4 +60,6 @@ export const DEFAULT_PLATFORM_TARGETS: Record<ContentPlatform, number> = {
   TikTok: 2,
   WeChatChannels: 2,
   OfficialAccount: 1,
+  RedNote: 2,
+  Kuaishou: 1,
 };

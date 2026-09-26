@@ -1,16 +1,19 @@
 /**
- * 半自动发布包（L3）—— 视频号 / 小红书 / 未开通直投渠道的统一投放面板
+ * 半自动发布包 —— 全渠道统一投放面板（OP-24：投放全部采用半自动）
  *
- * 流程：一键复制分区内容 → 打开平台发布页 → 粘贴发布 → 回填作品链接确认。
- * 操作步骤由渠道 adapter 的 manualEntry.steps 下发（不再写死文案）。
+ * 流程：打开平台发布页（扫码登录）→ 一键复制分区内容 → 平台内粘贴发布 → 回填作品链接确认。
+ * 各渠道操作差异由 adapter 的 manualEntry.steps 下发，本组件只提供统一的投放动作
+ * （打开发布页 / 复制 / 导出 / 回填确认），不调用任何 API 直投。
  */
-import { useState } from 'react';
-import { Check, ClipboardCopy, Download, ExternalLink, Link2, Loader2 } from 'lucide-react';
+import { useState, useRef } from 'react';
+import { Bot, Check, ClipboardCopy, Download, ExternalLink, Link2, Loader2 } from 'lucide-react';
 import type { ScheduleItem } from '@/types';
 import { toast } from '@/components/ui/Toast';
 import { bridge } from '@/lib/bridge';
 import { cn } from '@/lib/utils';
-import { buildPackageSections, exportScriptFile } from './publish-flow';
+import { buildPublishPayload, buildPackageSections, exportScriptFile } from './publish-flow';
+import type { PackageSection } from '@/services/publish/channels';
+import type { ChannelAccount } from '../../../../electron/shared/contract';
 
 interface PublishPackageProps {
   item: ScheduleItem;
@@ -20,6 +23,12 @@ interface PublishPackageProps {
   channelLabel?: string;
   /** 渠道操作步骤（descriptor.manualEntry.steps） */
   steps?: string[];
+  /** 承接账号（展示用；扫码登录在内置浏览器中完成） */
+  account?: ChannelAccount | null;
+  /** 分区内容覆盖（多渠道编排按目标渠道生成时传入；缺省按排期平台构建） */
+  sectionsOverride?: PackageSection[];
+  /** OP-25：脚本发送（存草稿箱）成功后回调——上层据此推进发布记录到 DraftSaved */
+  onSendSuccess?: () => void;
   onConfirm: (url: string | undefined) => void;
   onCancel: () => void;
 }
@@ -29,13 +38,59 @@ export default function PublishPackage({
   publishUrl,
   channelLabel,
   steps,
+  account,
+  sectionsOverride,
+  onSendSuccess,
   onConfirm,
   onCancel,
 }: PublishPackageProps) {
-  const sections = buildPackageSections(item);
+  const sections = sectionsOverride ?? buildPackageSections(item);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [url, setUrl] = useState('');
   const [opening, setOpening] = useState(false);
+  /* ---------- OP-24：渠道发布脚本向导（登录 → 仿人工填充 → 发送） ---------- */
+  const [scriptBusy, setScriptBusy] = useState(false);
+  const [scriptFilled, setScriptFilled] = useState(false);
+  const [scriptMsg, setScriptMsg] = useState('');
+  const urlInputRef = useRef<HTMLInputElement>(null);
+
+  const runScriptFill = async () => {
+    if (!account || scriptBusy) return;
+    setScriptBusy(true);
+    setScriptMsg('校验登录态（已登录直接复用，未登录弹窗扫码）…');
+    try {
+      const r = await bridge.channel.browserPublishFill(
+        account.id,
+        buildPublishPayload(item, account.platform)
+      );
+      setScriptMsg(r.message);
+      setScriptFilled(!!r.readyToSend);
+      if (r.ok) toast.success('内容已自动填充，请在浏览器窗口核对');
+    } catch (e) {
+      setScriptMsg((e as Error).message);
+    } finally {
+      setScriptBusy(false);
+    }
+  };
+
+  const runScriptSend = async () => {
+    if (!account || !scriptFilled || scriptBusy) return;
+    setScriptBusy(true);
+    setScriptMsg('触发发送…');
+    try {
+      const r = await bridge.channel.browserPublishSend(account.id);
+      setScriptMsg(r.message);
+      if (r.ok) {
+        // OP-25：脚本终点 = 存入平台草稿箱，通知上层推进记录到「草稿箱待发布」
+        onSendSuccess?.();
+        toast.success('已保存到平台草稿箱，请到「投放中心」审批发布');
+      }
+    } catch (e) {
+      setScriptMsg((e as Error).message);
+    } finally {
+      setScriptBusy(false);
+    }
+  };
 
   const copySection = async (key: string, content: string) => {
     try {
@@ -47,11 +102,12 @@ export default function PublishPackage({
     }
   };
 
+  // OP-24：只负责打开平台发布页（内置浏览器扫码登录），绝不触发 API 直投
   const openPublishPage = async () => {
     setOpening(true);
     try {
       await bridge.browser.open(publishUrl, channelLabel);
-      toast.success('已打开发布页，粘贴内容后点发布');
+      toast.success('已打开发布页，扫码登录后按步骤发布');
     } catch (e) {
       toast.error(`打开失败：${(e as Error).message}`);
     } finally {
@@ -111,6 +167,43 @@ export default function PublishPackage({
         </div>
       )}
 
+      {/* OP-24：渠道发布脚本向导（指定账号时可用）—— 登录 → 仿人工填充 → 发送 */}
+      {account && (
+        <div className="p-4 rounded-xl bg-violet-50/50 border border-violet-100 space-y-2.5">
+          <p className="text-[11px] font-bold text-violet-700 flex items-center gap-1.5">
+            <Bot size={12} />
+            渠道发布脚本 · {account.name}
+            <span className="font-medium text-violet-400">登录 → 自动填充 → 发送</span>
+          </p>
+          <div className="flex flex-wrap gap-2">
+            <button
+              onClick={() => void runScriptFill()}
+              disabled={scriptBusy}
+              className="inline-flex items-center gap-1.5 h-9 px-4 rounded-lg bg-violet-600 text-white text-xs font-bold hover:bg-violet-700 transition-all disabled:opacity-50"
+            >
+              {scriptBusy ? <Loader2 size={12} className="animate-spin" /> : <Bot size={12} />}
+              ① 登录并自动填充
+            </button>
+            <button
+              onClick={() => void runScriptSend()}
+              disabled={!scriptFilled || scriptBusy}
+              className="inline-flex items-center gap-1.5 h-9 px-4 rounded-lg bg-slate-900 text-white text-xs font-bold hover:bg-slate-800 transition-all disabled:opacity-40 disabled:cursor-not-allowed"
+            >
+              ② 发送
+            </button>
+          </div>
+          <p className="text-[10px] text-violet-500/80 leading-4">
+            已登录 → 直接复用登录态；未登录 → 弹窗扫码。发送后平台的最后安全确认（扫码 / 验证）请在窗口内人工完成，
+            完成后回填作品链接。脚本训练中的渠道会提示改用下方手动发布。
+          </p>
+          {scriptMsg && (
+            <p className="text-[10px] text-slate-500 bg-white/70 rounded-lg px-2.5 py-1.5 leading-4 break-all">
+              {scriptMsg}
+            </p>
+          )}
+        </div>
+      )}
+
       {/* 操作行 */}
       <div className="flex gap-2">
         <button
@@ -119,7 +212,7 @@ export default function PublishPackage({
           className="flex-1 inline-flex items-center justify-center gap-2 h-10 px-4 bg-blue-600 text-white rounded-xl text-sm font-bold hover:bg-blue-700 transition-all shadow-lg shadow-blue-500/20 disabled:opacity-60"
         >
           {opening ? <Loader2 size={14} className="animate-spin" /> : <ExternalLink size={14} />}
-          打开平台发布页
+          打开平台发布页（扫码登录）
         </button>
         <button
           onClick={() => void onExport()}
@@ -138,6 +231,7 @@ export default function PublishPackage({
         </p>
         <div className="flex gap-2">
           <input
+            ref={urlInputRef}
             value={url}
             onChange={(e) => setUrl(e.target.value)}
             placeholder="https://...（可选）"

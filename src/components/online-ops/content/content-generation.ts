@@ -13,7 +13,7 @@ import type { ArticleDraft, VideoDraft, VideoShot } from './types';
 /* ------------------------------ 基础工厂 ------------------------------ */
 
 export function emptyArticleDraft(): ArticleDraft {
-  return { summary: '', body: '' };
+  return { summary: '', body: '', coverPath: '' };
 }
 
 export function emptyVideoDraft(): VideoDraft {
@@ -59,6 +59,7 @@ export async function generateArticleDraft(
   return {
     summary: (dto.summary ?? '').trim(),
     body: (dto.body ?? '').trim(),
+    coverPath: '', // 封面图由用户手动选择，AI 不生成
   };
 }
 
@@ -137,6 +138,7 @@ export async function generateVideoDraft(
 /** 文章草稿序列化为存入 ScheduleItem.content 的可读 markdown 文本 */
 export function serializeArticle(draft: ArticleDraft): string {
   const parts: string[] = [];
+  if (draft.coverPath.trim()) parts.push(`【封面】${draft.coverPath.trim()}`);
   if (draft.summary.trim()) parts.push(`> ${draft.summary.trim()}`);
   if (draft.body.trim()) parts.push(draft.body.trim());
   return parts.join('\n\n');
@@ -166,19 +168,28 @@ export function serializeVideo(draft: VideoDraft): string {
   return lines.join('\n');
 }
 
-/** 回填文章草稿（best-effort：首行 > 引用视为摘要，其余为正文） */
+/** 回填文章草稿（best-effort：按【段落标记】解析；兼容旧版纯摘要+正文格式） */
 export function parseArticleContent(content: string): ArticleDraft {
   const text = content.trim();
   if (!text) return emptyArticleDraft();
-  const firstLineEnd = text.indexOf('\n');
-  const firstLine = (firstLineEnd === -1 ? text : text.slice(0, firstLineEnd)).trim();
+
+  // 提取【封面】段落
+  const coverMatch = text.match(/^【封面】(.+)$/m);
+  const coverPath = coverMatch ? coverMatch[1].trim() : '';
+
+  // 去掉【封面】行后再解析摘要和正文
+  const rest = coverMatch ? text.replace(/^【封面】.+\n?/m, '').trim() : text;
+
+  const firstLineEnd = rest.indexOf('\n');
+  const firstLine = (firstLineEnd === -1 ? rest : rest.slice(0, firstLineEnd)).trim();
   if (firstLine.startsWith('>')) {
     return {
+      coverPath,
       summary: firstLine.replace(/^>\s*/, '').trim(),
-      body: (firstLineEnd === -1 ? '' : text.slice(firstLineEnd + 1)).trim(),
+      body: (firstLineEnd === -1 ? '' : rest.slice(firstLineEnd + 1)).trim(),
     };
   }
-  return { summary: '', body: text };
+  return { coverPath, summary: '', body: rest };
 }
 
 /** 回填视频草稿（best-effort：按【段落标记】解析；解析失败把原文放进拍摄提示，不丢内容） */

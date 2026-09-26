@@ -10,12 +10,30 @@ import {
   accountRemove,
   accountSave,
   accountGet,
+  accountUpdateStatus,
 } from './account-store';
 import { describeAll, getAdapter } from './core/registry';
 import { browserLogin, getOrCreateContainer, destroyContainer, getLoginUrl } from './browser';
+import { getPublishScript } from './browser/publish-script';
 import { listContainers } from './browser/container';
+import {
+  getSessionSnapshot,
+  probeLogin,
+  clearAccountSession,
+  startSessionMonitor,
+  onSessionAlert,
+  type SessionSnapshot,
+} from './session-monitor';
 
 export { describeAll };
+export {
+  getSessionSnapshot,
+  probeLogin,
+  clearAccountSession,
+  startSessionMonitor,
+  onSessionAlert,
+};
+export type { SessionSnapshot };
 
 export function listAccounts() { return accountList(); }
 export function saveAccount(input: ChannelAccountInput) { return accountSave(input); }
@@ -39,17 +57,43 @@ export async function testConnection(id: string): Promise<ChannelTestResult> {
   return { ok: r.ok, message: r.message };
 }
 
-/** 登录测试（浏览器扫码，所有渠道统一入口） */
+/**
+ * 登录/连接测试（所有渠道统一入口）：
+ *   api 模式 → adapter.testConnection（实调平台 API 验证凭证）
+ *   semi-auto 模式 → browserLogin（弹窗口扫码 + Cookie 持久化）
+ * 验证成功即标记为「已验证」(connected)。
+ */
 export async function testLogin(id: string) {
   const account = accountGet(id);
   if (!account) return { ok: false, message: '账号不存在' };
-  return browserLogin(account.id, account.name, account.platform);
+
+  const adapter = getAdapter(account.platform);
+
+  // API 模式：实调平台凭证验证
+  if (account.mode === 'api' && adapter?.testConnection) {
+    const r = await adapter.testConnection(id);
+    if (r.ok) {
+      accountUpdateStatus(id, 'connected');
+    } else {
+      accountUpdateStatus(id, 'expired');
+    }
+    return { ok: r.ok, message: r.message, browserOpened: false };
+  }
+
+  // 半自动模式：浏览器扫码登录
+  const r = await browserLogin(account.id, account.name, account.platform);
+  if (r.ok) {
+    accountUpdateStatus(id, 'connected');
+  } else if (r.message.startsWith('登录超时')) {
+    accountUpdateStatus(id, 'expired');
+  }
+  return { ...r, browserOpened: true };
 }
 
 /**
- * 直投发布：仅 api 模式账号可用
- *   adapter 有 publish → 实调平台 API
- *   无 publish / semi-auto → 返回提示走发布包
+ * 投放执行：按账号投放模式分流
+ *   api 模式 + adapter.publish → 实调平台 API 直投
+ *   semi-auto 模式 → 打开平台发布页并返回结构化指引（发布包内容跟随由渲染层编排）
  */
 export async function publish(id: string, payload: ChannelPublishPayload): Promise<ChannelPublishResult> {
   const account = accountGet(id);
@@ -57,22 +101,69 @@ export async function publish(id: string, payload: ChannelPublishPayload): Promi
 
   const adapter = getAdapter(account.platform);
   if (account.mode === 'api' && adapter?.publish) {
-    return adapter.publish(id, payload);
+    const r = await adapter.publish(id, payload);
+    return { ...r, mode: 'api' };
   }
 
-  // semi-auto 模式 → 打开平台发布页，用户手动粘贴
+  // semi-auto 模式 → 打开平台发布页，用户手动粘贴；返回结构化指引供渲染层发布包跟随
   if (account.mode === 'semi-auto') {
     const c = getOrCreateContainer(account.id, account.name, account.platform);
     const desc = adapter?.descriptor;
     const url = desc?.manualEntry?.url ?? getLoginUrl(account.platform);
     c.win.webContents.loadURL(url);
     return {
-      ok: false,
+      ok: true,
       message: `半自动模式：已打开${desc?.label ?? account.platform}发布页，请在窗口中手动粘贴发布。${desc?.manualEntry?.steps ? '步骤：' + desc.manualEntry.steps.join(' → ') : ''}`,
+      mode: 'semi-auto',
+      publishUrl: url,
+      steps: desc?.manualEntry?.steps,
     };
   }
 
   return { ok: false, message: `渠道 ${account.platform} 未实现发布功能` };
+}
+
+/* ---------- 渠道发布脚本（OP-24：半自动架构的自动化发布动作） ---------- */
+
+/**
+ * 发布脚本 · 第一步：幂等登录 + 仿人工填充内容（不发送）。
+ * 已登录 → Cookie 直接复用；未登录 → 弹窗扫码；之后脚本按渠道 DOM 填充。
+ */
+export async function browserPublishFill(
+  id: string,
+  payload: ChannelPublishPayload
+): Promise<{ ok: boolean; message: string; readyToSend?: boolean }> {
+  const account = accountGet(id);
+  if (!account) return { ok: false, message: '账号不存在' };
+  const script = getPublishScript(account.platform);
+  if (!script) {
+    return {
+      ok: false,
+      message: '该渠道发布脚本训练中，请先用「打开平台发布页」手动复制发布',
+    };
+  }
+  // 幂等登录：Cookie 有效直接复用，失效弹窗扫码
+  const login = await browserLogin(account.id, account.name, account.platform);
+  if (!login.ok) return { ok: false, message: login.message };
+  const c = getOrCreateContainer(account.id, account.name, account.platform);
+  return script.fill(c, payload);
+}
+
+/**
+ * 发布脚本 · 第二步：触发发送。平台安全确认（扫码 / 验证码）由人在窗口内完成，
+ * 脚本不代点确认（防风控）；完成后由渲染层回填作品链接。
+ */
+export async function browserPublishSend(
+  id: string
+): Promise<{ ok: boolean; message: string; url?: string }> {
+  const account = accountGet(id);
+  if (!account) return { ok: false, message: '账号不存在' };
+  const script = getPublishScript(account.platform);
+  if (!script) {
+    return { ok: false, message: '该渠道发布脚本训练中，请手动在平台完成发布后回填链接' };
+  }
+  const c = getOrCreateContainer(account.id, account.name, account.platform);
+  return script.send(c);
 }
 
 /* ---------- 浏览器登录窗口管理 ---------- */

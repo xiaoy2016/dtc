@@ -104,6 +104,10 @@ export interface DialogApi {
 export interface FsApi {
   readText(path: string): Promise<string>;
   writeText(path: string, content: string): Promise<void>;
+  /** 保存 base64 JPEG 封面图到 userData/cover，返回本地绝对路径 */
+  saveCoverImage(base64: string): Promise<string>;
+  /** 读取本地图片转 base64（渲染进程加载本地图片用，绕过 file:// 安全限制） */
+  readImageBase64(path: string): Promise<string>;
 }
 
 export interface ShellApi {
@@ -114,6 +118,289 @@ export interface ShellApi {
 export interface BrowserApi {
   /** 内置浏览器窗口打开第三方页面（凭证获取 / 平台发布页） */
   open(url: string, title?: string): Promise<void>;
+}
+
+export interface EmbedHostApi {
+  /**
+   * 渲染层上报内嵌执行现场区域（视口坐标 == 主窗内容区坐标）。
+   * 挖掘/互动自动化的 WebContentsView 按此区域挂载；宽/高为 0 = 面板被关闭（解除挂载并中止等待）。
+   */
+  setBounds(rect: { x: number; y: number; width: number; height: number }): Promise<void>;
+}
+
+/* ------------------------------------------------------------------ */
+/* 浏览器控制（标准接口：内容获取 / 操作 / 巡视）                        */
+/* 主进程实现见 electron/services/browser-control，经 bridge.browserctl 调用 */
+/* ------------------------------------------------------------------ */
+
+/** 会话承载模式：window 独立窗口 / embedded 内嵌主窗执行现场 */
+export type BrowserControlMode = 'window' | 'embedded';
+
+/** 会话元信息 */
+export interface BrowserControlInfo {
+  id: string;
+  mode: BrowserControlMode;
+  url: string;
+}
+
+/** 内容获取选项 */
+export interface BrowserContentOptions {
+  /** 是否附带页面截图（JPEG base64，默认 false） */
+  screenshot?: boolean;
+  /** 可见文本截断长度（默认 8000 字符） */
+  textLimit?: number;
+}
+
+/** 页面内容快照 */
+export interface BrowserPageContent {
+  url: string;
+  title: string;
+  /** body.innerText 可见文本（按 textLimit 截断） */
+  text: string;
+  textLength: number;
+  screenshotBase64?: string;
+  viewport: { width: number; height: number; scrollY: number; scrollHeight: number };
+  capturedAt: string;
+}
+
+/** 滚动结果 */
+export interface BrowserScrollInfo {
+  scrollY: number;
+  scrollHeight: number;
+  atBottom: boolean;
+}
+
+/** 巡视单站结果 */
+export interface BrowserPatrolStop {
+  url: string;
+  ok: boolean;
+  title?: string;
+  textLength?: number;
+  screenshot?: string;
+  text?: string;
+  error?: string;
+  durationMs: number;
+  at: string;
+}
+
+/** 巡视进度（主进程广播 browserctl:patrol-progress） */
+export interface BrowserPatrolProgress {
+  runId: string;
+  phase: 'navigating' | 'dwelling' | 'capturing' | 'done' | 'aborted';
+  index: number;
+  total: number;
+  round: number;
+  rounds: number;
+  url: string;
+  message: string;
+}
+
+/** 巡视选项 */
+export interface BrowserPatrolOptions {
+  urls: string[];
+  /** 每站拟人停留区间 ms（默认 [3000, 8000]） */
+  dwellMs?: [number, number];
+  /** 轮数（默认 1） */
+  rounds?: number;
+  /** 采集配置（默认只采文本） */
+  capture?: { text?: boolean; screenshot?: boolean; textLimit?: number };
+  sessionId?: string;
+  mode?: BrowserControlMode;
+  /** 单批时长上限 ms（默认 40 分钟） */
+  maxDurationMs?: number;
+}
+
+/** 巡视实时状态 */
+export interface BrowserPatrolStatus {
+  running: boolean;
+  runId: string | null;
+  index: number;
+  total: number;
+  round: number;
+  rounds: number;
+  detail: string;
+  startedAt?: string;
+}
+
+/** 巡视终值（广播 browserctl:patrol-result / patrolStart 返回值） */
+export interface BrowserPatrolResult {
+  runId: string;
+  status: 'Done' | 'Aborted';
+  stops: BrowserPatrolStop[];
+  startedAt: string;
+  finishedAt: string;
+}
+
+/** browserctl:* 通道统一返回包裹：异常不抛到渲染层，转 ok/message */
+export type BrowserCtlResult<T> = { ok: true; data: T } | { ok: false; message: string };
+
+export interface BrowserControlApi {
+  /** 复用或创建会话（默认 embedded 内嵌模式，id 默认 default） */
+  sessionEnsure(opts?: { id?: string; mode?: BrowserControlMode; navigateTo?: string }): Promise<BrowserCtlResult<BrowserControlInfo>>;
+  sessionGet(id: string): Promise<BrowserCtlResult<BrowserControlInfo | null>>;
+  sessionList(): Promise<BrowserCtlResult<BrowserControlInfo[]>>;
+  sessionClose(id: string): Promise<BrowserCtlResult<boolean>>;
+  /** 导航（仅 http/https） */
+  navigate(id: string, url: string, opts?: { settleMs?: number }): Promise<BrowserCtlResult<boolean>>;
+  /** 内容获取：url/title/可见文本/可选截图/视口 */
+  getContent(id: string, opts?: BrowserContentOptions): Promise<BrowserCtlResult<BrowserPageContent>>;
+  screenshot(id: string): Promise<BrowserCtlResult<string>>;
+  /** 页内执行 JS（返回 JSON 可序列化结果） */
+  execute(id: string, code: string): Promise<BrowserCtlResult<unknown>>;
+  scroll(id: string, px: number): Promise<BrowserCtlResult<BrowserScrollInfo>>;
+  click(id: string, selector: string, opts?: { timeoutMs?: number }): Promise<BrowserCtlResult<boolean>>;
+  waitUrl(id: string, pattern: string, timeoutMs?: number): Promise<BrowserCtlResult<string>>;
+  back(id: string): Promise<BrowserCtlResult<boolean>>;
+  /** 启动巡视批次（互斥；进度/结果经广播推送，本调用在批次结束后返回终值） */
+  patrolStart(options: BrowserPatrolOptions): Promise<BrowserCtlResult<BrowserPatrolResult>>;
+  /** 停止当前巡视批次（即时生效） */
+  patrolStop(): Promise<BrowserCtlResult<boolean>>;
+  patrolStatus(): Promise<BrowserCtlResult<BrowserPatrolStatus>>;
+}
+
+/* ---------------- B2B 企业获客流水线（获客执行台 3.0） ---------------- */
+
+/** 数据源类型：招投标 / 招聘 / 工商 / B2B 目录 / 社媒与搜索（抖音/快手/百度等泛浏览站） */
+export type B2bSourceType = 'bid' | 'recruit' | 'gongshang' | 'b2b' | 'media';
+
+/** ① 生成画像：AI 分析官网/产品线产出的 ICP（单画像模型，仅保留最新一份） */
+export interface B2bIcpProfile {
+  id: string;
+  industry: string;
+  productLine: string;
+  /** ICP 关键词（公司名/经营范围命中计分） */
+  keywords: string[];
+  /** 目标区域 */
+  regions: string[];
+  sizeHint: string;
+  /** 用户输入的官网/产品线原始描述 */
+  rawInput: string;
+  createdAt: string;
+}
+
+/** ② 采集数据源（网页浏览方案，列表选择器可配置） */
+export interface B2bSource {
+  id: string;
+  name: string;
+  type: B2bSourceType;
+  url: string;
+  listSelector?: string;
+  titleSelector?: string;
+  companySelector?: string;
+  regionSelector?: string;
+  enabled: boolean;
+  createdAt: string;
+}
+
+/** ④⑤ 企业线索：信号识别 + 评分（1-10）后的公司 */
+export interface B2bCompany {
+  id: string;
+  icpId: string;
+  name: string;
+  source: B2bSourceType;
+  sourceUrl: string;
+  website: string;
+  region: string;
+  scale: string;
+  /** 信号 key：bid 发标 / recruit 招聘 / finance 融资 / new 新设立 */
+  signals: string[];
+  /** ICP 匹配 1-10 分 */
+  score: number;
+  status: 'New' | 'Imported' | 'Ignored';
+  firstSeenAt: string;
+  updatedAt: string;
+}
+
+/** 一次采集批次汇总 */
+export interface B2bCollectSummary {
+  collected: number;
+  created: number;
+  deduped: number;
+  sources: Array<{ name: string; count: number; error?: string }>;
+  /** 旧字段：纯文本日志（保留向后兼容；新渲染层优先读 events） */
+  logs: string[];
+  /** P1-4 结构化事件流：phase/level/可操作建议，CruiseCard 据此渲染操作按钮 */
+  events?: B2bCruiseEvent[];
+}
+
+/** P1-4 结构化巡航事件：比文本日志多 level + 可操作建议 */
+export interface B2bCruiseEvent {
+  phase: 'login' | 'navigate' | 'scroll' | 'extract' | 'analyze' | 'ai' | 'done' | 'error';
+  /** info=过程 warn=需注意 error=失败 success=有产出 */
+  level: 'info' | 'warn' | 'error' | 'success';
+  message: string;
+  /** 可操作建议（渲染层渲染按钮）：gotoManual=回③人工调整 gotoIcp=回①画像 retry=重试 */
+  action?: { type: 'gotoManual' | 'gotoIcp' | 'retry'; label: string };
+}
+
+/** ④ 自动巡航 AI 配置（渲染层传模型选择；API Key 永远由主进程从加密区注入） */
+export interface B2bCruiseAiConfig {
+  provider: LLMProviderId;
+  model: string;
+  baseUrl?: string;
+}
+
+/** 巡航模式：
+ *  - humanWatch 人盯盘（默认）：AI 只提炼「人当前看到的页面」，一页一分析，由用户手动翻页驱动；
+ *  - auto 半自动：滚动+提取+AI 挑页循环（含全部拟人化改造），适用结构化站点（招投标/工商/B2B）。 */
+export type B2bCruiseMode = 'humanWatch' | 'auto';
+
+/** ④ 自动巡航输入：人工确认的页面（原地巡航，不重载）+ ICP + 模型配置 */
+export interface B2bCruiseInput {
+  /** 人工确认的浏览器当前页 URL（http/https） */
+  url: string;
+  /** 人工确认页所在 webview 的 webContentsId（主进程据此驱动同一页面原地巡航） */
+  webContentsId?: number;
+  /** 选中数据源 id（提供类型与选择器配置；缺省按 URL 推断类型兜底） */
+  sourceId?: string;
+  /** 每页滚动轮数（默认 6，上限 20；仅 auto 模式） */
+  rounds?: number;
+  /** 站内巡航页数上限（默认 4，上限 10；AI 挑选同源后续页；仅 auto 模式） */
+  maxPages?: number;
+  /** 巡航模式（缺省 = humanWatch 人盯盘） */
+  mode?: B2bCruiseMode;
+  /** AI 配置（缺省或未配 Key 时回落 DOM 选择器提取） */
+  ai?: B2bCruiseAiConfig;
+}
+
+/** B2B 流水线桥接 API（六步：画像→采集→清洗→信号→评分→入表） */
+export interface B2bApi {
+  /** 取当前 ICP 画像 */
+  icpGet(): Promise<B2bIcpProfile | null>;
+  /** 保存画像（AI 生成在渲染层完成后调此接口持久化） */
+  icpSave(profile: B2bIcpProfile): Promise<B2bIcpProfile>;
+  /** 数据源列表 */
+  sourceList(): Promise<B2bSource[]>;
+  /** 新增/更新数据源 */
+  sourceSave(source: B2bSource): Promise<B2bSource>;
+  sourceRemove(id: string): Promise<void>;
+  /** 首次使用预置默认数据源（招投标/招聘等） */
+  sourceEnsureDefaults(): Promise<B2bSource[]>;
+  /** ②-⑤ 执行一轮采集（浏览数据源 → 提取 → 清洗去重 → 信号识别 → ICP 评分） */
+  collect(): Promise<B2bCollectSummary>;
+  /**
+   * ④ 自动巡航（AI 驱动）：在人工确认的页面上原地启动——
+   * 拟人滚动 + DOM 兜底提取 + ICP×页面内容 AI 线索分析 + AI 挑选同源后续页实现整站巡航。
+   * 进度经 b2b:progress 事件推送（phase 含 analyzing/navigating）。
+   * mode=humanWatch（默认）：单页分析后返回，由用户翻页再触发；mode=auto：整站循环。
+   */
+  cruise(input: B2bCruiseInput): Promise<B2bCollectSummary>;
+  /**
+   * ④ 人盯盘单步：对人工确认的当前页执行一次「鼠标轨迹 → 文本快照 → ICP 匹配
+   * → DOM 兜底提取 → AI 整理 → 入库」，不滚动、不翻页、不循环。
+   * 由用户手动翻页后再次调用——AI 只提炼"人看到的页面"。
+   */
+  cruiseHumanStep(input: B2bCruiseInput): Promise<B2bCollectSummary>;
+  /** 请求中止当前自动巡航批次（轮次间即时生效） */
+  cruiseStop(): Promise<boolean>;
+  /** 企业线索池（评分倒序） */
+  companyList(query?: { minScore?: number }): Promise<B2bCompany[]>;
+  /** 忽略线索 */
+  companyIgnore(id: string): Promise<void>;
+  /** ⑥ 整理入表：达到阈值的企业写入 CRM（leads）并生成跟进任务 */
+  pushToCrm(minScore: number): Promise<{ pushed: number }>;
+  /** ⑥ 单条入表（精确推送指定企业，不受阈值影响） */
+  pushOne(id: string): Promise<{ pushed: number }>;
 }
 
 export interface LlmApi {
@@ -149,7 +436,7 @@ export interface OcrApi {
 
 /* ------------------------------ Ops 线上运营 ------------------------------ */
 
-export type OpsPlatform = 'TikTok' | 'WeChatChannels' | 'OfficialAccount';
+export type OpsPlatform = 'TikTok' | 'WeChatChannels' | 'OfficialAccount' | 'RedNote' | 'Kuaishou';
 export type OpsContentType = 'Video' | 'Article' | 'Campaign';
 export type OpsStatus = 'Planned' | 'Published';
 
@@ -165,10 +452,11 @@ export interface OpsScheduleItem {
   exposure?: number;
   clicks?: number;
   leadsCaptured?: number;
+  /** @deprecated v0.3 起停写：发布明细真值在 publish_records，仅保留兼容读取 */
   publishedAt?: string | null;
-  /** 投放后在平台侧的作品/文章链接（直投自动回填 / 半自动人工粘贴） */
+  /** @deprecated v0.3 起停写：发布明细真值在 publish_records，仅保留兼容读取 */
   publishedUrl?: string | null;
-  /** 承接本次投放的渠道账号 */
+  /** @deprecated v0.3 起停写：发布明细真值在 publish_records，仅保留兼容读取 */
   channelAccountId?: string | null;
   createdAt?: string;
   updatedAt?: string;
@@ -233,6 +521,8 @@ export interface OpsApi {
   /** AI 飞轮计划 */
   opsPlanGet(weekStart: string): Promise<OpsPlan | null>;
   opsPlanSave(plan: OpsPlan): Promise<void>;
+  /** 清空 AI 飞轮计划（「清空数据」时同步清理，避免脏数据复活） */
+  opsPlanClear(): Promise<void>;
 
   /** 执行日志 */
   ticketLogList(limit?: number): Promise<OpsTicketLog[]>;
@@ -332,6 +622,351 @@ export interface LeadApi {
   remove(id: string): Promise<void>;
   clear(): Promise<void>;
   count(): Promise<number>;
+}
+
+/* ------------------------------ 评论线索（获客专题 v0.4） ------------------------------ */
+
+/** 评论线索阶段状态机（唯一来源，推进守卫在主进程 commentLead:advance） */
+export type CommentLeadStage =
+  | 'New'        // 待处理
+  | 'Replied'    // 已公屏回复
+  | 'Messaged'   // 已私信
+  | 'Contacted'  // 已建联（拿到联系方式/加微）
+  | 'Imported'   // 已转线索（进入 leads 表）
+  | 'Discarded'; // 弃用
+
+/** 执行轨迹动作（execution_log 条目，主进程统一追加，渲染层只读） */
+export type ExecutionAction = 'collect' | 'analyze' | 'reply' | 'dm' | 'advance' | 'error' | 'pause';
+
+export interface ExecutionLogEntry {
+  at: string;
+  action: ExecutionAction;
+  detail: string;
+  result?: string;
+}
+
+/** 评论线索完整记录（主进程下发，JSON 字段已反序列化） */
+export interface CommentLeadRecord {
+  id: string;
+  platform: string;
+  channelAccountId: string | null;
+  contentRef: string;
+  sourceType: 'owned' | 'public';
+  authorName: string;
+  authorKey: string;
+  commentText: string;
+  commentCount: number;
+  intentScore: number;
+  intentSignals: string[];
+  summary: string;
+  suggestedReply: string;
+  suggestedDm: string;
+  hook: string;
+  stage: CommentLeadStage;
+  importedLeadId: string | null;
+  executionLog: ExecutionLogEntry[];
+  firstSeenAt: string;
+  lastSeenAt: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CommentLeadQuery {
+  stage?: CommentLeadStage;
+  platform?: string;
+  sourceType?: 'owned' | 'public';
+  /** 模糊搜索作者名 / 评论内容 / 摘要 */
+  keyword?: string;
+}
+
+/** 批量入库输入（渲染层不传 authorKey，主进程按 platform + 归一化作者名生成并聚合） */
+export interface CommentLeadUpsertInput {
+  platform: string;
+  channelAccountId?: string | null;
+  contentRef?: string;
+  sourceType: 'owned' | 'public';
+  authorName: string;
+  commentText: string;
+  intentScore?: number;
+  intentSignals?: string[];
+  summary?: string;
+  suggestedReply?: string;
+  suggestedDm?: string;
+  hook?: string;
+  logEntry?: ExecutionLogEntry;
+}
+
+export interface CommentLeadStats {
+  stageCounts: Record<CommentLeadStage, number>;
+  platformCounts: Record<string, number>;
+  /** 近 7 日建联数（按 execution_log 中 advance -> Contacted 计） */
+  weeklyContacted: number;
+  /** 近 7 日每日新增（旧→新，长度 7） */
+  last7DaysNew: number[];
+}
+
+/**
+ * 评论线索管理（持久化在 SQLite comment_leads 表）
+ * 聚合规则：同一 authorKey 仅一行；重复捕获 count+1 / lastSeen 更新 / score 取最高（主进程完成）。
+ */
+export interface CommentLeadApi {
+  list(query?: CommentLeadQuery): Promise<CommentLeadRecord[]>;
+  get(id: string): Promise<CommentLeadRecord | null>;
+  upsert(items: CommentLeadUpsertInput[]): Promise<{
+    created: number;
+    updated: number;
+    /** 本次涉及的全部线索记录（新→旧含更新项），供截图证据关联 lead id */
+    records: CommentLeadRecord[];
+  }>;
+  /** 阶段推进（非法迁移由主进程抛错拒绝；logEntry 随推进写入执行轨迹） */
+  advance(id: string, toStage: CommentLeadStage, logEntry?: ExecutionLogEntry): Promise<CommentLeadRecord>;
+  /** 转线索后回写 leads.id 关联（imported_lead_id 真值在 comment_leads 侧） */
+  linkLead(id: string, leadId: string): Promise<CommentLeadRecord>;
+  /**
+   * 转线索原子链路（主进程同事务）：新建 leads → 推进 Imported → 回写 imported_lead_id。
+   * 任一步失败整体回滚，不会留下「已 Imported 但未回写」的中间态。
+   */
+  importAsLead(
+    commentLeadId: string,
+    lead: LeadInsertInput,
+    logEntry: ExecutionLogEntry
+  ): Promise<CommentLeadRecord>;
+  remove(id: string): Promise<void>;
+  stats(): Promise<CommentLeadStats>;
+}
+
+/* ------------------------------ 截图证据 / 跟进 / 需求推测（获客执行台 v1.0 · doc5） ------------------------------ */
+
+/** 评论线索截图证据来源 */
+export type EvidenceSource = 'cruise' | 'manual';
+
+/** 截图证据记录（图片文件在主进程 userData/evidence/<leadId>/，记录存 SQLite） */
+export interface CommentEvidence {
+  id: string;
+  /** 关联的评论线索 id */
+  leadId: string;
+  /** 图片绝对路径（渲染层经 fs:readImageBase64 读取展示） */
+  imagePath: string;
+  /** 截图时 OCR 摘要（≤500 字，回溯上下文用） */
+  ocrText: string;
+  source: EvidenceSource;
+  platform: string;
+  createdAt: string;
+}
+
+/** 跟进记录（评论线索的人工跟进闭环：备注 + 下次跟进时间提醒） */
+export interface FollowUpRecord {
+  id: string;
+  leadId: string;
+  note: string;
+  /** 下次跟进时间（ISO，可空 = 仅记录不提醒） */
+  nextAt: string | null;
+  done: boolean;
+  createdAt: string;
+  doneAt: string | null;
+}
+
+export interface FollowUpInput {
+  leadId: string;
+  note: string;
+  nextAt?: string | null;
+}
+
+/** 需求推测卡（AI 从评论推测的客户需求结构化结果） */
+export interface DemandCard {
+  /** 需求类型：求购/问价/求推荐/痛点/对比/本地匹配/时效（自定义短语） */
+  demandType: string;
+  /** 紧急度：高/中/低 */
+  urgency: 'high' | 'medium' | 'low';
+  /** 预算线索（无则空串） */
+  budgetHint: string;
+  /** 城市/小区线索（无则空串） */
+  cityHint: string;
+  /** 建议跟进动作（一句话） */
+  nextAction: string;
+  /** 推荐钩子 */
+  hook: string;
+}
+
+/** 截图证据 API（主进程落盘 + SQLite 记录） */
+export interface CommentEvidenceApi {
+  /** 附件截图：base64 写盘并入库（source=cruise 由管线自动挂，manual 由用户手动挂） */
+  attach(
+    leadId: string,
+    base64: string,
+    opts?: { ocrText?: string; source?: EvidenceSource; platform?: string }
+  ): Promise<CommentEvidence>;
+  list(leadId: string): Promise<CommentEvidence[]>;
+  remove(id: string): Promise<void>;
+}
+
+/** 跟进 API */
+export interface FollowUpApi {
+  add(input: FollowUpInput): Promise<FollowUpRecord>;
+  listByLead(leadId: string): Promise<FollowUpRecord[]>;
+  /** 到期/逾期清单（done=0 且有 nextAt，升序） */
+  due(): Promise<FollowUpRecord[]>;
+  complete(id: string): Promise<FollowUpRecord>;
+  remove(id: string): Promise<void>;
+}
+
+/* ------------------------------ 获客执行域（挖掘引擎 / 建联执行器） ------------------------------ */
+
+/** 自动化等级：L0 仅建议 / L1 确认执行（默认）/ L2 评论回复自动发送（私信永远 L1） */
+export type MiningAutomationLevel = 'L0' | 'L1' | 'L2';
+
+/** 自动化配置（唯一真值在主进程；渲染层只读 + 发起修改） */
+export interface MiningAutomationConfig {
+  level: MiningAutomationLevel;
+  /** 执行时段白名单 [起始小时, 结束小时)，如 [9, 21] */
+  activeHours: [number, number];
+  /** 每日发送上限（回复 + 私信合计） */
+  dailyLimit: number;
+  /** 动作随机间隔下限（秒） */
+  minIntervalSec: number;
+  /** 动作随机间隔上限（秒） */
+  maxIntervalSec: number;
+}
+
+/** 一次挖掘批次的目标（公域搜索页等；url/keyword 二选一） */
+export interface MiningRunTarget {
+  platform: string;
+  accountId?: string;
+  /** 显式指定目标 URL（如某条作品的评论页）；缺省用平台搜索页 */
+  url?: string;
+  /**
+   * 手动两步模式：用户先在浏览器列打开目标页面，再点「开始挖掘」。
+   * drill=true = 该 URL 直接按详情/评论页采集（滚动+截图），跳过搜索页链接抽取。
+   */
+  drill?: boolean;
+  /** 公域搜索关键词 */
+  keyword?: string;
+}
+
+/** 巡航参数（v0.4.3：自动滚动浏览，全部可选，主进程兜底默认值） */
+export interface MiningCruiseOptions {
+  /** 每个目标页最大滚动轮数（默认 40） */
+  maxScrollsPerTarget?: number;
+  /** 每轮滚动后停顿毫秒区间（模拟人工节奏，默认 [1200, 2600]） */
+  scrollPauseMs?: [number, number];
+  /** 「合适线索」配额：本地启发式命中的候选达到该数即自动停止巡航（默认 20） */
+  candidateQuota?: number;
+  /** 搜索页下钻视频/笔记详情页数量上限（默认 6；0 = 不下钻） */
+  drillPerTarget?: number;
+}
+
+export interface MiningRunInput {
+  targets: MiningRunTarget[];
+  cruise?: MiningCruiseOptions;
+}
+
+/** 验证码人工协助现场（v1.1：检测到验证码 → 暂停 → 截图+OCR 辅助 → 人工处理 → 恢复） */
+export interface MiningCaptchaState {
+  /** 场景类型：captcha=人机验证；login=登录墙（提示登录，同样等待人工处理后恢复） */
+  kind: 'captcha' | 'login';
+  /** 检测命中详情（文本特征/DOM 特征） */
+  detail: string;
+  /** 本批次第几次出现 */
+  count: number;
+  /** 现场截图（JPEG base64，前端 dataURL 展示） */
+  base64: string;
+  /** 截图 OCR 识别文本（辅助人工判断验证类型） */
+  ocrText: string;
+  at: string;
+}
+
+/** 巡航实时状态（渲染层在批次进行中轮询，驱动执行流进度展示） */
+export interface MiningCruiseStatus {
+  running: boolean;
+  phase: 'idle' | 'loading' | 'cruising' | 'drilling' | 'captcha' | 'analyzing' | 'done' | 'aborted';
+  detail: string;
+  targetsDone: number;
+  targetsTotal: number;
+  collected: number;
+  qualified: number;
+  failed: number;
+  /** 待分析截图数（渲染层拉走后走 OCR + AI） */
+  shotsPending: number;
+}
+
+/** 巡航截图（压缩 JPEG base64；渲染层拉走后本地 OCR + AI 意向分析） */
+export interface MiningShot {
+  id: string;
+  platform: string;
+  /** 截图时所在页面 URL */
+  url: string;
+  base64: string;
+  at: string;
+}
+
+/** 采集到的评论候选（主进程解析产出；渲染层 AI 分析后经 commentLead:upsert 入库） */
+export interface MiningCandidate {
+  platform: string;
+  accountId?: string;
+  contentRef: string;
+  authorName: string;
+  commentText: string;
+  sourceType: 'owned' | 'public';
+}
+
+export interface MiningRunSummary {
+  runId: string;
+  status: 'Running' | 'Paused' | 'Done' | 'Aborted';
+  collected: number;
+  valid: number;
+  discarded: number;
+  failed: number;
+  failures: { platform: string; reason: string }[];
+  logs: ExecutionLogEntry[];
+  /** 原始候选（未评分）；渲染层接手 AI 分析 → commentLead:upsert */
+  candidates: MiningCandidate[];
+}
+
+/** 待确认互动项（L1 确认队列；私信只有确认后才会发送） */
+export interface MiningPendingAction {
+  commentLeadId: string;
+  kind: 'reply' | 'dm';
+  platform: string;
+  authorName: string;
+  text: string;
+  createdAt: string;
+}
+
+export interface MiningApi {
+  getConfig(): Promise<MiningAutomationConfig>;
+  saveConfig(config: MiningAutomationConfig): Promise<void>;
+  /** 触发一次巡航挖掘批次（单批次互斥；前台可见执行，滚动浏览直到配额/到底/人工停止） */
+  run(input: MiningRunInput): Promise<MiningRunSummary>;
+  /** 巡航实时状态（批次进行中轮询展示） */
+  cruiseStatus(): Promise<MiningCruiseStatus>;
+  /** 拉走全部待分析截图（截图 → 本地 OCR → AI 意向分析 → 入库） */
+  pullShots(): Promise<MiningShot[]>;
+  /** 暂停/中止当前批次 */
+  abort(): Promise<void>;
+  /** 当前待确认互动队列 */
+  pendingActions(): Promise<MiningPendingAction[]>;
+  /** 忽略一条待确认项（不入库发送，从队列移除） */
+  dismissPending(commentLeadId: string, kind: 'reply' | 'dm'): Promise<void>;
+  /** 执行一轮公屏回复：按等级分流（L2 守卫全过自动发送 / L1 入确认队列 / L0 跳过） */
+  runEngagement(): Promise<{
+    attempted: number;
+    sent: number;
+    queued: number;
+    skipped: number;
+    failures: { platform: string; reason: string }[];
+  }>;
+  /** 确认发送（reply 回评 / dm 私信）；守卫全过后经执行器发送 */
+  confirmSend(id: string, kind: 'reply' | 'dm', text: string): Promise<CommentLeadRecord>;
+  /** 登记建联（拿到联系方式/加微后由用户标记，推进 Contacted） */
+  markContacted(id: string, contact: string): Promise<CommentLeadRecord>;
+  /** 抓取当前巡航执行窗截图并挂为指定线索的证据（手动截图留存） */
+  captureEvidence(leadId: string): Promise<CommentEvidence>;
+  /** 当前验证码人工协助现场（无验证码暂停时返回 null） */
+  captchaState(): Promise<MiningCaptchaState | null>;
+  /** 人工已在执行窗完成验证，请求巡航恢复（主进程复检通过后继续） */
+  resolveCaptcha(): Promise<void>;
+  /** 巡航自检：本地模拟搜索页/视频页/验证码，验证下钻→截图→验证码恢复全链路 */
+  runSelfTest(): Promise<{ ok: boolean; report: string[] }>;
 }
 
 /* ------------------------------ Tickets 工单 ------------------------------ */
@@ -640,6 +1275,22 @@ export type ChannelAccountMode = 'api' | 'semi-auto';
 
 export type ChannelAccountStatus = 'unverified' | 'connected' | 'expired' | 'disabled';
 
+/** OP-26 会话快照：账号浏览器数据（Cookie）监控视图 */
+export interface ChannelSessionSnapshot {
+  accountId: string;
+  platform: string;
+  /** partition 内 Cookie 总数 */
+  cookieCount: number;
+  /** 平台登录域命中的 Cookie 数（0 = 无会话数据） */
+  domainCookieCount: number;
+  /** 最早过期时间（null = 存在会话级 Cookie） */
+  earliestExpiry: string | null;
+  /** 距最早过期毫秒数 */
+  expiresInMs: number | null;
+  verdict: 'none' | 'present';
+  checkedAt: string;
+}
+
 /** 渠道账号（渲染层视角：凭证已掩码） */
 export interface ChannelAccount {
   id: string;
@@ -685,10 +1336,18 @@ export interface ChannelPublishPayload {
 export interface ChannelPublishResult {
   ok: boolean;
   message: string;
+  /** 投放路径：api = 直投 / semi-auto = 半自动指引（缺省视同 api，向后兼容） */
+  mode?: ChannelAccountMode;
   /** 发布成功后的作品链接（平台异步审核时可能为空） */
   url?: string;
   /** 平台发布任务 id，用于后续查询状态 */
   publishId?: string;
+  /** 公众号草稿箱 media_id（直投到草稿箱模式下返回） */
+  draftMediaId?: string;
+  /** 半自动指引：平台发布页地址（mode='semi-auto' 时下发） */
+  publishUrl?: string;
+  /** 半自动指引：操作步骤（descriptor.manualEntry.steps） */
+  steps?: string[];
 }
 
 /* ------------------------ 渠道装配（adapter descriptor） ------------------------ */
@@ -730,8 +1389,15 @@ export interface ChannelDescriptor {
   fields: CredentialFieldSchema[];
   /** CDP 登录字段（账号密码 / 手机号验证码 —— 所有渠道都可能需要） */
   loginFields?: CredentialFieldSchema[];
-  /** 获取凭证的入口（内置浏览器打开），纯半自动渠道无需 */
-  credentialHelp?: { url: string; hint?: string };
+  /** 获取凭证的入口与配置指引，纯半自动渠道无需 */
+  credentialHelp?: {
+    url: string;
+    hint?: string;
+    /** 详细配置步骤（按顺序展示） */
+    setupSteps?: string[];
+    /** IP 白名单等额外注意事项 */
+    ipWhitelistHint?: string;
+  };
   /** 半自动发布包：平台发布页地址 + 操作步骤 */
   manualEntry: { url: string; steps: string[] };
   /**
@@ -746,6 +1412,54 @@ export interface ChannelDescriptor {
     /** DOM 选择器出现即判已登录（如"我的"、头像元素） */
     selector?: string;
   };
+}
+
+/* ------------------------ 发布记录（一个问题 × 一个渠道 × 一次投放） ------------------------ */
+
+/**
+ * OP-25 半自动工作流状态机：
+ *   Pending（已登记未执行）→ DraftSaved（脚本已入平台草稿箱，待人工审批发布）
+ *   → Published | Failed。WaitingLogin（等待扫码）是执行过程态，不落库，在工单/弹窗体现。
+ */
+export type PublishRecordStatus = 'Pending' | 'DraftSaved' | 'Published' | 'Failed';
+
+/**
+ * 发布记录 —— 发布明细唯一真值。
+ * 自 v0.3 起多渠道发布明细只落本表；schedule_items 的投放置放列
+ * （publishedAt / publishedUrl / channelAccountId）停写，仅保留兼容读取。
+ */
+export interface PublishRecord {
+  id: string;
+  /** 关联排期任务（一个问题） */
+  scheduleItemId: string;
+  platform: ChannelPlatform;
+  /** 承接账号（半自动未选账号时为空） */
+  channelAccountId?: string | null;
+  mode: ChannelAccountMode;
+  status: PublishRecordStatus;
+  publishedAt?: string | null;
+  publishedUrl?: string | null;
+  /** 失败原因（Failed 时有值） */
+  failReason?: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** 登记一次投放动作（append-only：每次投放插入新行，状态从 Pending 起步） */
+export interface PublishRecordStartInput {
+  id: string;
+  scheduleItemId: string;
+  platform: ChannelPlatform;
+  channelAccountId?: string | null;
+  mode: ChannelAccountMode;
+}
+
+/** 状态推进入参：Pending → DraftSaved → Published | Failed（主进程守卫白名单） */
+export interface PublishRecordAdvanceInput {
+  status: Exclude<PublishRecordStatus, 'Pending'>;
+  publishedAt?: string;
+  publishedUrl?: string;
+  failReason?: string;
 }
 
 export interface ChannelApi {
@@ -769,6 +1483,25 @@ export interface ChannelApi {
     browserOpened?: boolean;
     currentUrl?: string;
   }>;
+  /**
+   * OP-26 会话监控：账号浏览器数据（Cookie）快照——数量 / 域命中 / 最早过期。
+   * 无窗口零打扰；verdict=none 表示无会话数据（登录态必然失效）。
+   */
+  sessionSnapshot(accountId: string): Promise<ChannelSessionSnapshot>;
+  /** OP-26 会话监控：隐形窗口深度探测登录态（有效→connected / 失效→expired + 清残留） */
+  sessionProbe(accountId: string): Promise<{ ok: boolean; loggedIn: boolean; message: string }>;
+  /** OP-26 会话维护：清理该账号浏览器会话数据（下次扫码干净起步） */
+  sessionClear(accountId: string): Promise<{ ok: boolean; message: string }>;
+  /**
+   * OP-24 渠道发布脚本 · 第一步：幂等登录（Cookie 复用 / 扫码）
+   * + 按渠道脚本仿人工填充内容（不发送，防风控）。未训练渠道返回提示回落手动发布包。
+   */
+  browserPublishFill(
+    accountId: string,
+    payload: ChannelPublishPayload
+  ): Promise<{ ok: boolean; message: string; readyToSend?: boolean }>;
+  /** OP-24 渠道发布脚本 · 第二步：触发发送；平台安全确认由用户在窗口内完成 */
+  browserPublishSend(accountId: string): Promise<{ ok: boolean; message: string; url?: string }>;
   /** 直投（仅 api 模式账号）；semi-auto 模式返回错误提示走发布包 */
   publish(id: string, payload: ChannelPublishPayload): Promise<ChannelPublishResult>;
   /** 浏览器登录会话 —— 内嵌 BrowserView + Cookie 持久化 */
@@ -776,6 +1509,38 @@ export interface ChannelApi {
   closeLoginWindow(id: string): Promise<{ ok: boolean; message: string }>;
   checkLoginStatus(id: string): Promise<{ loggedIn: boolean; currentUrl?: string; reason?: string }>;
   listOpenLoginWindows(): Promise<Array<{ accountId: string; platform: string }>>;
+  /* 发布记录（publish_records 真值表，多渠道发布明细） */
+  /** 发布记录列表（可按排期任务过滤，createdAt 倒序） */
+  publishRecordList(itemId?: string): Promise<PublishRecord[]>;
+  /** 清空全部发布记录（OP-25 测试数据清理，投放中心显式触发 + 二次确认） */
+  publishRecordClear(): Promise<void>;
+  /** 登记一次投放动作（append-only 插入，状态从 Pending 起步） */
+  publishRecordStart(input: PublishRecordStartInput): Promise<{ id: string }>;
+  /** 状态推进（仅 Pending → Published | Failed；非法推进由主进程抛错拒绝） */
+  publishRecordAdvance(
+    id: string,
+    patch: PublishRecordAdvanceInput
+  ): Promise<PublishRecord>;
+  /** 删除某排期任务名下的全部发布记录（删除排期时级联清理，避免投放中心出现孤儿分组） */
+  publishRecordRemoveByItem(scheduleItemId: string): Promise<void>;
+}
+
+/* ------------------------------ 封面图（OP-30 文章投放配图） ------------------------------ */
+
+/**
+ * AI 封面图生成（主进程文生图服务 → 落盘 userData/cover/）。
+ * 失败返回 ok:false（不抛错），投放脚本无封面时降级为纯文字填充。
+ */
+export interface CoverImageApi {
+  /**
+   * 按文章标题生成封面图，返回本地文件路径。
+   * @param title 文章标题（驱动画面主题）
+   * @param platformLabel 渠道中文名（驱动画面风格，如「微信公众号」）
+   */
+  generate(
+    title: string,
+    platformLabel: string
+  ): Promise<{ ok: boolean; message: string; path?: string }>;
 }
 
 /** 系统级消息通知（工单提醒等） */
@@ -796,6 +1561,10 @@ export interface BridgeApi {
   readonly fs: FsApi;
   readonly shell: ShellApi;
   readonly browser: BrowserApi;
+  readonly embedHost: EmbedHostApi;
+  /** 浏览器控制标准接口（内容获取 / 操作 / 巡视） */
+  readonly browserctl: BrowserControlApi;
+  readonly b2b: B2bApi;
   readonly llm: LlmApi;
   readonly ocr: OcrApi;
   readonly ops: OpsApi;
@@ -803,6 +1572,11 @@ export interface BridgeApi {
   readonly ticket: TicketApi;
   readonly contract: ContractApi;
   readonly channel: ChannelApi;
+  readonly cover: CoverImageApi;
+  readonly commentLead: CommentLeadApi;
+  readonly commentEvidence: CommentEvidenceApi;
+  readonly followup: FollowUpApi;
+  readonly mining: MiningApi;
   /** 监听主进程广播，返回取消订阅函数 */
   on(channel: string, listener: (...args: unknown[]) => void): () => void;
 }

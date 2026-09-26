@@ -24,6 +24,8 @@ export const LEAD_SOURCE_LABELS: Record<string, string> = {
   SystemCaptured: '系统截取',
   ManualEntry: '手动录入',
   AiMined: 'AI 挖掘',
+  CommentMining: '评论区获客',
+  PublicForum: '公域获客',
 };
 
 /** 取标签，未知枚举原样返回（避免线上出现空白） */
@@ -93,4 +95,73 @@ export const SCHEDULE_STATUS_META: Record<string, StatusMeta> = {
   Published: { label: '已发布', className: 'bg-emerald-50 text-emerald-600 border-emerald-100' },
   Planned: { label: '计划中', className: 'bg-blue-50 text-blue-600 border-blue-100' },
   Draft: { label: '草稿', className: 'bg-slate-50 text-slate-500 border-slate-100' },
+};
+
+/** 评论线索阶段 → 徽标（获客执行台唯一来源） */
+export const COMMENT_STAGE_META: Record<string, StatusMeta> = {
+  New: { label: '待处理', className: 'bg-blue-50 text-blue-600 border-blue-100' },
+  Replied: { label: '已回复', className: 'bg-cyan-50 text-cyan-600 border-cyan-100' },
+  Messaged: { label: '已私信', className: 'bg-amber-50 text-amber-600 border-amber-100' },
+  Contacted: { label: '已建联', className: 'bg-emerald-50 text-emerald-600 border-emerald-100' },
+  Imported: { label: '已转线索', className: 'bg-violet-50 text-violet-600 border-violet-100' },
+  Discarded: { label: '已弃用', className: 'bg-slate-50 text-slate-500 border-slate-100' },
+};
+
+/** 公域挖掘平台标签（获客执行台唯一来源；v0.4.2 挖掘范围 = 公域，自有账号延后） */
+export const PUBLIC_PLATFORM_LABELS: Record<string, string> = {
+  PublicDouyin: '抖音',
+  PublicRedNote: '小红书',
+  PublicKuaishou: '快手',
+  PublicZhihu: '知乎',
+  PublicTieba: '贴吧',
+};
+
+/** 公域平台序（执行台平台选择 chips 展示顺序） */
+export const PUBLIC_PLATFORM_ORDER = [
+  'PublicDouyin',
+  'PublicRedNote',
+  'PublicKuaishou',
+  'PublicZhihu',
+  'PublicTieba',
+] as const;
+
+/** 浏览器当前页 URL → 公域挖掘平台 key（不支持的平台返回 null；总控/快捷入口共用，唯一来源） */
+export function detectMiningPlatform(url: string): string | null {
+  try {
+    const host = new URL(url).hostname.replace(/^www\./, '');
+    if (host.includes('douyin.com')) return 'PublicDouyin';
+    if (host.includes('xiaohongshu.com')) return 'PublicRedNote';
+    if (host.includes('kuaishou.com')) return 'PublicKuaishou';
+    if (host.includes('zhihu.com')) return 'PublicZhihu';
+    if (host.includes('tieba.baidu.com')) return 'PublicTieba';
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+/** 意向信号 → 中文标签（获客执行台评论卡片/需求卡用，doc4/A02 七类） */
+export const INTENT_SIGNAL_LABELS: Record<string, string> = {
+  DirectPurchase: '直接求购',
+  PriceAsk: '问价',
+  AskRecommend: '求推荐',
+  PainPoint: '痛点吐槽',
+  Compare: '对比纠结',
+  LocalMatch: '同城匹配',
+  TimeSensitive: '时效紧迫',
+};
+
+export const intentSignalLabel = (s: string): string => INTENT_SIGNAL_LABELS[s] ?? s;
+
+/** 需求推测卡紧急度 → 中文（doc5 功能 2） */
+export const URGENCY_LABELS: Record<string, string> = {
+  high: '高',
+  medium: '中',
+  low: '低',
+};
+
+/** 截图证据来源 → 中文 */
+export const EVIDENCE_SOURCE_LABELS: Record<string, string> = {
+  cruise: '巡航截图',
+  manual: '手动截图',
 };

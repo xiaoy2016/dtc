@@ -18,6 +18,8 @@ interface ChannelAccountsState {
   /** 渠道注册表镜像（主进程 adapter 自描述） */
   descriptors: ChannelDescriptor[];
   loaded: boolean;
+  /** 最近一次加载失败的错误信息（null = 正常） */
+  error: string | null;
 
   load: () => Promise<void>;
   save: (input: ChannelAccountInput) => Promise<void>;
@@ -29,6 +31,7 @@ export const useChannelAccountsStore = create<ChannelAccountsState>((set, get) =
   accounts: [],
   descriptors: [],
   loaded: false,
+  error: null,
 
   load: async () => {
     try {
@@ -36,10 +39,13 @@ export const useChannelAccountsStore = create<ChannelAccountsState>((set, get) =
         bridge.channel.accountList(),
         bridge.channel.describeAll(),
       ]);
-      set({ accounts, descriptors, loaded: true });
+      set({ accounts, descriptors, loaded: true, error: null });
     } catch (err) {
       console.error('[channel-accounts] load failed:', err);
-      set({ loaded: true });
+      set({
+        loaded: true,
+        error: err instanceof Error ? err.message : '渠道配置加载失败',
+      });
     }
   },
 
@@ -53,7 +59,8 @@ export const useChannelAccountsStore = create<ChannelAccountsState>((set, get) =
 
   remove: async (id) => {
     await bridge.channel.accountRemove(id);
-    set((s) => ({ accounts: s.accounts.filter((a) => a.id !== id) }));
+    // 全量回读：同时刷新本模块与其他模块共享的账号缓存
+    await get().load();
   },
 
   test: async (id) => {

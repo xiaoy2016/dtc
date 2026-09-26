@@ -119,7 +119,12 @@ export function extractJson<T>(text: string): T {
     const endChar = isArr ? ']' : '}';
     const end = cleaned.lastIndexOf(endChar);
     if (from !== -1 && end > from) {
-      return JSON.parse(cleaned.slice(from, end + 1)) as T;
+      // OP-14：二次解析同样可能失败，统一包装为友好提示，不抛原始 SyntaxError
+      try {
+        return JSON.parse(cleaned.slice(from, end + 1)) as T;
+      } catch {
+        throw new Error('模型未返回合法 JSON');
+      }
     }
     throw new Error('模型未返回合法 JSON');
   }

@@ -5,6 +5,7 @@ import type {
   LLMRequest,
   OpenFileOptions,
   SaveFileOptions,
+  CommentLeadStage,
 } from './shared/contract';
 import { store } from './services/store';
 import {
@@ -27,6 +28,7 @@ import {
   planUpdate,
   opsPlanGet,
   opsPlanSave,
+  opsPlanClear,
   ticketLogList,
   ticketLogAdd,
   ticketLogClear,
@@ -47,6 +49,11 @@ import {
   ticketClear,
   ticketCount,
   ticketAdvance,
+  publishRecordList,
+  publishRecordStart,
+  publishRecordAdvance,
+  publishRecordRemoveByItem,
+  publishRecordClear,
   contractList,
   contractGet,
   contractInsert,
@@ -54,9 +61,28 @@ import {
   contractRemove,
   contractClear,
   contractCount,
+  commentLeadList,
+  commentLeadGet,
+  commentLeadUpsertBatch,
+  commentLeadAdvance,
+  commentLeadLinkLead,
+  commentLeadImportAtomic,
+  commentLeadRemove,
+  commentLeadStats,
+  followupInsert,
+  followupListByLead,
+  followupListDue,
+  followupComplete,
+  followupRemove,
 } from './services/sqlite';
+import { evidenceAttach, evidenceList, evidenceRemove } from './services/mining/evidence';
+import * as miningService from './services/mining';
 import * as channelService from './services/publish';
+import { generateCoverImage } from './services/cover-image';
 import { openInAppBrowser, setBrowserParent } from './services/inapp-browser';
+import { setContainerHost, setEmbeddedBounds } from './services/publish/browser/container';
+import { registerBrowserControlIpc } from './services/browser-control';
+import * as b2bService from './services/b2b';
 
 // ── 证书容错：仅放行已知平台域名，不全局放行 ──
 const CERT_ALLOW_DOMAINS = [
@@ -100,6 +126,8 @@ function createWindow() {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: false,
+      // 获客执行台内嵌浏览器：<webview> 加载第三方页（无 preload / 无 Node 桥接）
+      webviewTag: true,
       spellcheck: false,
     },
   });
@@ -125,10 +153,20 @@ function createWindow() {
   mainWindow = win;
   // 内置浏览器窗口以主窗为父窗口
   setBrowserParent(() => mainWindow);
+  // 内嵌执行现场（挖掘/互动自动化）挂载到主窗口
+  setContainerHost(() => mainWindow);
   return win;
 }
 
 app.whenReady().then(() => {
+  // OP-26 账号登录态定时巡检：Cookie 消失自动降级 expired + 系统通知
+  channelService.onSessionAlert((title, body) => {
+    try {
+      new Notification({ title, body }).show();
+    } catch {}
+  });
+  channelService.startSessionMonitor();
+
   // macOS 保留原生最小化/最大化快捷键，去掉冗余菜单项
   Menu.setApplicationMenu(
     Menu.buildFromTemplate([
@@ -234,6 +272,19 @@ function registerIpc() {
   ipcMain.handle('fs:writeText', async (_e, p: string, content: string) =>
     fsp.writeFile(p, content, 'utf-8')
   );
+  // 保存裁剪后的封面图到 userData/cover 目录，返回本地路径
+  ipcMain.handle('fs:saveCoverImage', async (_e, base64: string) => {
+    const dir = path.join(app.getPath('userData'), 'cover');
+    await fsp.mkdir(dir, { recursive: true });
+    const file = path.join(dir, `cover-${Date.now()}.jpg`);
+    await fsp.writeFile(file, Buffer.from(base64, 'base64'));
+    return file;
+  });
+  // 读取本地图片转 base64（渲染进程加载本地图片用，绕过 file:// 安全限制）
+  ipcMain.handle('fs:readImageBase64', async (_e, imagePath: string) => {
+    const buf = await fsp.readFile(imagePath);
+    return buf.toString('base64');
+  });
 
   ipcMain.handle('shell:openExternal', async (_e, url: string) => {
     if (url.startsWith('http')) await shell.openExternal(url);
@@ -306,6 +357,9 @@ function registerIpc() {
       basedOnReview: plan.basedOnReview ? 1 : 0,
     });
   });
+  ipcMain.handle('ops:opsPlanClear', () => {
+    opsPlanClear();
+  });
 
   ipcMain.handle('ops:ticketLogList', (_e, limit?: number) => ticketLogList(limit));
   ipcMain.handle('ops:ticketLogAdd', (_e, title: string, platform: string) => {
@@ -371,11 +425,25 @@ function registerIpc() {
     openInAppBrowser(url, title);
   });
 
-  /* ---------- Channel 渠道集成 ---------- */
+  /* ---------- EmbedHost 内嵌执行现场（获客挖掘/互动，不弹窗） ---------- */
+
+  // 渲染层上报执行现场面板区域；宽/高为 0 = 面板被关闭（解除挂载并中止等待）
+  ipcMain.handle('embed-host:bounds', (_e, rect: { x: number; y: number; width: number; height: number }) => {
+    setEmbeddedBounds(rect);
+  });
+
+  /* ---------- BrowserCtl 浏览器控制标准接口（内容获取 / 操作 / 巡视） ---------- */
+
+  registerBrowserControlIpc();
+
+  /* ---------- IPC 错误处理助手（数据型/结果型通道统一收口） ---------- */
 
   /** 日志脱敏：平台错误里可能带 URL 与 query，避免 secret / token 落进主进程日志 */
   const redact = (text: string): string =>
     text.replace(/([^&=?\s]*(?:secret|token|key|password|pwd)[^&=?\s]*=)([^&\s]+)/gi, '$1***');
+
+  /** 统一错误文本提取：unknown 收窄，不用 as any */
+  const errMsg = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
   /**
    * 结果型通道（契约返回体本身带 ok / message）：异常兜底为 { ok:false, message }。
@@ -383,8 +451,8 @@ function registerIpc() {
   const safe = (fn: (...args: any[]) => any) => async (...args: any[]) => {
     try { return await fn(...args); }
     catch (e) {
-      console.error('[IPC channel]', redact(String((e as any)?.message ?? e)));
-      return { ok: false, message: ((e as any)?.message ?? String(e)) };
+      console.error('[IPC channel]', redact(errMsg(e)));
+      return { ok: false, message: errMsg(e) };
     }
   };
 
@@ -396,10 +464,44 @@ function registerIpc() {
   const guard = (fn: (...args: any[]) => any) => async (...args: any[]) => {
     try { return await fn(...args); }
     catch (e) {
-      console.error('[IPC channel]', redact(String((e as any)?.message ?? e)));
+      console.error('[IPC channel]', redact(errMsg(e)));
       throw e;
     }
   };
+
+  /* ---------- B端企业获客流水线（智能获客 3.0：画像→采集→清洗→信号→评分→入表） ---------- */
+
+  ipcMain.handle('b2b:icpGet', guard(() => b2bService.b2bIcpGetProfile()));
+  ipcMain.handle('b2b:icpSave', guard((_e: any, profile: any) => b2bService.b2bIcpSave(profile)));
+  ipcMain.handle('b2b:sourceList', guard(() => b2bService.b2bSourceListAll()));
+  ipcMain.handle('b2b:sourceSave', guard((_e: any, source: any) => b2bService.b2bSourceSave(source)));
+  ipcMain.handle('b2b:sourceRemove', guard((_e: any, id: string) => b2bService.b2bSourceRemoveById(id)));
+  ipcMain.handle('b2b:sourceEnsureDefaults', guard(() => b2bService.b2bSourceEnsureDefaults()));
+  ipcMain.handle('b2b:collect', guard(() =>
+    b2bService.b2bCollect((p) => {
+      try { mainWindow?.webContents.send('b2b:progress', p); } catch {}
+    })
+  ));
+  // ④ 自动巡航：对人工调整后的当前页执行（进度仍走 b2b:progress，轮次语义）
+  ipcMain.handle('b2b:cruise', guard((_e: any, input: any) =>
+    b2bService.b2bCruise(input, (p) => {
+      try { mainWindow?.webContents.send('b2b:progress', p); } catch {}
+    })
+  ));
+  // ④ 人盯盘单步：对当前页一次「轨迹→快照→AI 整理→入库」，用户翻页后可再点
+  ipcMain.handle('b2b:cruiseHumanStep', guard((_e: any, input: any) =>
+    b2bService.b2bCruiseHumanStep(input, (p) => {
+      try { mainWindow?.webContents.send('b2b:progress', p); } catch {}
+    })
+  ));
+  // ④ 巡航中止：轮次/页面边界即时生效
+  ipcMain.handle('b2b:cruiseStop', guard(() => b2bService.b2bCruiseStop()));
+  ipcMain.handle('b2b:companyList', guard((_e: any, query: any) => b2bService.b2bCompanyListFiltered(query)));
+  ipcMain.handle('b2b:companyIgnore', guard((_e: any, id: string) => b2bService.b2bCompanyIgnore(id)));
+  ipcMain.handle('b2b:pushToCrm', guard((_e: any, minScore: number) => b2bService.b2bPushToCrm(minScore)));
+  ipcMain.handle('b2b:pushOne', guard((_e: any, id: string) => b2bService.b2bPushOne(id)));
+
+  /* ---------- Channel 渠道集成 ---------- */
 
   ipcMain.handle('channel:describeAll', guard(() => channelService.describeAll()));
   ipcMain.handle('channel:accountList', guard(() => channelService.listAccounts()));
@@ -407,9 +509,84 @@ function registerIpc() {
   ipcMain.handle('channel:accountRemove', guard((_e: any, id: string) => channelService.removeAccount(id)));
   ipcMain.handle('channel:testConnection', safe((_e: any, id: string) => channelService.testConnection(id)));
   ipcMain.handle('channel:testLogin', safe((_e: any, id: string) => channelService.testLogin(id)));
+  // OP-26 会话监控 / 维护：Cookie 快照（无窗口）、隐形深度探测、清理会话数据
+  ipcMain.handle('channel:sessionSnapshot', safe((_e: any, id: string) => channelService.getSessionSnapshot(id)));
+  ipcMain.handle('channel:sessionProbe', safe((_e: any, id: string) => channelService.probeLogin(id)));
+  ipcMain.handle('channel:sessionClear', safe((_e: any, id: string) => channelService.clearAccountSession(id)));
+  // OP-24 渠道发布脚本：幂等登录 + 仿人工填充 / 触发发送（平台安全确认由人完成）
+  ipcMain.handle('channel:browserPublishFill', safe((_e: any, id: string, payload: any) => channelService.browserPublishFill(id, payload)));
+  ipcMain.handle('channel:browserPublishSend', safe((_e: any, id: string) => channelService.browserPublishSend(id)));
   ipcMain.handle('channel:publish', safe((_e: any, id: string, payload: any) => channelService.publish(id, payload)));
   ipcMain.handle('channel:openLoginWindow', safe((_e: any, id: string) => channelService.openLoginWindow(id)));
   ipcMain.handle('channel:closeLoginWindow', safe((_e: any, id: string) => channelService.closeLoginWindow(id)));
   ipcMain.handle('channel:checkLoginStatus', guard((_e: any, id: string) => channelService.checkLoginStatus(id)));
   ipcMain.handle('channel:listOpenLoginWindows', guard(() => channelService.listOpenLoginWindows()));
+
+  /* ---------- 发布记录（publish_records 真值表） ---------- */
+  // 按公共约束§二分流：列表（数组）/ 登记（{id}）/ 推进（实体）均走 guard 抛出，
+  // 渲染层 catch 后 Toast，禁止把错误对象当实体写入 store
+  ipcMain.handle('channel:publishRecordList', guard((_e: any, itemId?: string) => publishRecordList(itemId)));
+  ipcMain.handle('channel:publishRecordClear', guard(() => publishRecordClear()));
+  ipcMain.handle('channel:publishRecordStart', guard((_e: any, input: any) => publishRecordStart(input)));
+  ipcMain.handle('channel:publishRecordAdvance', guard((_e: any, id: string, patch: any) => publishRecordAdvance(id, patch)));
+  ipcMain.handle('channel:publishRecordRemoveByItem', guard((_e: any, scheduleItemId: string) => publishRecordRemoveByItem(scheduleItemId)));
+
+  /* ---------- 封面图（OP-30 文章投放配图：文生图 → 落盘 → 随投放载荷进编辑器） ---------- */
+  ipcMain.handle('cover:generate', safe((_e: any, title: string, platformLabel: string) => generateCoverImage(title, platformLabel)));
+
+  /* ---------- 评论线索（获客专题 v0.4，全部数据型走 guard） ---------- */
+  ipcMain.handle('commentLead:list', guard((_e: any, query?: any) => commentLeadList(query ?? {})));
+  ipcMain.handle('commentLead:get', guard((_e: any, id: string) => commentLeadGet(id)));
+  ipcMain.handle('commentLead:upsert', guard((_e: any, items: any) => commentLeadUpsertBatch(items)));
+  ipcMain.handle('commentLead:advance', guard((_e: any, id: string, toStage: string, logEntry?: any) =>
+    commentLeadAdvance(id, toStage as CommentLeadStage, logEntry)
+  ));
+  ipcMain.handle('commentLead:linkLead', guard((_e: any, id: string, leadId: string) =>
+    commentLeadLinkLead(id, leadId)
+  ));
+  ipcMain.handle('commentLead:importAsLead', guard(
+    (_e: any, commentLeadId: string, lead: any, logEntry: any) =>
+      commentLeadImportAtomic(commentLeadId, lead, logEntry)
+  ));
+  ipcMain.handle('commentLead:remove', guard((_e: any, id: string) => commentLeadRemove(id)));
+  ipcMain.handle('commentLead:stats', guard(() => commentLeadStats()));
+
+  /* ---------- 获客执行域（挖掘引擎 / 建联执行器，A01/A02 节点接线） ---------- */
+  ipcMain.handle('mining:getConfig', guard(() => miningService.miningGetConfig()));
+  ipcMain.handle('mining:saveConfig', guard((_e: any, config: any) => miningService.miningSaveConfig(config)));
+  ipcMain.handle('mining:run', guard((_e: any, input: any) => miningService.miningRun(input)));
+  ipcMain.handle('mining:abort', guard(() => miningService.miningAbort()));
+  ipcMain.handle('mining:cruiseStatus', guard(() => miningService.miningCruiseStatus()));
+  ipcMain.handle('mining:pullShots', guard(() => miningService.pullShots()));
+  ipcMain.handle('mining:pendingActions', guard(() => miningService.miningPendingActions()));
+  ipcMain.handle('mining:dismissPending', guard((_e: any, id: string, kind: string) =>
+    miningService.miningDismissPending(id, kind as 'reply' | 'dm')
+  ));
+  ipcMain.handle('mining:runEngagement', guard(() => miningService.miningRunEngagement()));
+  ipcMain.handle('mining:confirmSend', guard((_e: any, id: string, kind: string, text: string) =>
+    miningService.miningConfirmSend(id, kind as 'reply' | 'dm', text)
+  ));
+  ipcMain.handle('mining:markContacted', guard((_e: any, id: string, contact: string) =>
+    miningService.miningMarkContacted(id, contact)
+  ));
+  ipcMain.handle('mining:captureEvidence', guard((_e: any, leadId: string) =>
+    miningService.captureEvidence(leadId)
+  ));
+  ipcMain.handle('mining:captchaState', guard(() => miningService.getCaptchaState()));
+  ipcMain.handle('mining:resolveCaptcha', guard(() => miningService.resolveCaptcha()));
+  ipcMain.handle('mining:runSelfTest', guard(() => miningService.runSelfTest()));
+
+  /* ---------- 截图证据 / 跟进（获客执行台 v1.0 · doc5） ---------- */
+  ipcMain.handle('commentEvidence:attach', guard(
+    (_e: any, leadId: string, base64: string, opts?: any) =>
+      evidenceAttach(leadId, base64, opts ?? {})
+  ));
+  ipcMain.handle('commentEvidence:list', guard((_e: any, leadId: string) => evidenceList(leadId)));
+  ipcMain.handle('commentEvidence:remove', guard((_e: any, id: string) => evidenceRemove(id)));
+
+  ipcMain.handle('followup:add', guard((_e: any, input: any) => followupInsert(input)));
+  ipcMain.handle('followup:listByLead', guard((_e: any, leadId: string) => followupListByLead(leadId)));
+  ipcMain.handle('followup:due', guard(() => followupListDue()));
+  ipcMain.handle('followup:complete', guard((_e: any, id: string) => followupComplete(id)));
+  ipcMain.handle('followup:remove', guard((_e: any, id: string) => followupRemove(id)));
 }

@@ -10,11 +10,7 @@ import { uid } from '@/lib/utils';
 import { bridge } from '@/lib/bridge';
 import { persistedStorage } from '@/store/settings';
 import type { TicketRecord } from '@/store/tickets';
-import {
-  isTicketDone,
-  selectTodayTickets,
-  selectOverdueTickets,
-} from '@/store/ops-tickets';
+import { selectTodayTickets, selectOverdueTickets } from '@/store/ops-tickets';
 
 export type NotificationKind = 'ticket-due' | 'ticket-overdue' | 'workflow';
 
@@ -90,7 +86,7 @@ export const useNotificationsStore = create<NotificationsState>()(
     let added = 0;
 
     for (const t of due) {
-      const stage = t.opsStage === 'DataCollect' ? '回收数据' : '完成发布';
+      const stage = t.opsStage === 'DataCollect' ? '回收数据' : '创作并投放';
       const n = get().push({
         dedupeKey: `due:${t.id}:${today}`,
         kind: 'ticket-due',

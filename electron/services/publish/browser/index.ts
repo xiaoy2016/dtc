@@ -8,7 +8,6 @@
  */
 import type { BrowserContainer } from './container';
 import { getOrCreateContainer, destroyContainer } from './container';
-import * as wechatOa from './wechat-oa';
 import * as wechatChannels from './wechat-channels';
 import * as tiktok from './tiktok';
 import * as kuaishou from './kuaishou';
@@ -21,7 +20,6 @@ export type LoginResult = { ok: boolean; message: string; loggedIn: boolean; cac
 type ChannelLogin = (c: BrowserContainer) => Promise<LoginResult>;
 
 const channels: Record<string, ChannelLogin> = {
-  OfficialAccount:  wechatOa.wechatOaLogin,
   WeChatChannels:   wechatChannels.wechatChannelsLogin,
   TikTok:           tiktok.tiktokLogin,
   Kuaishou:         kuaishou.kuaishouLogin,
@@ -29,7 +27,6 @@ const channels: Record<string, ChannelLogin> = {
 };
 
 const loginUrls: Record<string, string> = {
-  OfficialAccount: wechatOa.LOGIN_URL,
   WeChatChannels: wechatChannels.LOGIN_URL,
   TikTok: tiktok.LOGIN_URL,
   Kuaishou: kuaishou.LOGIN_URL,

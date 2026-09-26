@@ -34,6 +34,8 @@ export const wechatChannelsAdapter = createSemiautoAdapter({
   modes: ['semi-auto'],
   defaultMode: 'semi-auto',
   fields: [],
+  // v0.3 P02：loginFields 收敛到 descriptor（视频号仅扫码，与迁移前空数组等价）
+  loginFields: [],
   credentialHelp: {
     url: 'https://channels.weixin.qq.com/',
     hint: '微信内开通视频号 → 实名认证 → 扫码登录视频号助手创作者后台',
@@ -41,10 +43,10 @@ export const wechatChannelsAdapter = createSemiautoAdapter({
   manualEntry: {
     url: 'https://channels.weixin.qq.com/platform/post/create',
     steps: [
-      '打开视频号助手发布页',
+      '打开视频号助手发布页并扫码登录',
       '按分镜脚本上传视频',
-      '粘贴作品标题与话题标签',
-      '发布完成',
+      '粘贴作品标题与话题标签（可从发布包一键复制）',
+      '发布完成后回填作品链接',
     ],
   },
   // 浏览器登录：用户扫码 → Cookie 持久化 → 后续直接复用

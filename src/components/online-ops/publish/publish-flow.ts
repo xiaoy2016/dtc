@@ -1,70 +1,89 @@
 /**
- * 投放流程逻辑层（logic）
+ * 投放流程编排层（logic · v0.3 P01 收敛后）
  *
  * 职责：
- * - 从排期任务解析直投载荷（公众号：摘要 + markdown 正文）
- * - 生成半自动发布包的分区内容（标题 / 文案 / 话题 / 完整脚本）
- * - 生成导出脚本文本（发布包「导出脚本」用）
- * 视图（PublishModal / PublishPackage）只负责交互。
+ * - 经渠道操作注册表（@/services/publish/channels）分发载荷构建 / 前置校验 / 发布包分区；
+ * - 直投调用与直投路径判定；
+ * - 脚本导出（发布包「导出脚本」用）。
+ * 渠道差异全部内聚在 channels/<platform>.ts，本文件零平台硬编码。
  */
 import type { ScheduleItem } from '@/types';
 import { bridge } from '@/lib/bridge';
-import {
-  parseArticleContent,
-  parseVideoContent,
-} from '../content/content-generation';
 import { getContentKind } from '../content/types';
+import { toChannelPlatform } from '@/services/publish/registry';
+import {
+  buildGenericPayload,
+  genericGuideSections,
+  getChannelOp,
+  validateForPublish,
+} from '@/services/publish/channels';
+import type { ChannelValidateResult, PackageSection } from '@/services/publish/channels';
 import type {
   ChannelAccount,
+  ChannelPlatform,
   ChannelPublishPayload,
   ChannelPublishResult,
 } from '../../../../electron/shared/contract';
 
+export type { ChannelValidateResult, PackageSection };
+
+/* ------------------------------ 多渠道运行态（P03） ------------------------------ */
+
+/** 单渠道投放运行状态（OP-25：draft-saved = 脚本已入平台草稿箱，待人工审批发布） */
+export type ChannelRunStatus = 'running' | 'published' | 'failed' | 'semi-auto' | 'draft-saved';
+
+/** 一次多渠道投放中，单渠道的运行时状态（publish_records 记录 id 随行） */
+export interface ChannelRun {
+  platform: ChannelPlatform;
+  /** 承接账号（null = 半自动不指定账号） */
+  account: ChannelAccount | null;
+  /** publish_records 记录 id */
+  recordId: string;
+  status: ChannelRunStatus;
+  message?: string;
+  url?: string;
+}
+
 /* ------------------------------ 直投载荷 ------------------------------ */
 
-/** 从排期任务构建公众号直投载荷（文章形态） */
-export function buildPublishPayload(item: ScheduleItem): ChannelPublishPayload {
-  const draft = parseArticleContent(item.content ?? '');
-  return {
-    title: item.title,
-    digest: draft.summary || undefined,
-    contentMd: draft.body || item.content || undefined,
-  };
+/**
+ * 构建渠道直投载荷：优先按目标渠道取渠道操作文件实现；
+ * 平台未注册时回落通用图文实现（与 v0.2 行为等价）。
+ * @param targetPlatform 目标渠道（多渠道发布时可与排期平台不同），缺省取排期平台
+ */
+export function buildPublishPayload(
+  item: ScheduleItem,
+  targetPlatform?: ChannelPlatform
+): ChannelPublishPayload {
+  const platform = targetPlatform ?? toChannelPlatform(item.platform) ?? undefined;
+  if (platform) {
+    return getChannelOp(platform).buildPayload(item);
+  }
+  return buildGenericPayload(item);
+}
+
+/* ------------------------------ 发布前置校验 ------------------------------ */
+
+/** 渠道发布前置本地校验（缺正文 / 标题超限 / 话题缺失即拦截） */
+export function validatePublish(item: ScheduleItem, platform: ChannelPlatform): ChannelValidateResult {
+  return validateForPublish(item, platform);
 }
 
 /* ------------------------------ 发布包 ------------------------------ */
 
-export interface PackageSection {
-  key: string;
-  label: string;
-  content: string;
+/** 半自动发布包分区内容：优先渠道文件实现，缺省回落通用实现 */
+export function guideSectionsFor(item: ScheduleItem, platform: ChannelPlatform): PackageSection[] {
+  const op = getChannelOp(platform);
+  return op.guideSections?.(item) ?? genericGuideSections(item);
 }
 
-/** 半自动发布包的分区内容（按内容形态组织） */
+/** 按排期任务目标渠道构建发布包（兼容 v0.2 单渠道调用方 PublishPackage） */
 export function buildPackageSections(item: ScheduleItem): PackageSection[] {
-  const kind = getContentKind(item);
-  if (kind === 'article') {
-    const draft = parseArticleContent(item.content ?? '');
-    const sections: PackageSection[] = [{ key: 'title', label: '标题', content: item.title }];
-    if (draft.summary) {
-      sections.push({ key: 'summary', label: '摘要', content: draft.summary });
-    }
-    if (draft.body) {
-      sections.push({ key: 'body', label: '正文', content: draft.body });
-    }
-    return sections;
-  }
-
-  const draft = parseVideoContent(item.content ?? '');
-  const sections: PackageSection[] = [{ key: 'title', label: '作品标题', content: item.title }];
-  if (draft.hook) {
-    sections.push({ key: 'hook', label: '开头钩子', content: draft.hook });
-  }
-  if (draft.tags) {
-    sections.push({ key: 'tags', label: '话题标签', content: draft.tags });
-  }
-  return sections;
+  const platform = toChannelPlatform(item.platform);
+  return platform ? guideSectionsFor(item, platform) : genericGuideSections(item);
 }
+
+/* ------------------------------ 脚本导出 ------------------------------ */
 
 /** 导出脚本文本（分镜表 + 提示，用于拍摄/剪辑对照） */
 export function buildScriptExport(item: ScheduleItem): string {
@@ -88,12 +107,12 @@ export async function exportScriptFile(item: ScheduleItem): Promise<boolean> {
 
 /* ------------------------------ 直投调用 ------------------------------ */
 
-/** 调主进程直投（仅 api 模式账号） */
+/** 调主进程直投（仅 api 模式账号），载荷按账号所属渠道构建 */
 export async function directPublish(
   account: ChannelAccount,
   item: ScheduleItem
 ): Promise<ChannelPublishResult> {
-  return bridge.channel.publish(account.id, buildPublishPayload(item));
+  return bridge.channel.publish(account.id, buildPublishPayload(item, account.platform));
 }
 
 /** 判断账号对指定任务是否走直投路径 */

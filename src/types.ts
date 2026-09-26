@@ -12,11 +12,18 @@ export type LeadSource =
   | 'Referral'
   | 'SystemCaptured'
   | 'ManualEntry'
-  | 'AiMined';         // AI 挖掘线索（主要面向 B 端客户）
+  | 'AiMined'          // AI 挖掘线索（主要面向 B 端客户）
+  | 'CommentMining'    // 评论区获客（自有账号评论挖掘，v0.4）
+  | 'PublicForum';     // 公域获客（论坛/短视频话题，v0.4）
 export type LeadGrade = 'A' | 'B' | 'C';
 export type CustomerSegment = 'Premium' | 'Standard' | 'Potential';
 
-export type ContentPlatform = 'TikTok' | 'WeChatChannels' | 'OfficialAccount';
+export type ContentPlatform =
+  | 'TikTok'
+  | 'WeChatChannels'
+  | 'OfficialAccount'
+  | 'RedNote'
+  | 'Kuaishou';
 export type ContentType = 'Video' | 'Article' | 'Campaign';
 /** 运营日历视图模式：日 / 周 / 月 */
 export type CalendarViewMode = 'day' | 'week' | 'month';

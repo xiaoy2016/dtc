@@ -10,6 +10,7 @@ import {
   Plug,
   Settings,
   Building2,
+  BotMessageSquare,
 } from 'lucide-react';
 import { NavItem } from '../types';
 import { cn } from '@/lib/utils';
@@ -28,7 +29,8 @@ const NAV_ITEMS: NavItem[] = [
   { id: 'channel-config', label: '渠道配置', icon: Plug },
   { id: 'marketing', label: '线上运营', icon: TrendingUp },
   { id: 'publish', label: '投放中心', icon: Rocket },
-  { id: 'acquisition', label: '智能获客', icon: Radar },
+  { id: 'acquisition', label: 'B端获客', icon: Radar },
+  { id: 'mining', label: '获客执行台', icon: BotMessageSquare },
   { id: 'leads', label: '线索管理', icon: UserPlus },
   { id: 'tickets', label: '服务追踪', icon: Ticket },
   { id: 'ltc', label: 'LTC 转化', icon: FileText },

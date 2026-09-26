@@ -10,7 +10,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import type { LeadRecord, LeadStatus } from '../../../store/leads';
-import { GradeBadge, SourceBadge, StatusBadge } from '../Common';
+import { GradeBadge, SourceBadge, LeadStatusBadge } from '../Common';
 import { formatCurrency } from '@/lib/utils';
 
 interface Props {
@@ -132,7 +132,7 @@ export default function LeadDetailDrawer({
               <div>
                 <label className="text-[10px] font-bold text-slate-400 uppercase mb-1 block">线索状态</label>
                 <div className="flex items-center gap-2">
-                  <StatusBadge status={lead.status} />
+                  <LeadStatusBadge status={lead.status} />
                   {lead.isCustomerCreated && (
                     <span className="px-2 py-0.5 bg-emerald-50 text-emerald-600 border border-emerald-100 rounded text-[10px] font-bold">
                       已建档

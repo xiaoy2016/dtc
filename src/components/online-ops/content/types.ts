@@ -15,6 +15,8 @@ export interface ArticleDraft {
   summary: string;
   /** 正文（markdown，含小节小标题） */
   body: string;
+  /** 封面图本地路径（公众号必须有封面，用户自选） */
+  coverPath: string;
 }
 
 /** 视频单个分镜 */

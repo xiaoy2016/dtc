@@ -270,8 +270,9 @@ export default function Dashboard() {
               </div>
             </div>
           </div>
+          {/* initialDimension 提供首帧正值，避免 ResizeObserver 首测前 recharts 的 -1 尺寸告警 */}
           <div className="h-[380px] mt-auto">
-            <ResponsiveContainer width="100%" height="100%">
+            <ResponsiveContainer width="100%" height="100%" initialDimension={{ width: 600, height: 380 }}>
               <AreaChart data={trend}>
                 <defs>
                   <linearGradient id="colorSelf" x1="0" y1="0" x2="0" y2="1">
@@ -301,7 +302,7 @@ export default function Dashboard() {
             <p className="text-center text-sm text-slate-400 py-12">暂无数据</p>
           ) : (
             <div className="h-64 mt-auto">
-              <ResponsiveContainer width="100%" height="100%">
+              <ResponsiveContainer width="100%" height="100%" initialDimension={{ width: 300, height: 256 }}>
                 <PieChart>
                   <Pie
                     data={channelData}

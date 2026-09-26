@@ -1,0 +1,79 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <!-- 背景渐变：blue-600 -> indigo-800 -->
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#3b82f6"/>
+      <stop offset="0.55" stop-color="#2563eb"/>
+      <stop offset="1" stop-color="#1e3a8a"/>
+    </linearGradient>
+    <!-- 节点高光渐变 -->
+    <radialGradient id="nodeGlow" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#dbeafe"/>
+      <stop offset="0.45" stop-color="#93c5fd"/>
+      <stop offset="1" stop-color="#3b82f6" stop-opacity="0"/>
+    </radialGradient>
+    <!-- Z 主体的柔和内发光 -->
+    <filter id="innerGlow" x="-20%" y="-20%" width="140%" height="140%">
+      <feGaussianBlur stdDeviation="6" result="b"/>
+      <feMerge>
+        <feMergeNode in="b"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <!-- 背景大光晕 -->
+    <radialGradient id="halo" cx="0.5" cy="0.42" r="0.6">
+      <stop offset="0" stop-color="#60a5fa" stop-opacity="0.45"/>
+      <stop offset="1" stop-color="#60a5fa" stop-opacity="0"/>
+    </radialGradient>
+    <!-- 顶部高光 -->
+    <linearGradient id="sheen" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.28"/>
+      <stop offset="0.5" stop-color="#ffffff" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
+
+  <!-- 圆角背景（macOS 风格 squircle 近似） -->
+  <rect x="0" y="0" width="1024" height="1024" rx="224" ry="224" fill="url(#bg)"/>
+  <!-- 中心光晕 -->
+  <rect x="0" y="0" width="1024" height="1024" rx="224" ry="224" fill="url(#halo)"/>
+  <!-- 顶部柔光 -->
+  <rect x="0" y="0" width="1024" height="1024" rx="224" ry="224" fill="url(#sheen)"/>
+
+  <!-- Z 字母骨架：由连线 + 节点构成 -->
+  <g filter="url(#innerGlow)">
+    <!-- 上横 -->
+    <line x1="328" y1="372" x2="696" y2="372" stroke="#eff6ff" stroke-width="30" stroke-linecap="round"/>
+    <!-- 斜线 -->
+    <line x1="672" y1="384" x2="352" y2="640" stroke="#eff6ff" stroke-width="30" stroke-linecap="round"/>
+    <!-- 下横 -->
+    <line x1="328" y1="652" x2="696" y2="652" stroke="#eff6ff" stroke-width="30" stroke-linecap="round"/>
+  </g>
+
+  <!-- 连接节点（象征获客节点/客户连接） -->
+  <g>
+    <circle cx="328" cy="372" r="34" fill="url(#nodeGlow)"/>
+    <circle cx="328" cy="372" r="15" fill="#eff6ff"/>
+    <circle cx="696" cy="372" r="34" fill="url(#nodeGlow)"/>
+    <circle cx="696" cy="372" r="15" fill="#eff6ff"/>
+    <circle cx="328" cy="652" r="34" fill="url(#nodeGlow)"/>
+    <circle cx="328" cy="652" r="15" fill="#eff6ff"/>
+    <circle cx="696" cy="652" r="34" fill="url(#nodeGlow)"/>
+    <circle cx="696" cy="652" r="15" fill="#eff6ff"/>
+  </g>
+
+  <!-- 散点：小的外围连接节点，强化"智能网络"意象 -->
+  <g fill="#bfdbfe" opacity="0.85">
+    <circle cx="436" cy="300" r="9"/>
+    <circle cx="588" cy="300" r="9"/>
+    <circle cx="730" cy="452" r="8"/>
+    <circle cx="294" cy="524" r="8"/>
+    <circle cx="436" cy="724" r="9"/>
+    <circle cx="588" cy="724" r="9"/>
+  </g>
+  <g stroke="#93c5fd" stroke-width="4" opacity="0.45">
+    <line x1="436" y1="300" x2="588" y2="300"/>
+    <line x1="730" y1="452" x2="696" y2="372"/>
+    <line x1="294" y1="524" x2="328" y2="372"/>
+    <line x1="436" y1="724" x2="588" y2="724"/>
+  </g>
+</svg>

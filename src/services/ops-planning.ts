@@ -11,11 +11,23 @@ function getIndustry(): string {
   return useSettingsStore.getState().settings.industry || '通用行业';
 }
 
+/** 本次规划的业务条件（仅规划时填写，不落库） */
+export interface PlanConditions {
+  /** 主推产品/服务，如「全屋定制套餐」 */
+  mainProducts?: string;
+  /** 目标客群画像，如「25-40 岁新房装修人群」 */
+  audience?: string;
+  /** 活动节点/促销安排，如「国庆大促 10.1-10.7」 */
+  promotions?: string;
+}
+
 export interface OpsPlanOptions {
   /** 规划起始日（默认今天），YYYY-MM-DD */
   planStart?: string;
   /** 规划跨度：单日 / 一周 / 一月（通常跟随日历当前视图） */
   planSpan?: CalendarViewMode;
+  /** 本次规划参考的业务条件 */
+  conditions?: PlanConditions;
 }
 
 /** 各跨度的天数与"填满"该跨度所需的选题数量要求 */
@@ -80,6 +92,22 @@ export async function generateOpsPlan(
 - 建议方向：${review.suggestions.map((s) => `${PLATFORM_LABEL[s.platform as ContentPlatform] ?? s.platform}: ${s.direction}`).join('；')}`
     : '';
 
+  /* 业务条件：仅本次规划生效，选题方向必须与其匹配 */
+  const conditionLines = [
+    options.conditions?.mainProducts
+      ? `- 主推产品/服务：${options.conditions.mainProducts}（选题优先围绕主推产品设计种草与转化路径）`
+      : '',
+    options.conditions?.audience
+      ? `- 目标客群画像：${options.conditions.audience}（选题角度与话术贴合该人群的真实关注点）`
+      : '',
+    options.conditions?.promotions
+      ? `- 活动节点/促销：${options.conditions.promotions}（规划期内需安排对应活动类内容承接转化）`
+      : '',
+  ].filter(Boolean);
+  const conditionContext = conditionLines.length
+    ? `\n\n## 本期运营条件（业务输入，选题必须匹配）\n${conditionLines.join('\n')}\n未提供的条件按行业通用打法处理。`
+    : '';
+
   const system = `你是一位高级自媒体运营专家，拥有十年以上内容运营与增长实战经验，精通抖音、视频号、公众号三大平台的内容策略、流量分发机制与获客转化打法，擅长以数据驱动的方式做内容规划。
 
 你服务的客户所属行业：${industry}。请始终围绕该行业的真实消费场景、目标用户痛点与购买决策链路做规划，内容选题必须贴合行业实际。
@@ -96,7 +124,7 @@ ${hasMetrics ? `## 任务：数据驱动的运营计划
 
 ## 规划周期
 本次规划周期为${spanCfg.spanText}：${startDate} 至 ${endDate}。所有选题的发布安排必须落在该周期内，不要超出。
-
+${conditionContext}
 ## 输出要求
 1. 提炼一个本期运营主题，贴近行业消费场景与当下季节/促销节点
 2. ${spanCfg.topicReq}，标题要求：
@@ -194,8 +222,11 @@ export function planToScheduleItems(plan: OpsPlan): Omit<ScheduleItem, 'id'>[] {
   allTopics.forEach((entry, idx) => {
     // 单日规划全部落在同一天；多日规划按天依次铺开
     const dayOffset = spanDays === 1 ? 0 : idx % spanDays;
-    // 公众号默认为图文，其余平台默认为短视频
-    const contentType = entry.platform === 'OfficialAccount' ? 'Article' as const : 'Video' as const;
+    // 公众号 / 小红书默认为图文，其余平台默认为短视频
+    const contentType =
+      entry.platform === 'OfficialAccount' || entry.platform === 'RedNote'
+        ? 'Article' as const
+        : 'Video' as const;
     items.push({
       date: addDays(plan.weekStart, dayOffset),
       platform: entry.platform,

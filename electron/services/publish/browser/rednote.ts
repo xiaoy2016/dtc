@@ -7,7 +7,7 @@
  *   → 用户扫码 → .login-btn 元素消失 → 登录成功
  */
 import type { BrowserContainer } from './container';
-import { waitUrl, setState, autoHideOnSuccess, sleepWaitUrl, runJs } from './container';
+import { waitUrl, setState, sleepWaitUrl, runJs, clearSessionCookies } from './container';
 
 export const LOGIN_URL = 'https://www.xiaohongshu.com/explore';
 
@@ -30,6 +30,8 @@ export async function rednoteLogin(c: BrowserContainer) {
     try { c.win.hide(); } catch {}
     return { ok: true, message: 'Cookie 复用，已登录', loggedIn: true, cached: true };
   }
+  // 登录按钮仍在 → 未登录：清空历史残留 Cookie（CH-09）
+  await clearSessionCookies(c);
 
   setState(c.accountId, 'waiting-human');
 
@@ -53,6 +55,8 @@ export async function rednoteLogin(c: BrowserContainer) {
     return { ok: true, message: '登录成功', loggedIn: true, cached: false };
   } catch (e: any) {
     setState(c.accountId, 'error');
+    // 失败 = 未登录：清理本次尝试残留的 Cookie
+    await clearSessionCookies(c);
     return { ok: false, message: e?.message ?? '登录超时', loggedIn: false, cached: false };
   }
 }

@@ -41,6 +41,11 @@ const EMPTY_FORM: ScheduleFormData = {
   leadsCaptured: '',
 };
 
+/** 平台 → 默认内容形式：公众号 / 小红书 = 图文文章，其余 = 短视频 */
+function defaultTypeOf(platform: ContentPlatform): ContentType {
+  return platform === 'OfficialAccount' || platform === 'RedNote' ? 'Article' : 'Video';
+}
+
 export default function ScheduleModal({
   open,
   date,
@@ -51,22 +56,32 @@ export default function ScheduleModal({
   onSave,
 }: ScheduleModalProps) {
   const [form, setForm] = useState<ScheduleFormData>(EMPTY_FORM);
+  /** OP-17：用户是否手动选过内容形式；选过则切平台时不再强制联动覆盖 */
+  const [typeTouched, setTypeTouched] = useState(false);
 
-  /** 日期范围：从前 3 天到后 14 天，覆盖月视图需求 */
+  /**
+   * OP-08：日期范围动态计算——默认覆盖 -90 ~ +180 天，并保证当前选中日期
+   * 一定在选项内（编辑跨月/久远排期时 select 不再显示空白，也可改期到更远日期）
+   */
   const dateOptions = useMemo(() => {
     const today = todayStr();
+    const bounds = [addDays(today, -90), addDays(today, 180)];
+    if (form.date) bounds.push(form.date);
+    bounds.sort();
+    const start = bounds[0];
+    const end = bounds[bounds.length - 1];
     const options: { date: string; day: string; isPast: boolean }[] = [];
-    for (let i = -3; i <= 14; i++) {
-      const d = addDays(today, i);
+    for (let d = start; d <= end; d = addDays(d, 1)) {
       const dayIdx = new Date(`${d}T00:00:00`).getDay();
       options.push({ date: d, day: WEEKDAY_LABELS[dayIdx], isPast: d < today });
     }
     return options;
-  }, []);
+  }, [form.date]);
 
   useEffect(() => {
     if (!open) return;
     if (editing) {
+      setTypeTouched(true); // 编辑场景：已有形式视为用户选定，切平台不覆盖
       setForm({
         title: editing.title,
         platform: editing.platform,
@@ -80,13 +95,14 @@ export default function ScheduleModal({
       });
     } else {
       const platform = initialPlatform ?? 'TikTok';
+      setTypeTouched(false);
       setForm({
         ...EMPTY_FORM,
         date,
         title: initialTitle ?? '',
         platform,
-        // 内容形式与平台联动：公众号=文章，抖音/视频号=短视频
-        type: platform === 'OfficialAccount' ? 'Article' : 'Video',
+        // 内容形式与平台联动：公众号 / 小红书=图文文章，其余=短视频
+        type: defaultTypeOf(platform),
       });
     }
   }, [open, date, editing, initialTitle, initialPlatform]);
@@ -148,8 +164,8 @@ export default function ScheduleModal({
                         setForm((f) => ({
                           ...f,
                           platform,
-                          // 平台与内容形式联动：公众号=文章，抖音/视频号=短视频
-                          type: platform === 'OfficialAccount' ? 'Article' : 'Video',
+                          // OP-17：平台联动仅在用户未手动选过形式时生效，不覆盖用户手选
+                          type: typeTouched ? f.type : defaultTypeOf(platform),
                         }));
                       }}
                       className="w-full px-4 py-3 bg-slate-50 border border-slate-100 rounded-xl text-sm focus:outline-none focus:border-blue-500 appearance-none"
@@ -157,13 +173,18 @@ export default function ScheduleModal({
                       <option value="TikTok">抖音</option>
                       <option value="WeChatChannels">视频号</option>
                       <option value="OfficialAccount">公众号</option>
+                      <option value="RedNote">小红书</option>
+                      <option value="Kuaishou">快手</option>
                     </select>
                   </div>
                   <div className="space-y-2">
                     <label className="text-xs font-bold text-slate-500 uppercase tracking-wider">内容形式</label>
                     <select
                       value={form.type}
-                      onChange={(e) => setForm({ ...form, type: e.target.value as ContentType })}
+                      onChange={(e) => {
+                        setTypeTouched(true);
+                        setForm({ ...form, type: e.target.value as ContentType });
+                      }}
                       className="w-full px-4 py-3 bg-slate-50 border border-slate-100 rounded-xl text-sm focus:outline-none focus:border-blue-500 appearance-none"
                     >
                       <option value="Video">短视频</option>
@@ -267,7 +288,8 @@ export default function ScheduleModal({
                           </div>
                         </div>
                         <p className="px-4 pb-3 text-[10px] text-slate-400 leading-4">
-                          效果数据将汇入「数据复盘」面板，取消勾选不会清除已保存的数据
+                          效果数据将汇入「数据复盘」面板；取消勾选（撤回发布）会同步清除效果数据，
+                          发布明细历史仍保留在「投放中心」
                         </p>
                       </motion.div>
                     )}

@@ -51,6 +51,11 @@ export const kuaishouAdapter = createSemiautoAdapter({
     { key: 'appKey', label: 'App Key', placeholder: '开放平台应用 Key' },
     { key: 'appSecret', label: 'App Secret', placeholder: '开放平台应用密钥', secret: true },
   ],
+  // v0.3 P02：loginFields 自 channels/ 死代码处置后收敛到 adapter descriptor（数据等价迁移）
+  loginFields: [
+    { key: 'phone', label: '手机号', placeholder: '登录手机号' },
+    { key: 'password', label: '密码（可选）', placeholder: '设置过密码可直接登录，否则走验证码', secret: true },
+  ],
   credentialHelp: {
     url: 'https://open.kuaishou.com/',
     hint: '开放平台控制台 → 应用管理，需企业认证开发者身份',
@@ -58,9 +63,10 @@ export const kuaishouAdapter = createSemiautoAdapter({
   manualEntry: {
     url: 'https://cp.kuaishou.com/article/publish/video',
     steps: [
-      '打开快手创作者中心发布页，上传视频',
-      '粘贴标题与话题标签',
-      '发布完成',
+      '打开快手创作者中心并扫码登录',
+      '上传视频',
+      '粘贴标题与话题标签（可从发布包一键复制）',
+      '发布完成后回填作品链接',
     ],
   },
   // 浏览器登录（API 模式也走 OAuth，浏览器模式备用）

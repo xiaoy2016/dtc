@@ -161,6 +161,25 @@ function initSchema() {
       updated_at     TEXT NOT NULL
     );
 
+    CREATE TABLE IF NOT EXISTS publish_records (
+      id                 TEXT PRIMARY KEY,
+      schedule_item_id   TEXT NOT NULL,
+      platform           TEXT NOT NULL,
+      channel_account_id TEXT,
+      mode               TEXT NOT NULL CHECK (mode IN ('api','semi-auto')),
+      status             TEXT NOT NULL CHECK (status IN ('Pending','Published','Failed')),
+      published_at       TEXT,
+      published_url      TEXT,
+      fail_reason        TEXT,
+      created_at         TEXT NOT NULL,
+      updated_at         TEXT NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_publish_records_item
+      ON publish_records(schedule_item_id);
+    CREATE INDEX IF NOT EXISTS idx_publish_records_status
+      ON publish_records(status);
+
     CREATE TABLE IF NOT EXISTS leads (
       id                    TEXT PRIMARY KEY,
       name                  TEXT NOT NULL,
@@ -184,6 +203,105 @@ function initSchema() {
     CREATE INDEX IF NOT EXISTS idx_leads_status  ON leads(status);
     CREATE INDEX IF NOT EXISTS idx_leads_source  ON leads(source);
     CREATE INDEX IF NOT EXISTS idx_leads_capture ON leads(from_capture_id);
+
+    -- 评论线索（获客专题 v0.4）：唯一真值表；同一 author_key 仅一行（聚合规则见 commentLeadUpsertBatch）
+    CREATE TABLE IF NOT EXISTS comment_leads (
+      id                 TEXT PRIMARY KEY,
+      platform           TEXT NOT NULL,
+      channel_account_id TEXT,
+      content_ref        TEXT NOT NULL DEFAULT '',
+      source_type        TEXT NOT NULL CHECK (source_type IN ('owned','public')),
+      author_name        TEXT NOT NULL,
+      author_key         TEXT NOT NULL,
+      comment_text       TEXT NOT NULL,
+      comment_count      INTEGER NOT NULL DEFAULT 1,
+      intent_score       INTEGER NOT NULL DEFAULT 0,
+      intent_signals     TEXT NOT NULL DEFAULT '[]',
+      summary            TEXT NOT NULL DEFAULT '',
+      suggested_reply    TEXT NOT NULL DEFAULT '',
+      suggested_dm       TEXT NOT NULL DEFAULT '',
+      hook               TEXT NOT NULL DEFAULT '',
+      stage              TEXT NOT NULL CHECK (stage IN ('New','Replied','Messaged','Contacted','Imported','Discarded')) DEFAULT 'New',
+      imported_lead_id   TEXT,
+      execution_log      TEXT NOT NULL DEFAULT '[]',
+      first_seen_at      TEXT NOT NULL,
+      last_seen_at       TEXT NOT NULL,
+      created_at         TEXT NOT NULL,
+      updated_at         TEXT NOT NULL
+    );
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_comment_leads_author ON comment_leads(author_key);
+    CREATE INDEX IF NOT EXISTS idx_comment_leads_stage    ON comment_leads(stage);
+    CREATE INDEX IF NOT EXISTS idx_comment_leads_platform ON comment_leads(platform);
+
+    -- 截图证据（获客执行台 v1.0 · doc5）：评论线索的截图存证，图片文件在 userData/evidence/<leadId>/
+    CREATE TABLE IF NOT EXISTS comment_evidence (
+      id           TEXT PRIMARY KEY,
+      lead_id      TEXT NOT NULL,
+      image_path   TEXT NOT NULL,
+      ocr_text     TEXT NOT NULL DEFAULT '',
+      source       TEXT NOT NULL CHECK (source IN ('cruise','manual')) DEFAULT 'manual',
+      platform     TEXT NOT NULL DEFAULT '',
+      created_at   TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_comment_evidence_lead ON comment_evidence(lead_id);
+
+    -- 跟进记录（获客执行台 v1.0 · doc5）：人工跟进闭环，next_at 非空即到期提醒
+    CREATE TABLE IF NOT EXISTS lead_followups (
+      id         TEXT PRIMARY KEY,
+      lead_id    TEXT NOT NULL,
+      note       TEXT NOT NULL,
+      next_at    TEXT,
+      done       INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL,
+      done_at    TEXT
+    );
+    CREATE INDEX IF NOT EXISTS idx_lead_followups_lead    ON lead_followups(lead_id);
+    CREATE INDEX IF NOT EXISTS idx_lead_followups_next_at ON lead_followups(next_at);
+
+    -- B2B 企业获客流水线（获客执行台 3.0）：① 画像 ② 数据源配置（网页浏览方案，选择器可配置） ③ 企业线索池
+    CREATE TABLE IF NOT EXISTS b2b_icp (
+      id           TEXT PRIMARY KEY,
+      industry     TEXT NOT NULL DEFAULT '',
+      product_line TEXT NOT NULL DEFAULT '',
+      keywords     TEXT NOT NULL DEFAULT '[]',
+      regions      TEXT NOT NULL DEFAULT '[]',
+      size_hint    TEXT NOT NULL DEFAULT '',
+      raw_input    TEXT NOT NULL DEFAULT '',
+      created_at   TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS b2b_sources (
+      id               TEXT PRIMARY KEY,
+      name             TEXT NOT NULL,
+      type             TEXT NOT NULL CHECK (type IN ('bid','recruit','gongshang','b2b','media')),
+      url              TEXT NOT NULL,
+      list_selector    TEXT NOT NULL DEFAULT '',
+      title_selector   TEXT NOT NULL DEFAULT '',
+      company_selector TEXT NOT NULL DEFAULT '',
+      region_selector  TEXT NOT NULL DEFAULT '',
+      enabled          INTEGER NOT NULL DEFAULT 1,
+      created_at       TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS b2b_companies (
+      id            TEXT PRIMARY KEY,
+      icp_id        TEXT NOT NULL DEFAULT '',
+      name          TEXT NOT NULL,
+      dedupe_key    TEXT NOT NULL,
+      source        TEXT NOT NULL CHECK (source IN ('bid','recruit','gongshang','b2b')),
+      source_url    TEXT NOT NULL DEFAULT '',
+      website       TEXT NOT NULL DEFAULT '',
+      region        TEXT NOT NULL DEFAULT '',
+      scale         TEXT NOT NULL DEFAULT '',
+      signals       TEXT NOT NULL DEFAULT '[]',
+      score         INTEGER NOT NULL DEFAULT 1,
+      status        TEXT NOT NULL CHECK (status IN ('New','Imported','Ignored')) DEFAULT 'New',
+      first_seen_at TEXT NOT NULL,
+      updated_at    TEXT NOT NULL
+    );
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_b2b_companies_key    ON b2b_companies(dedupe_key);
+    CREATE INDEX IF NOT EXISTS idx_b2b_companies_score  ON b2b_companies(score);
+    CREATE INDEX IF NOT EXISTS idx_b2b_companies_status ON b2b_companies(status);
 
     CREATE TABLE IF NOT EXISTS tickets (
       id                      TEXT PRIMARY KEY,
@@ -371,6 +489,50 @@ function initSchema() {
     migrateLeads();
   }
 
+  // 存量库迁移：b2b_sources CHECK 约束补 'media' 类型（社媒/搜索：抖音/快手/百度）
+  // CHECK 约束无法用 ALTER 修改，只能重建表；判定依据是建表 SQL 里是否已含 'media'
+  const b2bSourcesSql = (d.prepare("SELECT sql FROM sqlite_master WHERE name='b2b_sources'").get() as { sql: string } | undefined)?.sql ?? '';
+  if (b2bSourcesSql && !b2bSourcesSql.includes("'media'")) {
+    // 整段放进事务：中途异常自动回滚，不会出现「旧表已删、新表未改名」的丢表状态
+    const migrateB2bSources = d.transaction(() => {
+      d.exec('DROP TABLE IF EXISTS b2b_sources_migrate');
+      d.exec(`
+        CREATE TABLE b2b_sources_migrate (
+          id               TEXT PRIMARY KEY,
+          name             TEXT NOT NULL,
+          type             TEXT NOT NULL CHECK (type IN ('bid','recruit','gongshang','b2b','media')),
+          url              TEXT NOT NULL,
+          list_selector    TEXT NOT NULL DEFAULT '',
+          title_selector   TEXT NOT NULL DEFAULT '',
+          company_selector TEXT NOT NULL DEFAULT '',
+          region_selector  TEXT NOT NULL DEFAULT '',
+          enabled          INTEGER NOT NULL DEFAULT 1,
+          created_at       TEXT NOT NULL
+        );
+        INSERT INTO b2b_sources_migrate SELECT * FROM b2b_sources;
+        DROP TABLE b2b_sources;
+        ALTER TABLE b2b_sources_migrate RENAME TO b2b_sources;
+      `);
+    });
+    migrateB2bSources();
+  }
+
+  // 存量库迁移：b2b_companies dedupe_key 从普通索引升级为 UNIQUE 索引
+  // 先清理存量重复行（保留 score 最高的），再重建 UNIQUE 索引
+  const dupCheck = d.prepare(
+    `SELECT dedupe_key, COUNT(*) as cnt FROM b2b_companies GROUP BY dedupe_key HAVING cnt > 1 LIMIT 1`
+  ).get() as { cnt: number } | undefined;
+  if (dupCheck) {
+    d.exec(`DELETE FROM b2b_companies WHERE id NOT IN (
+      SELECT id FROM (
+        SELECT id, ROW_NUMBER() OVER (PARTITION BY dedupe_key ORDER BY score DESC, updated_at DESC) as rn
+        FROM b2b_companies
+      ) WHERE rn = 1
+    )`);
+    d.exec('DROP INDEX IF EXISTS idx_b2b_companies_key');
+    d.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_b2b_companies_key ON b2b_companies(dedupe_key)');
+  }
+
   // 记录 schema 版本：全部迁移均「按列 / 约束存在性探测」执行且幂等，
   // 因此不按版本号跳过迁移 —— 存量库 user_version 为 0，按版本跳过会漏迁移
   d.pragma(`user_version = ${SCHEMA_VERSION}`);
@@ -523,6 +685,167 @@ export function scheduleClear(): void {
   d.exec('DELETE FROM schedule_items');
 }
 
+// ---------- Publish Records（发布明细唯一真值，v0.3） ----------
+
+export interface PublishRecordRow {
+  id: string;
+  schedule_item_id: string;
+  platform: string;
+  channel_account_id: string | null;
+  mode: string;
+  status: string;
+  published_at: string | null;
+  published_url: string | null;
+  fail_reason: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+type PublishRecordEntity = {
+  id: string;
+  scheduleItemId: string;
+  platform: string;
+  channelAccountId: string | null;
+  mode: string;
+  status: string;
+  publishedAt: string | null;
+  publishedUrl: string | null;
+  failReason: string | null;
+  createdAt: string;
+  updatedAt: string;
+};
+
+/** 行 → 实体映射（发布记录五处齐全之五） */
+function toPublishRecord(row: PublishRecordRow): PublishRecordEntity {
+  return {
+    id: row.id,
+    scheduleItemId: row.schedule_item_id,
+    platform: row.platform,
+    channelAccountId: row.channel_account_id,
+    mode: row.mode,
+    status: row.status,
+    publishedAt: row.published_at,
+    publishedUrl: row.published_url,
+    failReason: row.fail_reason,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+const PUBLISH_RECORD_SELECT = `
+  SELECT id, schedule_item_id, platform, channel_account_id, mode, status,
+         published_at, published_url, fail_reason, created_at, updated_at
+  FROM publish_records
+`;
+
+export interface PublishRecordInsert {
+  id: string;
+  scheduleItemId: string;
+  platform: string;
+  channelAccountId?: string | null;
+  mode: 'api' | 'semi-auto';
+}
+
+/** 发布记录列表（可按排期任务过滤，createdAt 倒序） */
+export function publishRecordList(itemId?: string): PublishRecordEntity[] {
+  const d = getDb();
+  const rows = (
+    itemId
+      ? d.prepare(`${PUBLISH_RECORD_SELECT} WHERE schedule_item_id = ? ORDER BY created_at DESC, id DESC`).all(itemId)
+      : d.prepare(`${PUBLISH_RECORD_SELECT} ORDER BY created_at DESC, id DESC`).all()
+  ) as PublishRecordRow[];
+  return rows.map(toPublishRecord);
+}
+
+/** 登记一次投放动作（append-only 插入，状态恒为 Pending 起步） */
+export function publishRecordStart(input: PublishRecordInsert): string {
+  const d = getDb();
+  const now = new Date().toISOString();
+  d.prepare(`
+    INSERT INTO publish_records
+      (id, schedule_item_id, platform, channel_account_id, mode,
+       status, published_at, published_url, fail_reason, created_at, updated_at)
+    VALUES
+      (@id, @scheduleItemId, @platform, @channelAccountId, @mode,
+       'Pending', NULL, NULL, NULL, @createdAt, @updatedAt)
+  `).run({
+    id: input.id,
+    scheduleItemId: input.scheduleItemId,
+    platform: input.platform,
+    channelAccountId: input.channelAccountId ?? null,
+    mode: input.mode,
+    createdAt: now,
+    updatedAt: now,
+  });
+  return input.id;
+}
+
+/** 状态推进入参（仅 Pending → Published | Failed） */
+export interface PublishRecordAdvance {
+  status: 'Published' | 'Failed';
+  publishedAt?: string;
+  publishedUrl?: string;
+  failReason?: string;
+}
+
+/**
+ * 发布记录状态推进（主进程守卫，OP-25 半自动状态机）：
+ * - 白名单单向流转定义在 shared/publish-flow.ts（纯函数，主进程/渲染层/测试共用）；
+ * - 非法推进抛错拒绝；
+ * - 推进为 Published 时聚合推进排期状态（≥1 条 Published 即 Published）。
+ */
+export function publishRecordAdvance(id: string, patch: PublishRecordAdvance): PublishRecordEntity {
+  const d = getDb();
+  const row = d.prepare(`${PUBLISH_RECORD_SELECT} WHERE id = ?`).get(id) as
+    | PublishRecordRow
+    | undefined;
+  if (!row) throw new Error(`发布记录不存在：${id}`);
+  // 同状态更新（如重试失败刷新失败原因）：跳过状态机校验，只更新附加字段
+  const statusChanged = row.status !== patch.status;
+  if (statusChanged && !canAdvancePublishRecord(row.status as PublishRecordStatus, patch.status)) {
+    throw new Error(`发布记录状态机不允许从 ${row.status} 推进到 ${patch.status}`);
+  }
+
+  const now = new Date().toISOString();
+  d.prepare(`
+    UPDATE publish_records SET
+      status = @status,
+      published_at = @publishedAt,
+      published_url = @publishedUrl,
+      fail_reason = @failReason,
+      updated_at = @updatedAt
+    WHERE id = @id
+  `).run({
+    id,
+    status: patch.status,
+    publishedAt: patch.publishedAt ?? null,
+    publishedUrl: patch.publishedUrl ?? null,
+    failReason: patch.failReason ?? null,
+    updatedAt: now,
+  });
+
+  // 聚合推进排期状态（排期投放置放列停写，仅维护 status）
+  if (patch.status === 'Published' && row.status !== 'Published') {
+    d.prepare(`
+      UPDATE schedule_items SET status = 'Published', updated_at = @updatedAt
+      WHERE id = @itemId AND status != 'Published'
+    `).run({ itemId: row.schedule_item_id, updatedAt: now });
+  }
+
+  const updated = d.prepare(`${PUBLISH_RECORD_SELECT} WHERE id = ?`).get(id) as PublishRecordRow;
+  return toPublishRecord(updated);
+}
+
+/** 删除某排期任务名下的全部发布记录（删除排期时级联清理） */
+export function publishRecordRemoveByItem(scheduleItemId: string): void {
+  getDb().prepare('DELETE FROM publish_records WHERE schedule_item_id = ?').run(scheduleItemId);
+}
+
+/** 清空全部发布记录（OP-25：测试数据清理入口，投放中心显式触发） */
+export function publishRecordClear(): void {
+  getDb().prepare('DELETE FROM publish_records').run();
+}
+
 // ---------- Content Plans ----------
 
 export function planList(): ContentPlanRow[] {
@@ -563,6 +886,11 @@ export function opsPlanGet(weekStart: string): OpsPlanRow | null {
      FROM ops_plans WHERE week_start = ?`
   ).get(weekStart);
   return (row as OpsPlanRow) ?? null;
+}
+
+/** 清空 AI 飞轮计划（与「清空数据」联动） */
+export function opsPlanClear(): void {
+  getDb().prepare('DELETE FROM ops_plans').run();
 }
 
 export function opsPlanSave(row: OpsPlanRow): void {
@@ -853,6 +1181,522 @@ export function leadCount(): number {
   return (d.prepare('SELECT COUNT(*) AS c FROM leads').get() as { c: number }).c;
 }
 
+/* ------------------------------ 评论线索（获客专题 v0.4） ------------------------------ */
+
+import type {
+  CommentLeadStage,
+  CommentLeadRecord,
+  CommentLeadUpsertInput,
+  CommentEvidence,
+  EvidenceSource,
+  FollowUpRecord,
+  ExecutionLogEntry,
+} from '../shared/contract';
+
+/** 阶段状态机合法迁移表（唯一来源，commentLeadAdvance 守卫）
+ *  注：建联（Contacted）可自 New/Replied 直接发生——拿到联系方式不必然经过私信 */
+const COMMENT_STAGE_TRANSITIONS: Record<CommentLeadStage, CommentLeadStage[]> = {
+  New: ['Replied', 'Messaged', 'Contacted', 'Discarded'],
+  Replied: ['Messaged', 'Contacted', 'Discarded'],
+  Messaged: ['Contacted', 'Discarded'],
+  Contacted: ['Imported', 'Discarded'],
+  Imported: [],
+  Discarded: [],
+};
+
+/** 作者名归一化：trim + 全角转半角 + 小写（聚合键生成用） */
+function normalizeAuthorName(name: string): string {
+  return name
+    .trim()
+    .replace(/[\uFF01-\uFF5E]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0xFEE0))
+    .replace(/\u3000/g, ' ')
+    .toLowerCase();
+}
+
+const COMMENT_LEAD_SELECT = `
+  SELECT id, platform, channel_account_id AS channelAccountId, content_ref AS contentRef,
+         source_type AS sourceType, author_name AS authorName, author_key AS authorKey,
+         comment_text AS commentText, comment_count AS commentCount,
+         intent_score AS intentScore, intent_signals AS intentSignals,
+         summary, suggested_reply AS suggestedReply, suggested_dm AS suggestedDm,
+         hook, stage, imported_lead_id AS importedLeadId, execution_log AS executionLog,
+         first_seen_at AS firstSeenAt, last_seen_at AS lastSeenAt,
+         created_at AS createdAt, updated_at AS updatedAt
+  FROM comment_leads
+`;
+
+function parseCommentLeadRow(raw: Record<string, unknown>): CommentLeadRecord {
+  return {
+    id: raw.id as string,
+    platform: raw.platform as string,
+    channelAccountId: (raw.channelAccountId ?? null) as string | null,
+    contentRef: (raw.contentRef as string) ?? '',
+    sourceType: raw.sourceType as 'owned' | 'public',
+    authorName: raw.authorName as string,
+    authorKey: raw.authorKey as string,
+    commentText: raw.commentText as string,
+    commentCount: Number(raw.commentCount ?? 1),
+    intentScore: Number(raw.intentScore ?? 0),
+    intentSignals: safeParse((raw.intentSignals as string) ?? '[]', []),
+    summary: (raw.summary as string) ?? '',
+    suggestedReply: (raw.suggestedReply as string) ?? '',
+    suggestedDm: (raw.suggestedDm as string) ?? '',
+    hook: (raw.hook as string) ?? '',
+    stage: raw.stage as CommentLeadStage,
+    importedLeadId: (raw.importedLeadId ?? null) as string | null,
+    executionLog: safeParse((raw.executionLog as string) ?? '[]', []),
+    firstSeenAt: raw.firstSeenAt as string,
+    lastSeenAt: raw.lastSeenAt as string,
+    createdAt: raw.createdAt as string,
+    updatedAt: raw.updatedAt as string,
+  };
+}
+
+export function commentLeadGet(id: string): CommentLeadRecord | null {
+  const d = getDb();
+  const row = d.prepare(`${COMMENT_LEAD_SELECT} WHERE id = ?`).get(id) as
+    | Record<string, unknown>
+    | undefined;
+  return row ? parseCommentLeadRow(row) : null;
+}
+
+export function commentLeadList(
+  query: {
+    stage?: CommentLeadStage;
+    platform?: string;
+    sourceType?: 'owned' | 'public';
+    keyword?: string;
+  } = {}
+): CommentLeadRecord[] {
+  const d = getDb();
+  const clauses: string[] = [];
+  const params: Record<string, unknown> = {};
+  if (query.stage) {
+    clauses.push('stage = @stage');
+    params.stage = query.stage;
+  }
+  if (query.platform) {
+    clauses.push('platform = @platform');
+    params.platform = query.platform;
+  }
+  if (query.sourceType) {
+    clauses.push('source_type = @sourceType');
+    params.sourceType = query.sourceType;
+  }
+  if (query.keyword) {
+    clauses.push('(author_name LIKE @kw OR comment_text LIKE @kw OR summary LIKE @kw)');
+    params.kw = `%${query.keyword}%`;
+  }
+  const where = clauses.length ? `WHERE ${clauses.join(' AND ')}` : '';
+  const rows = d
+    .prepare(`${COMMENT_LEAD_SELECT} ${where} ORDER BY intent_score DESC, last_seen_at DESC`)
+    .all(params) as Record<string, unknown>[];
+  return rows.map(parseCommentLeadRow);
+}
+
+/**
+ * 批量聚合入库：同一 authorKey 仅一行。
+ * 新建 → 直接插入；已存在 → comment_count+1、last_seen 更新、score 取最高、
+ * 话术/摘要非空则覆盖、first_seen/created 不变。
+ * 返回 { created, updated }。
+ */
+export function commentLeadUpsertBatch(items: CommentLeadUpsertInput[]): {
+  created: number;
+  updated: number;
+  records: CommentLeadRecord[];
+} {
+  const d = getDb();
+  const now = new Date().toISOString();
+  let created = 0;
+  let updated = 0;
+  /** 本次批次涉及的全部记录 id（含更新项），事务提交后统一读取返回 */
+  const touchedIds = new Set<string>();
+
+  const insert = d.prepare(`
+    INSERT INTO comment_leads
+      (id, platform, channel_account_id, content_ref, source_type,
+       author_name, author_key, comment_text, comment_count,
+       intent_score, intent_signals, summary, suggested_reply, suggested_dm, hook,
+       stage, execution_log, first_seen_at, last_seen_at, created_at, updated_at)
+    VALUES
+      (@id, @platform, @channelAccountId, @contentRef, @sourceType,
+       @authorName, @authorKey, @commentText, 1,
+       @intentScore, @intentSignals, @summary, @suggestedReply, @suggestedDm, @hook,
+       'New', @executionLog, @now, @now, @now, @now)
+  `);
+
+  const tx = d.transaction((rows: CommentLeadUpsertInput[]) => {
+    for (const item of rows) {
+      const authorKey = `${item.platform}::${normalizeAuthorName(item.authorName)}`;
+      const existing = d
+        .prepare(`${COMMENT_LEAD_SELECT} WHERE author_key = ?`)
+        .get(authorKey) as Record<string, unknown> | undefined;
+
+      const logEntry: ExecutionLogEntry | undefined = item.logEntry
+        ? { ...item.logEntry, at: item.logEntry.at || now }
+        : {
+            at: now,
+            action: 'analyze',
+            detail: `评分 ${item.intentScore ?? 0}｜${(item.intentSignals ?? []).join('/') || '无信号'}`,
+            result: (item.intentScore ?? 0) >= 40 ? '有效线索' : '低分保留',
+          };
+
+      if (!existing) {
+        const id = `cl_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+        insert.run({
+          id,
+          platform: item.platform,
+          channelAccountId: item.channelAccountId ?? null,
+          contentRef: item.contentRef ?? '',
+          sourceType: item.sourceType,
+          authorName: item.authorName,
+          authorKey,
+          commentText: item.commentText,
+          intentScore: item.intentScore ?? 0,
+          intentSignals: JSON.stringify(item.intentSignals ?? []),
+          summary: item.summary ?? '',
+          suggestedReply: item.suggestedReply ?? '',
+          suggestedDm: item.suggestedDm ?? '',
+          hook: item.hook ?? '',
+          executionLog: JSON.stringify(logEntry ? [logEntry] : []),
+          now,
+        });
+        created += 1;
+        touchedIds.add(id);
+        continue;
+      }
+
+      // 聚合更新：count+1 / last_seen / score 取最高 / 非空覆盖 / log 追加
+      const row = parseCommentLeadRow(existing);
+      const mergedLog: ExecutionLogEntry[] = [...row.executionLog];
+      if (logEntry) mergedLog.push(logEntry);
+      // 轨迹只保留最近 50 条，避免无限膨胀
+      if (mergedLog.length > 50) mergedLog.splice(0, mergedLog.length - 50);
+
+      d.prepare(`
+        UPDATE comment_leads SET
+          comment_count   = comment_count + 1,
+          comment_text    = @commentText,
+          last_seen_at    = @lastSeenAt,
+          intent_score    = MAX(intent_score, @intentScore),
+          intent_signals  = @intentSignals,
+          summary         = CASE WHEN @summary != '' THEN @summary ELSE summary END,
+          suggested_reply = CASE WHEN @suggestedReply != '' THEN @suggestedReply ELSE suggested_reply END,
+          suggested_dm    = CASE WHEN @suggestedDm != '' THEN @suggestedDm ELSE suggested_dm END,
+          hook            = CASE WHEN @hook != '' THEN @hook ELSE hook END,
+          execution_log   = @executionLog,
+          updated_at      = @updatedAt
+        WHERE id = @id
+      `).run({
+        commentText: item.commentText,
+        lastSeenAt: now,
+        intentScore: item.intentScore ?? 0,
+        intentSignals: JSON.stringify(
+          (item.intentSignals ?? []).length ? item.intentSignals ?? [] : row.intentSignals
+        ),
+        summary: item.summary ?? '',
+        suggestedReply: item.suggestedReply ?? '',
+        suggestedDm: item.suggestedDm ?? '',
+        hook: item.hook ?? '',
+        executionLog: JSON.stringify(mergedLog),
+        updatedAt: now,
+        id: row.id,
+      });
+      updated += 1;
+      touchedIds.add(row.id);
+    }
+  });
+
+  tx(items);
+  // 事务提交后统一读取涉及的记录（新→旧按 updated_at 倒序），供证据关联 lead id
+  const records = [...touchedIds]
+    .map((id) => commentLeadGet(id))
+    .filter((r): r is CommentLeadRecord => r !== null)
+    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+  return { created, updated, records };
+}
+
+/** 向指定评论线索追加执行轨迹（挖掘引擎 / 建联执行器回调使用） */
+export function commentLeadAppendLog(id: string, entry: ExecutionLogEntry): void {
+  const d = getDb();
+  const row = d
+    .prepare('SELECT execution_log FROM comment_leads WHERE id = ?')
+    .get(id) as { execution_log: string } | undefined;
+  if (!row) throw new Error(`commentLead ${id} not found`);
+  const logs = safeParse<ExecutionLogEntry[]>(row.execution_log ?? '[]', []);
+  logs.push({ ...entry, at: entry.at || new Date().toISOString() });
+  if (logs.length > 50) logs.splice(0, logs.length - 50);
+  d.prepare(
+    'UPDATE comment_leads SET execution_log = @log, updated_at = @updatedAt WHERE id = @id'
+  ).run({ log: JSON.stringify(logs), updatedAt: new Date().toISOString(), id });
+}
+
+/**
+ * 阶段推进（唯一合法通道）：状态机守卫 + advance 轨迹追加。
+ * 非法迁移 / 实体缺失直接抛错（渲染层 Toast）。
+ */
+export function commentLeadAdvance(
+  id: string,
+  toStage: CommentLeadStage,
+  logEntry?: ExecutionLogEntry
+): CommentLeadRecord {
+  const d = getDb();
+  const current = commentLeadGet(id);
+  if (!current) throw new Error(`评论线索 ${id} 不存在`);
+  const allowed = COMMENT_STAGE_TRANSITIONS[current.stage] ?? [];
+  if (!allowed.includes(toStage)) {
+    throw new Error(`非法阶段推进：${current.stage} 不能推进到 ${toStage}`);
+  }
+  const now = new Date().toISOString();
+  const logs: ExecutionLogEntry[] = [
+    ...current.executionLog,
+    {
+      at: now,
+      action: 'advance',
+      detail: `stage:${current.stage}->${toStage}`,
+      ...(logEntry?.detail ? { result: logEntry.detail } : {}),
+    },
+  ];
+  d.prepare(
+    'UPDATE comment_leads SET stage = @stage, execution_log = @log, updated_at = @updatedAt WHERE id = @id'
+  ).run({
+    stage: toStage,
+    log: JSON.stringify(logs.length > 50 ? logs.slice(logs.length - 50) : logs),
+    updatedAt: now,
+    id,
+  });
+  const updated = commentLeadGet(id);
+  if (!updated) throw new Error(`评论线索 ${id} 推进后读取失败`);
+  return updated;
+}
+
+export function commentLeadRemove(id: string): void {
+  const d = getDb();
+  d.prepare('DELETE FROM comment_leads WHERE id = ?').run(id);
+}
+
+/** 转线索后回写 leads.id 关联（真值在 comment_leads 侧，A00 ADR） */
+export function commentLeadLinkLead(id: string, leadId: string): CommentLeadRecord {
+  const d = getDb();
+  const current = commentLeadGet(id);
+  if (!current) throw new Error(`评论线索 ${id} 不存在`);
+  d.prepare(
+    'UPDATE comment_leads SET imported_lead_id = @leadId, updated_at = @updatedAt WHERE id = @id'
+  ).run({ leadId, updatedAt: new Date().toISOString(), id });
+  const updated = commentLeadGet(id);
+  if (!updated) throw new Error(`评论线索 ${id} 回写后读取失败`);
+  return updated;
+}
+
+/**
+ * 转线索原子链路（同一事务）：新建 leads → 阶段推进 Imported → 回写 imported_lead_id。
+ * 修复：原先渲染层三步分次调用，advance 成功后 linkLead 失败会留下「已 Imported 但未回写」的中间态。
+ */
+export function commentLeadImportAtomic(
+  commentLeadId: string,
+  lead: LeadInsert,
+  logEntry: ExecutionLogEntry
+): CommentLeadRecord {
+  const d = getDb();
+  const run = d.transaction(() => {
+    leadBatchInsert([lead]);
+    commentLeadAdvance(commentLeadId, 'Imported', logEntry);
+    return commentLeadLinkLead(commentLeadId, lead.id);
+  });
+  return run();
+}
+
+/** 漏斗统计：阶段计数 / 平台分布 / 近 7 日建联（按 advance->Contacted 轨迹）/ 近 7 日新增 */
+export function commentLeadStats(): {
+  stageCounts: Record<CommentLeadStage, number>;
+  platformCounts: Record<string, number>;
+  weeklyContacted: number;
+  last7DaysNew: number[];
+} {
+  const d = getDb();
+  const stageCounts: Record<CommentLeadStage, number> = {
+    New: 0, Replied: 0, Messaged: 0, Contacted: 0, Imported: 0, Discarded: 0,
+  };
+  const platformCounts: Record<string, number> = {};
+
+  const rows = d
+    .prepare('SELECT platform, stage, execution_log, first_seen_at FROM comment_leads')
+    .all() as Array<{ platform: string; stage: string; execution_log: string; first_seen_at: string }>;
+
+  const now = Date.now();
+  const dayMs = 24 * 60 * 60 * 1000;
+  const last7DaysNew = [0, 0, 0, 0, 0, 0, 0];
+  let weeklyContacted = 0;
+
+  for (const r of rows) {
+    const stage = r.stage as CommentLeadStage;
+    if (stage in stageCounts) stageCounts[stage] += 1;
+    platformCounts[r.platform] = (platformCounts[r.platform] ?? 0) + 1;
+
+    const firstSeen = new Date(r.first_seen_at).getTime();
+    if (!Number.isNaN(firstSeen)) {
+      const dayIndex = Math.floor((now - firstSeen) / dayMs);
+      if (dayIndex >= 0 && dayIndex < 7) last7DaysNew[6 - dayIndex] += 1;
+    }
+
+    // 近 7 日建联：从执行轨迹中找 advance -> Contacted 的时间
+    const logs = safeParse<ExecutionLogEntry[]>(r.execution_log ?? '[]', []);
+    if (logs.some((l) => l.action === 'advance' && l.detail.endsWith('->Contacted'))) {
+      const contactedAt = [...logs]
+        .reverse()
+        .find((l) => l.action === 'advance' && l.detail.endsWith('->Contacted'))?.at;
+      const t = contactedAt ? new Date(contactedAt).getTime() : NaN;
+      if (!Number.isNaN(t) && now - t <= 7 * dayMs) weeklyContacted += 1;
+    }
+  }
+
+  return { stageCounts, platformCounts, weeklyContacted, last7DaysNew };
+}
+
+/* ------------------------------ 截图证据 / 跟进（获客执行台 v1.0 · doc5） ------------------------------ */
+
+const EVIDENCE_SELECT = `
+  SELECT id, lead_id AS leadId, image_path AS imagePath, ocr_text AS ocrText,
+         source, platform, created_at AS createdAt
+  FROM comment_evidence
+`;
+
+function parseEvidenceRow(raw: Record<string, unknown>): CommentEvidence {
+  return {
+    id: raw.id as string,
+    leadId: raw.leadId as string,
+    imagePath: raw.imagePath as string,
+    ocrText: (raw.ocrText as string) ?? '',
+    source: raw.source as EvidenceSource,
+    platform: (raw.platform as string) ?? '',
+    createdAt: raw.createdAt as string,
+  };
+}
+
+export function evidenceInsert(input: {
+  leadId: string;
+  imagePath: string;
+  ocrText?: string;
+  source?: EvidenceSource;
+  platform?: string;
+}): CommentEvidence {
+  const d = getDb();
+  const record: CommentEvidence = {
+    id: `ev_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`,
+    leadId: input.leadId,
+    imagePath: input.imagePath,
+    ocrText: (input.ocrText ?? '').slice(0, 500),
+    source: input.source ?? 'manual',
+    platform: input.platform ?? '',
+    createdAt: new Date().toISOString(),
+  };
+  d.prepare(`
+    INSERT INTO comment_evidence (id, lead_id, image_path, ocr_text, source, platform, created_at)
+    VALUES (@id, @leadId, @imagePath, @ocrText, @source, @platform, @createdAt)
+  `).run(record);
+  return record;
+}
+
+/** 单条证据读取（服务层删文件前校验用） */
+export function evidenceGet(id: string): CommentEvidence | null {
+  const d = getDb();
+  const row = d.prepare(`${EVIDENCE_SELECT} WHERE id = ?`).get(id) as
+    | Record<string, unknown>
+    | undefined;
+  return row ? parseEvidenceRow(row) : null;
+}
+
+export function evidenceListByLead(leadId: string): CommentEvidence[] {
+  const d = getDb();
+  const rows = d
+    .prepare(`${EVIDENCE_SELECT} WHERE lead_id = ? ORDER BY created_at DESC`)
+    .all(leadId) as Record<string, unknown>[];
+  return rows.map(parseEvidenceRow);
+}
+
+/** 删除证据记录（图片文件由服务层负责删除，此处仅删库） */
+export function evidenceRemove(id: string): void {
+  const d = getDb();
+  d.prepare('DELETE FROM comment_evidence WHERE id = ?').run(id);
+}
+
+const FOLLOWUP_SELECT = `
+  SELECT id, lead_id AS leadId, note, next_at AS nextAt,
+         done, created_at AS createdAt, done_at AS doneAt
+  FROM lead_followups
+`;
+
+function parseFollowUpRow(raw: Record<string, unknown>): FollowUpRecord {
+  return {
+    id: raw.id as string,
+    leadId: raw.leadId as string,
+    note: raw.note as string,
+    nextAt: (raw.nextAt ?? null) as string | null,
+    done: Number(raw.done ?? 0) === 1,
+    createdAt: raw.createdAt as string,
+    doneAt: (raw.doneAt ?? null) as string | null,
+  };
+}
+
+export function followupInsert(input: {
+  leadId: string;
+  note: string;
+  nextAt?: string | null;
+}): FollowUpRecord {
+  const d = getDb();
+  const record: FollowUpRecord = {
+    id: `fu_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`,
+    leadId: input.leadId,
+    note: input.note.trim().slice(0, 300),
+    nextAt: input.nextAt ?? null,
+    done: false,
+    createdAt: new Date().toISOString(),
+    doneAt: null,
+  };
+  if (!record.note) throw new Error('跟进备注不能为空');
+  d.prepare(`
+    INSERT INTO lead_followups (id, lead_id, note, next_at, done, created_at, done_at)
+    VALUES (@id, @leadId, @note, @nextAt, 0, @createdAt, NULL)
+  `).run(record);
+  return record;
+}
+
+export function followupListByLead(leadId: string): FollowUpRecord[] {
+  const d = getDb();
+  const rows = d
+    .prepare(`${FOLLOWUP_SELECT} WHERE lead_id = ? ORDER BY created_at DESC`)
+    .all(leadId) as Record<string, unknown>[];
+  return rows.map(parseFollowUpRow);
+}
+
+/** 到期/逾期跟进清单：done=0 且 next_at 非空，按 next_at 升序（最早到期最前） */
+export function followupListDue(): FollowUpRecord[] {
+  const d = getDb();
+  const rows = d
+    .prepare(`${FOLLOWUP_SELECT} WHERE done = 0 AND next_at IS NOT NULL ORDER BY next_at ASC`)
+    .all() as Record<string, unknown>[];
+  return rows.map(parseFollowUpRow);
+}
+
+export function followupComplete(id: string): FollowUpRecord {
+  const d = getDb();
+  const now = new Date().toISOString();
+  const res = d
+    .prepare('UPDATE lead_followups SET done = 1, done_at = @doneAt WHERE id = @id AND done = 0')
+    .run({ doneAt: now, id });
+  if (res.changes === 0) throw new Error(`跟进 ${id} 不存在或已完成`);
+  const row = d.prepare(`${FOLLOWUP_SELECT} WHERE id = ?`).get(id) as
+    | Record<string, unknown>
+    | undefined;
+  if (!row) throw new Error(`跟进 ${id} 读取失败`);
+  return parseFollowUpRow(row);
+}
+
+export function followupRemove(id: string): void {
+  const d = getDb();
+  d.prepare('DELETE FROM lead_followups WHERE id = ?').run(id);
+}
+
 /* ------------------------------ Tickets ------------------------------ */
 
 /**
@@ -863,7 +1707,9 @@ import type {
   TicketType,
   TicketStatus,
   TicketStatusHistoryEntry,
+  PublishRecordStatus,
 } from '../shared/contract';
+import { canAdvancePublishRecord } from '../shared/publish-flow';
 
 export type { TicketType, TicketStatus, TicketStatusHistoryEntry };
 
@@ -1476,6 +2322,276 @@ export function contractClear(): void {
 export function contractCount(): number {
   const d = getDb();
   return (d.prepare('SELECT COUNT(*) AS c FROM contracts').get() as { c: number }).c;
+}
+
+// ---------- B2B 企业获客流水线（获客执行台 3.0）：画像 / 数据源 / 企业线索 CRUD ----------
+
+export interface B2bIcpRow {
+  id: string;
+  industry: string;
+  productLine: string;
+  keywords: string[];
+  regions: string[];
+  sizeHint: string;
+  rawInput: string;
+  createdAt: string;
+}
+
+interface B2bIcpDbRow {
+  id: string;
+  industry: string;
+  product_line: string;
+  keywords: string;
+  regions: string;
+  size_hint: string;
+  raw_input: string;
+  created_at: string;
+}
+
+function mapIcpRow(r: B2bIcpDbRow): B2bIcpRow {
+  return {
+    id: r.id,
+    industry: r.industry,
+    productLine: r.product_line,
+    keywords: safeParse<string[]>(r.keywords, []),
+    regions: safeParse<string[]>(r.regions, []),
+    sizeHint: r.size_hint,
+    rawInput: r.raw_input,
+    createdAt: r.created_at,
+  };
+}
+
+/** 取当前画像（单画像模型：仅保留最新一份） */
+export function b2bIcpGet(): B2bIcpRow | null {
+  const row = getDb().prepare('SELECT * FROM b2b_icp ORDER BY created_at DESC LIMIT 1').get() as
+    | B2bIcpDbRow
+    | undefined;
+  return row ? mapIcpRow(row) : null;
+}
+
+/** 保存画像（单画像模型：整表替换为当前份） */
+export function b2bIcpReplace(row: B2bIcpRow): B2bIcpRow {
+  const d = getDb();
+  const tx = d.transaction(() => {
+    d.exec('DELETE FROM b2b_icp');
+    d.prepare(
+      `INSERT INTO b2b_icp (id, industry, product_line, keywords, regions, size_hint, raw_input, created_at)
+       VALUES (@id, @industry, @productLine, @keywords, @regions, @sizeHint, @rawInput, @createdAt)`
+    ).run({
+      ...row,
+      keywords: JSON.stringify(row.keywords),
+      regions: JSON.stringify(row.regions),
+    });
+  });
+  tx();
+  return row;
+}
+
+export interface B2bSourceRow {
+  id: string;
+  name: string;
+  type: 'bid' | 'recruit' | 'gongshang' | 'b2b' | 'media';
+  url: string;
+  listSelector: string;
+  titleSelector: string;
+  companySelector: string;
+  regionSelector: string;
+  enabled: boolean;
+  createdAt: string;
+}
+
+interface B2bSourceDbRow {
+  id: string;
+  name: string;
+  type: B2bSourceRow['type'];
+  url: string;
+  list_selector: string;
+  title_selector: string;
+  company_selector: string;
+  region_selector: string;
+  enabled: number;
+  created_at: string;
+}
+
+function mapSourceRow(r: B2bSourceDbRow): B2bSourceRow {
+  return {
+    id: r.id,
+    name: r.name,
+    type: r.type,
+    url: r.url,
+    listSelector: r.list_selector,
+    titleSelector: r.title_selector,
+    companySelector: r.company_selector,
+    regionSelector: r.region_selector,
+    enabled: Boolean(r.enabled),
+    createdAt: r.created_at,
+  };
+}
+
+export function b2bSourceList(): B2bSourceRow[] {
+  const rows = getDb().prepare('SELECT * FROM b2b_sources ORDER BY created_at ASC').all() as B2bSourceDbRow[];
+  return rows.map(mapSourceRow);
+}
+
+export function b2bSourceUpsert(row: B2bSourceRow): B2bSourceRow {
+  getDb().prepare(
+    `INSERT INTO b2b_sources
+       (id, name, type, url, list_selector, title_selector, company_selector, region_selector, enabled, created_at)
+     VALUES
+       (@id, @name, @type, @url, @listSelector, @titleSelector, @companySelector, @regionSelector, @enabled, @createdAt)
+     ON CONFLICT(id) DO UPDATE SET
+       name=@name, type=@type, url=@url, list_selector=@listSelector, title_selector=@titleSelector,
+       company_selector=@companySelector, region_selector=@regionSelector, enabled=@enabled`
+  ).run({ ...row, enabled: row.enabled ? 1 : 0 });
+  return row;
+}
+
+export function b2bSourceRemove(id: string): void {
+  getDb().prepare('DELETE FROM b2b_sources WHERE id = ?').run(id);
+}
+
+export interface B2bCompanyRow {
+  id: string;
+  icpId: string;
+  name: string;
+  dedupeKey: string;
+  source: 'bid' | 'recruit' | 'gongshang' | 'b2b' | 'media';
+  sourceUrl: string;
+  website: string;
+  region: string;
+  scale: string;
+  signals: string[];
+  score: number;
+  status: 'New' | 'Imported' | 'Ignored';
+  firstSeenAt: string;
+  updatedAt: string;
+}
+
+interface B2bCompanyDbRow {
+  id: string;
+  icp_id: string;
+  name: string;
+  dedupe_key: string;
+  source: B2bCompanyRow['source'];
+  source_url: string;
+  website: string;
+  region: string;
+  scale: string;
+  signals: string;
+  score: number;
+  status: B2bCompanyRow['status'];
+  first_seen_at: string;
+  updated_at: string;
+}
+
+function mapCompanyRow(r: B2bCompanyDbRow): B2bCompanyRow {
+  return {
+    id: r.id,
+    icpId: r.icp_id,
+    name: r.name,
+    dedupeKey: r.dedupe_key,
+    source: r.source,
+    sourceUrl: r.source_url,
+    website: r.website,
+    region: r.region,
+    scale: r.scale,
+    signals: safeParse<string[]>(r.signals, []),
+    score: r.score,
+    status: r.status,
+    firstSeenAt: r.first_seen_at,
+    updatedAt: r.updated_at,
+  };
+}
+
+/** 企业线索池查询（按评分倒序；可按最低分/状态过滤） */
+export function b2bCompanyList(query?: { minScore?: number; status?: B2bCompanyRow['status'] }): B2bCompanyRow[] {
+  const clauses: string[] = [];
+  const params: Record<string, unknown> = {};
+  if (query?.minScore && query.minScore > 1) {
+    clauses.push('score >= @minScore');
+    params.minScore = query.minScore;
+  }
+  if (query?.status) {
+    clauses.push('status = @status');
+    params.status = query.status;
+  }
+  const where = clauses.length ? `WHERE ${clauses.join(' AND ')}` : '';
+  const rows = getDb()
+    .prepare(`SELECT * FROM b2b_companies ${where} ORDER BY score DESC, updated_at DESC`)
+    .all(params) as B2bCompanyDbRow[];
+  return rows.map(mapCompanyRow);
+}
+
+/**
+ * 企业线索批量入库（③ 清洗补全的去重落点）：按 dedupe_key 去重——
+ * 已存在（同 key）的记录保留原评分与状态（评分取更高者更新），信号取并集，返回新建数量。
+ */
+export function b2bCompanyUpsertBatch(
+  entries: B2bCompanyRow[]
+): { created: number; deduped: number; rows: B2bCompanyRow[] } {
+  const d = getDb();
+  const stmt = d.prepare(
+    `INSERT INTO b2b_companies
+       (id, icp_id, name, dedupe_key, source, source_url, website, region, scale, signals, score, status, first_seen_at, updated_at)
+     VALUES
+       (@id, @icpId, @name, @dedupeKey, @source, @sourceUrl, @website, @region, @scale, @signals, @score, @status, @firstSeenAt, @updatedAt)
+     ON CONFLICT(dedupe_key) DO UPDATE SET
+       name = CASE WHEN excluded.name != '' THEN excluded.name ELSE b2b_companies.name END,
+       icp_id = excluded.icp_id,
+       region = CASE WHEN excluded.region != '' THEN excluded.region ELSE b2b_companies.region END,
+       scale = CASE WHEN excluded.scale != '' THEN excluded.scale ELSE b2b_companies.scale END,
+       website = CASE WHEN excluded.website != '' THEN excluded.website ELSE b2b_companies.website END,
+       score = MAX(score, excluded.score),
+       signals = (
+         SELECT json_group_array(DISTINCT value)
+         FROM json_each(b2b_companies.signals)
+         UNION
+         SELECT value FROM json_each(excluded.signals)
+       ),
+       source_url = CASE WHEN excluded.source_url != '' THEN excluded.source_url ELSE b2b_companies.source_url END,
+       updated_at = excluded.updated_at`
+  );
+  const selStmt = d.prepare('SELECT id FROM b2b_companies WHERE dedupe_key = ?');
+  let created = 0;
+  let deduped = 0;
+  const rows: B2bCompanyRow[] = [];
+  const tx = d.transaction((items: B2bCompanyRow[]) => {
+    for (const item of items) {
+      const existed = selStmt.get(item.dedupeKey) as { id: string } | undefined;
+      if (existed) deduped += 1;
+      else created += 1;
+      stmt.run({ ...item, signals: JSON.stringify(item.signals) });
+      rows.push(item);
+    }
+  });
+  tx(entries);
+  return { created, deduped, rows };
+}
+
+export function b2bCompanySetStatus(id: string, status: B2bCompanyRow['status']): void {
+  getDb()
+    .prepare('UPDATE b2b_companies SET status = @status, updated_at = @updatedAt WHERE id = @id')
+    .run({ status, updatedAt: new Date().toISOString(), id });
+}
+
+/** 按主键精确查询单条企业（避免全表加载） */
+export function b2bCompanyGetById(id: string): B2bCompanyRow | undefined {
+  const row = getDb()
+    .prepare('SELECT * FROM b2b_companies WHERE id = ?')
+    .get(id) as B2bCompanyDbRow | undefined;
+  return row ? mapCompanyRow(row) : undefined;
+}
+
+/** 批量更新企业状态（事务原子操作，配合 leadBatchInsert 使用） */
+export function b2bCompanySetStatusBatch(ids: string[], status: B2bCompanyRow['status']): void {
+  if (ids.length === 0) return;
+  const d = getDb();
+  const stmt = d.prepare('UPDATE b2b_companies SET status = @status, updated_at = @updatedAt WHERE id = @id');
+  const now = new Date().toISOString();
+  const tx = d.transaction((items: string[]) => {
+    for (const id of items) stmt.run({ status, updatedAt: now, id });
+  });
+  tx(ids);
 }
 
 // ---------- 数据库文件路径（调试用） ----------

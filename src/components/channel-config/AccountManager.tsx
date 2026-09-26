@@ -1,26 +1,29 @@
 /**
  * 渠道账号管理 —— 渠道配置模块主栏
  *
- * 卡片式账号列表 + 新增/编辑弹窗 + 连接测试。
- * 渠道下拉 / 投放模式 / 凭证字段全部由主进程 descriptor（registry 镜像）驱动渲染，
- * 新增渠道后此处零改动。凭证加密存主进程 SQLite，界面只显示掩码。
+ * 卡片式账号列表 + 新增/编辑弹窗 + 扫码验证。
+ * 验证方式统一为手机扫码（BrowserView 打开平台登录页），不记录账号密码；
+ * 测试登录成功后验证状态即「已验证」。渠道下拉由主进程 descriptor（registry 镜像）驱动，
+ * 新增渠道后此处零改动。
  */
 import { useEffect, useState } from 'react';
 import {
   CheckCircle2,
-  ExternalLink,
-  Key,
+  Database,
+  Eraser,
   Link2,
   Loader2,
   Pencil,
   Plus,
   RefreshCw,
+  ShieldCheck,
   Trash2,
   X,
   XCircle,
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { toast } from '@/components/ui/Toast';
+import { Modal } from '@/components/ui/Modal';
 import { bridge } from '@/lib/bridge';
 import { cn } from '@/lib/utils';
 import { useChannelAccountsStore } from '@/store/channel-accounts';
@@ -29,18 +32,13 @@ import { PlatformIcon } from '@/components/online-ops/Common';
 import type {
   ChannelAccount,
   ChannelAccountInput,
-  ChannelAccountMode,
   ChannelDescriptor,
   ChannelPlatform,
-  CredentialFieldSchema,
+  ChannelSessionSnapshot,
 } from '../../../electron/shared/contract';
 
 const inputCls =
   'w-full h-9 bg-white border border-slate-200 rounded-lg px-3 text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-500/15 transition-colors';
-
-function isMasked(value: string): boolean {
-  return value.includes('•');
-}
 
 /* ------------------------------ 账号表单弹窗 ------------------------------ */
 
@@ -59,55 +57,33 @@ function AccountModal({
     editing?.platform ?? 'OfficialAccount'
   );
   const [name, setName] = useState(editing?.name ?? '');
-  const meta = descriptors.find((d) => d.platform === platform);
-
-  const [mode, setMode] = useState<ChannelAccountMode>(
-    editing?.mode ?? meta?.defaultMode ?? 'semi-auto'
-  );
-  const [cred, setCred] = useState<Record<string, string>>(() => {
+  const [saving, setSaving] = useState(false);
+  /** 凭证表单状态（明文，只在保存时传一次） */
+  const [credentials, setCredentials] = useState<Record<string, string>>(() => {
     if (editing?.credentialPreview) {
-      const preview: Record<string, string> = {};
-      for (const [k, v] of Object.entries(editing.credentialPreview)) {
-        preview[k] = v;
-      }
-      return preview;
+      // 编辑时用掩码值填充（保存时主进程会识别掩码并保留原值）
+      return { ...editing.credentialPreview };
     }
     return {};
   });
-  const [saving, setSaving] = useState(false);
 
-  useEffect(() => {
-    if (editing) return;
-    setCred({});
-  }, [platform, editing]);
-
-  useEffect(() => {
-    if (editing) return;
-    const newMeta = descriptors.find((d) => d.platform === platform);
-    if (newMeta) {
-      setMode(newMeta.defaultMode);
-    }
-  }, [platform, editing, descriptors]);
-
-  const openCredentialHelp = () => {
-    if (meta?.credentialHelp?.url) {
-      void bridge.browser.open(meta.credentialHelp.url, `获取${meta.label}凭证`);
-    }
-  };
+  const currentDesc = descriptors.find((d) => d.platform === platform);
+  const defaultMode = currentDesc?.defaultMode ?? 'semi-auto';
+  const hasApiFields = currentDesc?.fields && currentDesc.fields.length > 0;
+  const help = currentDesc?.credentialHelp;
 
   const submit = async () => {
     if (!name.trim()) {
       toast.error('请填写账号名称');
       return;
     }
-    if (mode === 'api' && meta) {
-      for (const f of meta.fields) {
-        const v = cred[f.key];
-        if (!v || isMasked(v)) {
-          if (editing && isMasked(v ?? '')) continue;
-          toast.error(`请填写 ${f.label}`);
-          return;
-        }
+    if (hasApiFields && defaultMode === 'api') {
+      const missing = currentDesc!.fields.filter(
+        (f) => !credentials[f.key]?.trim() || credentials[f.key].includes('•')
+      );
+      if (missing.length > 0) {
+        toast.error(`请填写：${missing.map((m) => m.label).join('、')}`);
+        return;
       }
     }
 
@@ -117,44 +93,19 @@ function AccountModal({
         id: editing?.id,
         platform,
         name: name.trim(),
-        mode,
-        credentials: cred,
+        mode: defaultMode,
+        credentials: hasApiFields ? credentials : {},
       });
       onClose();
+    } catch {
+      // 错误已在 onSave 中 toast；保持弹窗打开，用户可直接改后重试
     } finally {
       setSaving(false);
     }
   };
 
-  const renderField = (f: CredentialFieldSchema) => {
-    const val = cred[f.key] ?? '';
-    const masked = isMasked(val);
-    return (
-      <div key={f.key}>
-        <label className="block text-xs font-medium text-slate-600 mb-1.5">
-          {f.label}
-          {f.secret && <span className="text-slate-400 ml-1">（加密存储）</span>}
-        </label>
-        <div className="relative">
-          <input
-            type={f.secret ? 'password' : 'text'}
-            value={val}
-            onChange={(e) => setCred((p) => ({ ...p, [f.key]: e.target.value }))}
-            onFocus={(e) => {
-              if (masked) {
-                setCred((p) => ({ ...p, [f.key]: '' }));
-                e.target.select();
-              }
-            }}
-            placeholder={masked ? `${f.placeholder}（不改保留原值）` : f.placeholder}
-            className={cn(inputCls, masked && 'text-slate-400')}
-          />
-          {f.secret && (
-            <Key size={12} className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-300" />
-          )}
-        </div>
-      </div>
-    );
+  const updateCred = (key: string, value: string) => {
+    setCredentials((prev) => ({ ...prev, [key]: value }));
   };
 
   return (
@@ -179,10 +130,7 @@ function AccountModal({
               <label className="block text-xs font-medium text-slate-600 mb-1.5">渠道</label>
               <select
                 value={platform}
-                onChange={(e) => {
-                  setPlatform(e.target.value as ChannelPlatform);
-                  setCred({});
-                }}
+                onChange={(e) => setPlatform(e.target.value as ChannelPlatform)}
                 disabled={!!editing}
                 className={cn(inputCls, !!editing && 'bg-slate-50 text-slate-400')}
               >
@@ -206,68 +154,69 @@ function AccountModal({
             </div>
           </div>
 
-          {/* 投放模式选择 */}
-          {meta && meta.modes.length > 1 && (
-            <div>
-              <label className="block text-xs font-medium text-slate-600 mb-1.5">投放模式</label>
-              <div className="flex gap-2">
-                {meta.modes.map((m) => (
-                  <button
-                    key={m}
-                    onClick={() => setMode(m)}
-                    className={cn(
-                      'flex-1 px-3 py-2 rounded-lg text-xs font-bold border transition-all',
-                      mode === m
-                        ? 'bg-blue-600 text-white border-blue-600'
-                        : 'bg-white text-slate-500 border-slate-200 hover:border-slate-300'
-                    )}
-                  >
-                    {MODE_LABEL[m]}
-                  </button>
-                ))}
+          {/* API 凭证输入区（仅 api 模式渠道显示） */}
+          {hasApiFields && defaultMode === 'api' && (
+            <div className="space-y-3">
+              <div className="flex items-center gap-1.5">
+                <div className="w-1 h-3.5 bg-blue-500 rounded-full" />
+                <p className="text-xs font-bold text-slate-700">API 凭证</p>
               </div>
-              <p className="mt-1.5 text-[11px] text-slate-400 leading-4">
-                {mode === 'api'
-                  ? '系统直接调用平台 API 发布，无需人工操作'
-                  : '系统生成发布包，人工到平台粘贴发布'}
-              </p>
-            </div>
-          )}
+              {currentDesc!.fields.map((field) => (
+                <div key={field.key}>
+                  <label className="block text-xs font-medium text-slate-600 mb-1.5">
+                    {field.label}
+                  </label>
+                  <input
+                    type={field.secret ? 'password' : 'text'}
+                    value={credentials[field.key] ?? ''}
+                    onChange={(e) => updateCred(field.key, e.target.value)}
+                    placeholder={field.placeholder}
+                    className={inputCls}
+                    autoComplete="off"
+                  />
+                </div>
+              ))}
 
-          {/* 凭证字段 */}
-          {mode === 'api' && meta && meta.fields.length > 0 && (
-            <div className="space-y-3 pt-2 border-t border-slate-100">
-              <div className="flex items-center justify-between">
-                <p className="text-xs font-bold text-slate-700 flex items-center gap-1.5">
-                  <Key size={13} className="text-slate-400" />
-                  API 凭证
-                </p>
-                {meta.credentialHelp && (
-                  <button
-                    onClick={openCredentialHelp}
-                    className="inline-flex items-center gap-1 text-[11px] font-bold text-blue-600 hover:text-blue-700"
-                  >
-                    <ExternalLink size={11} />
-                    获取凭证
-                  </button>
-                )}
-              </div>
-              {meta.credentialHelp?.hint && (
-                <p className="text-[11px] text-slate-400 leading-4 bg-slate-50 rounded-lg p-2.5">
-                  {meta.credentialHelp.hint}
-                </p>
+              {/* 配置指引 */}
+              {help && (
+                <div className="p-3 rounded-xl bg-blue-50/60 border border-blue-100 space-y-2">
+                  <div className="flex items-center justify-between">
+                    <p className="text-[11px] font-bold text-blue-700">配置指引</p>
+                    <a
+                      href={help.url}
+                      target="_blank"
+                      rel="noreferrer"
+                      onClick={(e) => e.stopPropagation()}
+                      className="text-[11px] text-blue-600 hover:underline"
+                    >
+                      打开公众平台 ↗
+                    </a>
+                  </div>
+                  {help.setupSteps && help.setupSteps.length > 0 && (
+                    <ol className="text-[11px] text-blue-700/90 leading-5 list-decimal list-inside space-y-0.5">
+                      {help.setupSteps.map((step, i) => (
+                        <li key={i}>{step}</li>
+                      ))}
+                    </ol>
+                  )}
+                  {help.ipWhitelistHint && (
+                    <div className="pt-1.5 border-t border-blue-100/70">
+                      <p className="text-[11px] text-amber-700 leading-4">
+                        ⚠️ {help.ipWhitelistHint}
+                      </p>
+                    </div>
+                  )}
+                </div>
               )}
-              <div className="space-y-3">
-                {meta.fields.map(renderField)}
-              </div>
             </div>
           )}
 
           {/* 半自动模式提示 */}
-          {mode === 'semi-auto' && meta && meta.fields.length === 0 && (
+          {defaultMode === 'semi-auto' && (
             <div className="p-3 rounded-xl bg-amber-50/60 border border-amber-100">
               <p className="text-[11px] text-amber-700 leading-4">
-                半自动模式无需 API 凭证，登录后 Cookie 持久化即可。投放时系统生成发布包，到平台粘贴发布。
+                统一采用手机扫码方式确认登录，无需记录账号密码。保存后点击账号卡片的「扫码验证」，
+                登录成功即标记为已验证。
               </p>
             </div>
           )}
@@ -297,17 +246,79 @@ function AccountModal({
 /* ------------------------------ 主组件 ------------------------------ */
 
 export default function AccountManager() {
-  const { accounts, descriptors, loaded, load, save, remove, test } =
+  const { accounts, descriptors, loaded, error, load, save, remove, test } =
     useChannelAccountsStore();
   const [modal, setModal] = useState<{ open: boolean; editing: ChannelAccount | null }>({
     open: false,
     editing: null,
   });
   const [testingId, setTestingId] = useState<string | null>(null);
+  /** 待删除的账号（二次确认弹窗） */
+  const [deleting, setDeleting] = useState<ChannelAccount | null>(null);
+  const [removing, setRemoving] = useState(false);
+  /* ---------- OP-26：账号会话（浏览器数据）监控 ---------- */
+  const [snapshots, setSnapshots] = useState<Record<string, ChannelSessionSnapshot>>({});
+  const [probingId, setProbingId] = useState<string | null>(null);
 
   useEffect(() => {
     if (!loaded) void load();
   }, [loaded, load]);
+
+  /** 拉取各账号的 Cookie 快照（无窗口，零打扰） */
+  const loadSnapshots = async (list: ChannelAccount[]) => {
+    try {
+      const entries = await Promise.all(
+        list.map(async (a) => [a.id, await bridge.channel.sessionSnapshot(a.id)] as const)
+      );
+      setSnapshots(Object.fromEntries(entries));
+    } catch {
+      // 快照失败不影响主流程
+    }
+  };
+
+  useEffect(() => {
+    if (loaded && accounts.length) void loadSnapshots(accounts);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loaded, accounts]);
+
+  /** IPC 报错提示（含主进程未更新时的重启指引） */
+  const ipcError = (prefix: string, e: unknown) => {
+    const msg = (e as Error).message ?? String(e);
+    if (msg.includes('No handler registered')) {
+      toast.error(`${prefix}失败：请重启应用（主进程未包含会话监控模块）`);
+    } else {
+      toast.error(`${prefix}失败：${msg}`);
+    }
+  };
+
+  /** 深度探测：隐形窗口校验登录态（有效复用 / 失效降级 expired + 清残留） */
+  const onProbeSession = async (id: string) => {
+    setProbingId(id);
+    try {
+      const r = await bridge.channel.sessionProbe(id);
+      if (r.loggedIn) toast.success('登录态有效，投放脚本可直接复用（无需重新扫码）');
+      else toast.info(r.message);
+      await load();
+      await loadSnapshots(accounts);
+    } catch (e) {
+      ipcError('会话检测', e);
+    } finally {
+      setProbingId(null);
+    }
+  };
+
+  /** 维护：清理该账号的浏览器会话数据（验证状态一并取消，下次扫码干净起步） */
+  const onClearSession = async (id: string) => {
+    try {
+      const r = await bridge.channel.sessionClear(id);
+      if (r.ok) toast.success(r.message);
+      else toast.error(r.message);
+      await load();
+      await loadSnapshots(accounts);
+    } catch (e) {
+      ipcError('清理', e);
+    }
+  };
 
   const onTest = async (id: string) => {
     setTestingId(id);
@@ -324,12 +335,39 @@ export default function AccountManager() {
     }
   };
 
+  /** 保存：同渠道同名去重（CH-04）；失败向上抛出，弹窗保持打开（CH-02） */
   const onSave = async (input: ChannelAccountInput) => {
+    const dup = accounts.find(
+      (a) =>
+        a.platform === input.platform &&
+        a.name === input.name.trim() &&
+        a.id !== input.id
+    );
+    if (dup) {
+      toast.error('该渠道下已存在同名账号，请换个名称');
+      throw new Error('duplicate account name');
+    }
     try {
       await save(input);
-      toast.success('渠道账号已保存（凭证加密存储）');
     } catch (e) {
       toast.error(`保存失败：${(e as Error).message}`);
+      throw e;
+    }
+    toast.success('渠道账号已保存');
+  };
+
+  /** 删除：确认弹窗内执行，成功才提示（CH-01） */
+  const onConfirmDelete = async () => {
+    if (!deleting || removing) return;
+    setRemoving(true);
+    try {
+      await remove(deleting.id);
+      toast.success('已删除渠道账号');
+    } catch (e) {
+      toast.error(`删除失败：${(e as Error).message}`);
+    } finally {
+      setRemoving(false);
+      setDeleting(null);
     }
   };
 
@@ -352,6 +390,19 @@ export default function AccountManager() {
         </button>
       </div>
 
+      {error && (
+        <div className="mb-4 flex items-center justify-between gap-3 p-3 rounded-xl bg-rose-50 border border-rose-200">
+          <p className="text-xs text-rose-600">渠道配置加载失败：{error}</p>
+          <button
+            onClick={() => void load()}
+            className="shrink-0 inline-flex items-center gap-1 px-2.5 h-7 rounded-lg bg-white border border-rose-200 text-xs font-bold text-rose-600 hover:bg-rose-100 transition-colors"
+          >
+            <RefreshCw size={11} />
+            重试
+          </button>
+        </div>
+      )}
+
       {accounts.length === 0 ? (
         <div className="py-8 text-center rounded-xl border border-dashed border-slate-200 bg-slate-50/50">
           <p className="text-xs text-slate-400">
@@ -362,6 +413,7 @@ export default function AccountManager() {
         <div className="grid gap-3">
           {accounts.map((a) => {
             const meta = descriptors.find((d) => d.platform === a.platform);
+            const snap = snapshots[a.id];
             return (
               <div
                 key={a.id}
@@ -385,17 +437,17 @@ export default function AccountManager() {
                       {MODE_LABEL[a.mode]}
                     </span>
                   </div>
-                  <div className="flex items-center gap-3 mt-1 text-[11px] text-slate-400">
+                  <div className="flex items-center gap-3 mt-1 text-[11px] text-slate-400 flex-wrap">
                     <span className="flex items-center gap-1">
                       {a.status === 'connected' ? (
                         <>
                           <CheckCircle2 size={11} className="text-emerald-500" />
-                          <span className="text-emerald-600 font-medium">已连接</span>
+                          <span className="text-emerald-600 font-medium">已验证</span>
                         </>
                       ) : a.status === 'expired' ? (
                         <>
                           <XCircle size={11} className="text-rose-500" />
-                          <span className="text-rose-600 font-medium">凭证失效</span>
+                          <span className="text-rose-600 font-medium">登录已失效</span>
                         </>
                       ) : (
                         <>
@@ -404,26 +456,82 @@ export default function AccountManager() {
                         </>
                       )}
                     </span>
-                    {Object.entries(a.credentialPreview).map(([k, v]) => (
-                      <span key={k} className="font-mono">
-                        {k}: {v}
+                    {/* OP-26：会话数据监控（Cookie 快照）——仅半自动模式显示 */}
+                    {a.mode === 'semi-auto' && snap && (
+                      <span
+                        className="flex items-center gap-1"
+                        title={`会话监控 · 检查于 ${new Date(snap.checkedAt).toLocaleString('zh-CN', { hour12: false })}`}
+                      >
+                        <Database size={11} />
+                        {snap.verdict === 'present' ? (
+                          <span className="text-emerald-600 font-medium">
+                            Cookie {snap.domainCookieCount}
+                            {snap.earliestExpiry
+                              ? ` · 最早过期 ${new Date(snap.earliestExpiry).toLocaleDateString('zh-CN')}`
+                              : ' · 含会话级'}
+                          </span>
+                        ) : (
+                          <span className="text-slate-400">无会话数据</span>
+                        )}
                       </span>
-                    ))}
+                    )}
                   </div>
                 </div>
                 <div className="flex items-center gap-1.5 shrink-0">
-                  <button
-                    onClick={() => void onTest(a.id)}
-                    disabled={testingId === a.id}
-                    className="p-2 rounded-lg border border-slate-200 text-slate-400 hover:text-blue-600 hover:border-blue-200 hover:bg-blue-50 transition-all"
-                    title="登录测试（API 实调 / 浏览器扫码）"
-                  >
-                    {testingId === a.id ? (
-                      <Loader2 size={13} className="animate-spin" />
-                    ) : (
-                      <RefreshCw size={13} />
-                    )}
-                  </button>
+                  {/* API 模式：连接测试按钮（实调平台凭证） */}
+                  {a.mode === 'api' && (
+                    <button
+                      onClick={() => void onTest(a.id)}
+                      disabled={testingId === a.id}
+                      className="p-2 rounded-lg border border-slate-200 text-slate-400 hover:text-emerald-600 hover:border-emerald-200 hover:bg-emerald-50 transition-all"
+                      title="连接测试（验证 AppID/AppSecret 是否有效）"
+                    >
+                      {testingId === a.id ? (
+                        <Loader2 size={13} className="animate-spin" />
+                      ) : (
+                        <RefreshCw size={13} />
+                      )}
+                    </button>
+                  )}
+
+                  {/* 半自动模式：扫码验证 + 会话探测 + 清理会话 */}
+                  {a.mode === 'semi-auto' && (
+                    <>
+                      <button
+                        onClick={() => void onTest(a.id)}
+                        disabled={testingId === a.id}
+                        className="p-2 rounded-lg border border-slate-200 text-slate-400 hover:text-blue-600 hover:border-blue-200 hover:bg-blue-50 transition-all"
+                        title="扫码验证（手机扫码登录后标记为已验证；Cookie 持久化后投放免扫码）"
+                      >
+                        {testingId === a.id ? (
+                          <Loader2 size={13} className="animate-spin" />
+                        ) : (
+                          <RefreshCw size={13} />
+                        )}
+                      </button>
+                      {/* OP-26：会话深度探测（隐形窗口，校验登录态是否仍有效） */}
+                      <button
+                        onClick={() => void onProbeSession(a.id)}
+                        disabled={probingId === a.id}
+                        className="p-2 rounded-lg border border-slate-200 text-slate-400 hover:text-emerald-600 hover:border-emerald-200 hover:bg-emerald-50 transition-all"
+                        title="检测登录态（隐形窗口校验 Cookie 是否仍有效，失效自动降级并清理残留）"
+                      >
+                        {probingId === a.id ? (
+                          <Loader2 size={13} className="animate-spin" />
+                        ) : (
+                          <ShieldCheck size={13} />
+                        )}
+                      </button>
+                      {/* OP-26：会话维护（清理浏览器数据，下次扫码干净起步） */}
+                      <button
+                        onClick={() => void onClearSession(a.id)}
+                        className="p-2 rounded-lg border border-slate-200 text-slate-400 hover:text-amber-600 hover:border-amber-200 hover:bg-amber-50 transition-all"
+                        title="清理会话数据（Cookie 清空，下次投放需重新扫码）"
+                      >
+                        <Eraser size={13} />
+                      </button>
+                    </>
+                  )}
                   <button
                     onClick={() => setModal({ open: true, editing: a })}
                     className="p-2 rounded-lg border border-slate-200 text-slate-400 hover:text-slate-700 hover:bg-slate-50 transition-all"
@@ -432,10 +540,7 @@ export default function AccountManager() {
                     <Pencil size={13} />
                   </button>
                   <button
-                    onClick={() => {
-                      remove(a.id);
-                      toast.info('已删除渠道账号');
-                    }}
+                    onClick={() => setDeleting(a)}
                     className="p-2 rounded-lg border border-slate-200 text-slate-400 hover:text-rose-600 hover:border-rose-200 hover:bg-rose-50 transition-all"
                     title="删除"
                   >
@@ -458,6 +563,38 @@ export default function AccountManager() {
           />
         )}
       </AnimatePresence>
+
+      {/* 删除二次确认（CH-01） */}
+      <Modal
+        open={!!deleting}
+        onClose={() => setDeleting(null)}
+        title="删除渠道账号"
+        width="sm"
+        footer={
+          <>
+            <button
+              onClick={() => setDeleting(null)}
+              className="px-4 py-2 bg-white border border-slate-200 rounded-xl text-sm font-bold text-slate-600 hover:bg-slate-100 transition-colors"
+            >
+              取消
+            </button>
+            <button
+              onClick={() => void onConfirmDelete()}
+              disabled={removing}
+              className="px-4 py-2 bg-rose-600 text-white rounded-xl text-sm font-bold hover:bg-rose-700 transition-colors disabled:opacity-60 flex items-center gap-2"
+            >
+              {removing && <Loader2 size={14} className="animate-spin" />}
+              确认删除
+            </button>
+          </>
+        }
+      >
+        <p className="text-sm text-slate-600 leading-6">
+          确定删除账号
+          <span className="font-bold text-slate-900 mx-1">{deleting?.name}</span>
+          吗？该操作不可撤销。
+        </p>
+      </Modal>
     </div>
   );
 }

@@ -36,6 +36,11 @@ export const rednoteAdapter = createSemiautoAdapter({
   modes: ['semi-auto'],
   defaultMode: 'semi-auto',
   fields: [],
+  // v0.3 P02：loginFields 自 channels/ 死代码处置后收敛到 adapter descriptor（数据等价迁移）
+  loginFields: [
+    { key: 'phone', label: '手机号 / 账号', placeholder: '登录用手机号或邮箱' },
+    { key: 'password', label: '密码（可选）', placeholder: '设置过密码可直接登录', secret: true },
+  ],
   credentialHelp: {
     url: 'https://creator.xiaohongshu.com/',
     hint: '下载小红书 App 注册 → 实名认证 → 开通创作者中心 → 登录创作服务平台',
@@ -43,9 +48,10 @@ export const rednoteAdapter = createSemiautoAdapter({
   manualEntry: {
     url: 'https://creator.xiaohongshu.com/publish/publish',
     steps: [
-      '打开小红书创作服务平台，上传视频或图文',
-      '粘贴标题与话题标签',
-      '发布完成',
+      '打开小红书创作服务平台并扫码登录',
+      '上传视频或图文',
+      '粘贴标题与话题标签（可从发布包一键复制）',
+      '发布完成后回填笔记链接',
     ],
   },
   // 浏览器登录：手机号/验证码 → Cookie 持久化

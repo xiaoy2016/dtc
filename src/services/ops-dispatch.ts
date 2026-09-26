@@ -8,6 +8,9 @@ import { PLATFORM_LABEL } from '@/components/online-ops/shared-constants';
  *
  * 本机单用户自用：工单不是"派给别人"，而是"我要做的事"。
  * 运营计划 → 工单待办 → 按状态推进（待处理 / 进行中 / 已完成）→ 完成即同步排期为已发布。
+ *
+ * OP-22 按日派单口径：只有「当天到期」的排期才生成工单；
+ * 未来排期等到期当天自动派发（dispatchTicketsForDate），过去排期不自动补建。
  */
 
 /** 工单归属：本机使用者自己 */
@@ -93,4 +96,20 @@ export async function createOpsTickets(
   }
 
   return { created, skipped: items.length - targets.length };
+}
+
+/**
+ * OP-22 按日派单 —— 只为指定日期（通常今天）到期的排期生成工单：
+ * 未来排期等到期当天再派，过去排期不自动补建（可在日历手动建单）。
+ * 复用 createOpsTickets 的去重（已有未终止工单自动跳过），幂等可重入。
+ */
+export async function dispatchTicketsForDate(
+  items: ScheduleItem[],
+  date: string,
+  context: OpsTicketContext = {}
+): Promise<OpsTicketCreateResult> {
+  return createOpsTickets(
+    items.filter((i) => i.date === date),
+    context
+  );
 }

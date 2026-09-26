@@ -5,7 +5,7 @@ import {
 } from '@/components/ui/StatusBadge';
 
 /** 线索状态 → 徽标映射；样式来自 labels 唯一来源，渲染实现复用 ui/StatusBadge */
-export function StatusBadge({ status }: { status: LeadStatus }) {
+export function LeadStatusBadge({ status }: { status: LeadStatus }) {
   return (
     <BaseStatusBadge
       status={status}
@@ -40,6 +40,8 @@ const SOURCE_STYLES: Record<LeadSource, string> = {
   SystemCaptured: 'bg-purple-50 text-purple-600 border-purple-100',
   ManualEntry: 'bg-slate-50 text-slate-600 border-slate-100',
   AiMined: 'bg-violet-50 text-violet-600 border-violet-100',
+  CommentMining: 'bg-fuchsia-50 text-fuchsia-600 border-fuchsia-100',
+  PublicForum: 'bg-orange-50 text-orange-600 border-orange-100',
 };
 
 export function SourceBadge({ source }: { source: string }) {

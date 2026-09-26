@@ -1,17 +1,17 @@
 import { useCallback, useEffect, useState } from 'react';
 import { motion } from 'motion/react';
-import { X, Loader2, Wand2, AlertCircle, RotateCw } from 'lucide-react';
+import { X, Loader2, Wand2, AlertCircle, RotateCw, Sparkles } from 'lucide-react';
 import type { ContentPlatform, OpsPlan, ScheduleItem, CalendarViewMode } from '../../../types';
 import { useOnlineOpsStore } from '@/store/online-ops';
 import { useOpsTicketsStore } from '@/store/ops-tickets';
 import { useSettingsStore } from '@/store/settings';
 import { generateOpsReview } from '@/services/ops-analysis';
-import { generateOpsPlan, planToScheduleItems } from '@/services/ops-planning';
+import { generateOpsPlan, planToScheduleItems, type PlanConditions } from '@/services/ops-planning';
 import { toast } from '@/components/ui/Toast';
 import OpsPlanCard from './OpsPlanCard';
 import { Skeleton } from '@/components/ui/primitives';
 
-type Stage = 'reviewing' | 'planning' | 'done' | 'error';
+type Stage = 'form' | 'reviewing' | 'planning' | 'done' | 'error';
 
 const SPAN_LABEL: Record<CalendarViewMode, string> = {
   day: '单日规划',
@@ -33,6 +33,7 @@ interface AiPlanModalProps {
 
 /**
  * AI 规划运营任务弹窗 —— 自适应飞轮入口。
+ * - 第一步填写本次运营条件（主推产品 / 客群画像 / 活动节点，仅本次规划生效）
  * - 以今天为起点，按日历当前视图维度（日 / 周 / 月）填满规划
  * - 已有带指标的数据：先 AI 复盘效果，再数据驱动生成计划
  * - 无数据（冷启动）：自动规划阶段性运营目标并生成首期内容计划
@@ -44,9 +45,11 @@ export default function AiPlanModal({ open, items, planStart, planSpan, onClose,
   const configured = useSettingsStore((s) => Boolean(s.settings.apiKeyConfigured));
   const industry = useSettingsStore((s) => s.settings.industry);
 
-  const [stage, setStage] = useState<Stage>('planning');
+  const [stage, setStage] = useState<Stage>('form');
   const [plan, setPlan] = useState<OpsPlan | null>(null);
   const [error, setError] = useState('');
+  /** 本次规划的业务条件（仅规划时填写，不落库） */
+  const [conditions, setConditions] = useState<PlanConditions>({});
   /** 正在写入排期并生成工单 */
   const [applying, setApplying] = useState(false);
   /** 是否存在可分析的效果数据（已发布且录入过指标） */
@@ -57,31 +60,36 @@ export default function AiPlanModal({ open, items, planStart, planSpan, onClose,
         ((i.exposure ?? 0) > 0 || (i.clicks ?? 0) > 0 || (i.leadsCaptured ?? 0) > 0)
     ).length > 0;
 
-  const runPlanning = useCallback(async () => {
-    setPlan(null);
-    setError('');
-    try {
-      let review = null;
-      if (hasMetrics) {
-        setStage('reviewing');
-        review = await generateOpsReview(items);
+  const runPlanning = useCallback(
+    async (cond: PlanConditions) => {
+      setPlan(null);
+      setError('');
+      try {
+        let review = null;
+        if (hasMetrics) {
+          setStage('reviewing');
+          review = await generateOpsReview(items);
+        }
+        setStage('planning');
+        const result = await generateOpsPlan(items, review, { planStart, planSpan, conditions: cond });
+        setPlan(result);
+        setOpsPlan(result);
+        setStage('done');
+      } catch (e) {
+        setError((e as Error).message || 'AI 规划失败');
+        setStage('error');
       }
-      setStage('planning');
-      const result = await generateOpsPlan(items, review, { planStart, planSpan });
-      setPlan(result);
-      setOpsPlan(result);
-      setStage('done');
-    } catch (e) {
-      setError((e as Error).message || 'AI 规划失败');
-      setStage('error');
-    }
-  }, [hasMetrics, items, planStart, planSpan, setOpsPlan]);
+    },
+    [hasMetrics, items, planStart, planSpan, setOpsPlan]
+  );
 
   useEffect(() => {
     if (open) {
-      void runPlanning();
+      // 每次打开都回到条件填写步，条件仅本次规划生效
+      setStage('form');
+      setPlan(null);
+      setError('');
     }
-    // 每次打开时以当时的日历锚定时间重新规划
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
 
@@ -102,15 +110,19 @@ export default function AiPlanModal({ open, items, planStart, planSpan, onClose,
         for (const t of pp.topics) if (t.reason) reasonMap.set(t.title, t.reason);
       }
 
-      const result = await createTicketsFor(scheduled, {
-        theme: plan.theme,
-        reasonOf: (title) => reasonMap.get(title),
-      });
+      // OP-22 按日派单：只为今天到期的排期即时建单，未来排期等到期当天自动派发
+      const result = await createTicketsFor(
+        scheduled.filter((d) => d.date === planStart),
+        {
+          theme: plan.theme,
+          reasonOf: (title) => reasonMap.get(title),
+        }
+      );
 
       toast.success(
         result.created.length
-          ? `已创建 ${drafts.length} 条排期，生成 ${result.created.length} 个待办工单`
-          : `已创建 ${drafts.length} 条排期（${result.skipped} 条已有未完成工单，已跳过）`
+          ? `已创建 ${drafts.length} 条排期，今日任务已生成 ${result.created.length} 个工单`
+          : `已创建 ${drafts.length} 条排期，工单将在各排期当天自动生成`
       );
       onClose();
     } catch (e) {
@@ -172,6 +184,61 @@ export default function AiPlanModal({ open, items, planStart, planSpan, onClose,
             </div>
           )}
 
+          {configured && stage === 'form' && (
+            <div className="space-y-4">
+              <div className="flex items-start gap-3 p-4 rounded-xl bg-violet-50/60 border border-violet-100">
+                <Sparkles size={16} className="text-violet-500 shrink-0 mt-0.5" />
+                <div>
+                  <p className="text-xs font-bold text-violet-700">填写本期运营条件，AI 将围绕条件做规划</p>
+                  <p className="text-[11px] text-violet-500/80 mt-0.5">
+                    条件仅用于本次规划，不会保存；留空的项按行业通用打法与数据规律处理
+                  </p>
+                </div>
+              </div>
+
+              <div className="space-y-3">
+                <div>
+                  <label className="block text-xs font-bold text-slate-600 mb-1.5">主推产品 / 服务</label>
+                  <input
+                    type="text"
+                    value={conditions.mainProducts ?? ''}
+                    onChange={(e) => setConditions((c) => ({ ...c, mainProducts: e.target.value }))}
+                    placeholder="如：全屋定制套餐、通体大理石瓷砖"
+                    className="w-full px-4 py-2.5 bg-slate-50 border border-slate-100 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-violet-500/20 focus:border-violet-400 transition-all"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-600 mb-1.5">目标客群画像</label>
+                  <input
+                    type="text"
+                    value={conditions.audience ?? ''}
+                    onChange={(e) => setConditions((c) => ({ ...c, audience: e.target.value }))}
+                    placeholder="如：25-40 岁新房装修人群，注重性价比与环保"
+                    className="w-full px-4 py-2.5 bg-slate-50 border border-slate-100 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-violet-500/20 focus:border-violet-400 transition-all"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-600 mb-1.5">活动节点 / 促销</label>
+                  <input
+                    type="text"
+                    value={conditions.promotions ?? ''}
+                    onChange={(e) => setConditions((c) => ({ ...c, promotions: e.target.value }))}
+                    placeholder="如：国庆大促 10.1-10.7、门店周年庆抽奖"
+                    className="w-full px-4 py-2.5 bg-slate-50 border border-slate-100 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-violet-500/20 focus:border-violet-400 transition-all"
+                  />
+                </div>
+              </div>
+
+              <button
+                onClick={() => void runPlanning(conditions)}
+                className="w-full inline-flex items-center justify-center gap-2 px-4 py-3 rounded-xl bg-violet-600 text-white text-sm font-bold hover:bg-violet-700 transition-colors shadow-lg shadow-violet-500/20"
+              >
+                <Wand2 size={16} />
+                开始规划（{SPAN_LABEL[planSpan]} · {planStart} 起）
+              </button>
+            </div>
+          )}
+
           {configured && (stage === 'reviewing' || stage === 'planning') && (
             <div className="space-y-4">
               <div className="flex items-center gap-3 p-4 rounded-xl bg-violet-50/60 border border-violet-100">
@@ -198,7 +265,7 @@ export default function AiPlanModal({ open, items, planStart, planSpan, onClose,
                 </div>
               </div>
               <button
-                onClick={() => void runPlanning()}
+                onClick={() => void runPlanning(conditions)}
                 className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-violet-600 text-white text-xs font-bold hover:bg-violet-700 transition-colors"
               >
                 <RotateCw size={14} />

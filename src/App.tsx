@@ -5,10 +5,12 @@ import { ToastHost } from '@/components/ui/Toast';
 import { ErrorBoundary } from '@/components/ui/ErrorBoundary';
 import Dashboard from '@/components/Dashboard';
 import LeadManagement from '@/components/lead-management';
-import LTCManagement from '@/components/LTCManagement';
+import LTCManagement from '@/components/ltc-conversion';
 import OnlineOps from '@/components/online-ops';
-import ServiceTracking from '@/components/ServiceTracking';
+import ServiceTracking from '@/components/service-tracking';
 import Acquisition from '@/components/acquisition';
+import B2bWorkbench from '@/components/b2b/B2bWorkbench';
+import MiningWorkbench from '@/components/mining';
 import ChannelConfig from '@/components/channel-config';
 import PublishCenter from '@/components/publish';
 import SettingsView from '@/components/settings';
@@ -75,7 +77,17 @@ export default function App() {
       case 'tickets':
         return <ServiceTracking />;
       case 'acquisition':
-        return <Acquisition />;
+        return (
+          <ErrorBoundary label="B端获客">
+            <B2bWorkbench />
+          </ErrorBoundary>
+        );
+      case 'mining':
+        return (
+          <ErrorBoundary label="获客执行台">
+            <MiningWorkbench />
+          </ErrorBoundary>
+        );
       case 'publish':
         return (
           <ErrorBoundary label="投放中心">

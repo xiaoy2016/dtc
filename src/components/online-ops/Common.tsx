@@ -20,6 +20,6 @@ export const PlatformIcon = ({ platform }: { platform: string }) => {
 };
 
 /** 排期状态 → 徽标映射；样式来自 labels 唯一来源，渲染实现复用 ui/StatusBadge */
-export const StatusBadge = ({ status }: { status: string }) => (
+export const ScheduleStatusBadge = ({ status }: { status: string }) => (
   <BaseStatusBadge status={status} meta={SCHEDULE_STATUS_META} />
 );

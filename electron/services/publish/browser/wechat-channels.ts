@@ -7,13 +7,16 @@
  *   3. 用户扫码 → 微信手机端确认
  *   4. 成功后 URL 跳转到 /platform/assistant 或其他后台页（SPA 或真实 navigate 都可能）
  *
- * 登录成功判据（任一满足即可）：
- *   A. URL 含 /platform/ 且 不含 login
- *   B. DOM 出现后台元素（.header-user / .assistant-container / 侧边栏菜单项）
- *   C. Cookie 里出现 session 相关 cookie（weixin 域名）
+ * 登录成功判据：
+ *   A. URL 命中后台（/platform/ 且不含 login）→ 已登录
+ *   B. URL 停在登录页时（扫码成功后 SPA 切换视图、URL 可能不变）：
+ *      「后台元素已渲染 且 二维码已消失」→ 已登录。
+ *      登录页营销面板（sidebar/数据中心文案）不会误判 B——它必然同时渲染着二维码；
+ *      二维码消失 + 后台元素出现只可能发生在扫码成功之后。
+ *   Cookie 永不参与判定；失效 Cookie 在复用未命中/登录失败时清理（CH-09）。
  */
 import type { BrowserContainer } from './container';
-import { waitUrl, setState, sleepWaitUrl, runJs } from './container';
+import { waitUrl, setState, sleepWaitUrl, runJs, clearSessionCookies } from './container';
 
 export const LOGIN_URL = 'https://channels.weixin.qq.com/platform/login';
 
@@ -21,61 +24,36 @@ function log(c: BrowserContainer, msg: string) {
   console.log(`[wechat-channels] ${c.accountName}(${c.accountId.slice(-4)}) ${msg}`);
 }
 
-/** 判定是否已登录（URL + DOM + Cookie 三重检测） */
+/** 判定是否已登录（URL 命中后台；或后台元素出现且二维码消失——扫码后 SPA 切视图 URL 不变的情形） */
 async function detectLoggedIn(c: BrowserContainer): Promise<{ ok: boolean; reason: string }> {
   const url = c.win.webContents.getURL();
 
-  // 规则 A：URL 命中后台路径
-  if (url.includes('/platform/') && !url.includes('login')) {
+  // 规则 A：URL 命中后台路径（兼容裸 /platform 与 /platform/xxx，排除 login）
+  if (!/login/i.test(url) && /\/platform(\/|$)/.test(url)) {
     return { ok: true, reason: `URL 命中后台: ${url}` };
   }
 
-  // 规则 B：DOM 检测（SPA 内部跳转时 URL 不变但 DOM 变了）
+  // 规则 B（严格版）：后台元素已渲染 且 二维码已消失。
+  // 登录页自带"数据中心/作品发布/助手"营销文案与 sidebar 布局，曾两次造成
+  // DOM/Cookie 误判（CH-09）；但登录页必然同时渲染二维码，因此
+  // "二维码消失 + 后台元素出现"只可能发生在扫码成功之后，不会误判。
   try {
-    const domCheck = await c.win.webContents.executeJavaScript(`
+    const dom = await c.win.webContents.executeJavaScript(`
       (() => {
-        // 后台才有的元素（侧边栏、用户区、工作台）
-        const selectors = [
-          '[class*="header-user"]',
-          '[class*="assistant"]',
-          '[class*="sidebar"]',
-          '[class*="workbench"]',
-          '.platform-container',
-          '[class*="platform-left"]',
-          // 出现了"首页"、"数据中心"、"内容管理"等侧边栏文字
-        ];
-        const found = selectors.some(s => !!document.querySelector(s));
-        // 额外：检查 body 里有没有这些文字（不区分大小写）
-        const text = document.body.innerText || '';
-        const hasMenuText = ['数据中心', '内容管理', '作品发布', '助手'].some(
-          t => text.includes(t) && !text.includes('登录视频号')
+        const backend = document.querySelector(
+          '.platform-container, [class*="platform-left"], [class*="header-user"], [class*="workbench"], [class*="sidebar"]'
         );
-        return { found, hasMenuText };
+        const qr = document.querySelector(
+          '.login-qrcode-wrap, .qrcode-wrap, [class*="qrcode"], [class*="QRCode"]'
+        );
+        return { hasBackend: !!backend, hasQr: !!qr };
       })()
     `);
-    if (domCheck?.found || domCheck?.hasMenuText) {
-      return { ok: true, reason: 'DOM 检测命中后台元素' };
+    if (dom?.hasBackend && !dom?.hasQr) {
+      return { ok: true, reason: '后台元素已出现且二维码消失' };
     }
   } catch (e) {
     log(c, `DOM 检测失败: ${(e as Error).message}`);
-  }
-
-  // 规则 C：Cookie 检测
-  try {
-    const ses = c.win.webContents.session;
-    const cookies = await ses.cookies.get({ domain: '.weixin.qq.com' });
-    // 视频号登录后至少会有多个 cookie（session_id 等）
-    const sessionCookies = cookies.filter(
-      (ck: any) => ck.name.toLowerCase().includes('session') || ck.name.toLowerCase().includes('sid')
-    );
-    if (sessionCookies.length > 0) {
-      return { ok: true, reason: `Cookie 命中 (${sessionCookies.length} 个 session cookie)` };
-    }
-    if (cookies.length >= 3) {
-      return { ok: true, reason: `Cookie 充足 (${cookies.length} 个 weixin cookie)` };
-    }
-  } catch (e) {
-    log(c, `Cookie 检测失败: ${(e as Error).message}`);
   }
 
   return { ok: false, reason: `未登录 (url=${url})` };
@@ -93,15 +71,17 @@ export async function wechatChannelsLogin(c: BrowserContainer) {
   const urlNow = c.win.webContents.getURL();
   log(c, `当前 URL: ${urlNow}`);
 
-  // Cookie 复用检测（三重判定）
+  // 复用检测：仅 URL / DOM 命中（页面确实跳到了后台）才可免扫码
   const cached = await detectLoggedIn(c);
   if (cached.ok) {
-    log(c, `Cookie 复用成功: ${cached.reason}`);
+    log(c, `登录态复用成功: ${cached.reason}`);
     setState(c.accountId, 'done');
     try { c.win.hide(); } catch {}
-    return { ok: true, message: `Cookie 复用：${cached.reason}`, loggedIn: true, cached: true };
+    return { ok: true, message: `登录态仍有效：${cached.reason}`, loggedIn: true, cached: true };
   }
-  log(c, `Cookie 未命中: ${cached.reason}`);
+  log(c, `复用未命中: ${cached.reason}`);
+  // 页面仍停留在登录页 → 必定未登录；清空历史残留 Cookie，防止误导后续轮询
+  await clearSessionCookies(c);
 
   // 确认二维码是否渲染（或是否有"加载失败"需要手动重试）
   const qrStatus = await runJs(c, `
@@ -124,11 +104,17 @@ export async function wechatChannelsLogin(c: BrowserContainer) {
   log(c, '进入等待扫码阶段（最多 5 分钟）');
 
   try {
-    // 三重轮询：URL + DOM + Cookie
+    // 轮询：URL / DOM 判定（cookie 不参与判定）
     const pollResult = await new Promise<{ ok: boolean; reason: string }>((resolve, reject) => {
       const start = Date.now();
+      let polls = 0;
       const tick = async () => {
         try {
+          polls++;
+          // 每 10 秒记录一次现场，便于诊断扫码后页面的真实行为
+          if (polls % 10 === 0) {
+            log(c, `轮询中… url=${c.win.webContents.getURL()}`);
+          }
           const r = await detectLoggedIn(c);
           if (r.ok) {
             log(c, `轮询命中: ${r.reason}`);
@@ -159,6 +145,8 @@ export async function wechatChannelsLogin(c: BrowserContainer) {
   } catch (e: any) {
     setState(c.accountId, 'error');
     log(c, `❌ 登录失败: ${e?.message}`);
+    // 失败 = 未登录：清理本次尝试残留的 Cookie
+    await clearSessionCookies(c);
     return { ok: false, message: e?.message ?? '登录超时', loggedIn: false, cached: false };
   }
 }
