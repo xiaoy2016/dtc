@@ -564,8 +564,12 @@ const GUEST_SCROLL_SCRIPT = `(() => {
   return true;
 })()`;
 
-const GUEST_TEXT_SCRIPT =
-  '(() => ({ url: location.href, text: ((document.body && document.body.innerText) || "").slice(0, 5000) }))()';
+// V2 文本/链接脚本升级为分块版（T-05-024/026）：headings/blocks/lists/comments + 滚动指标
+// 常量移至 b2b/guest-scripts.ts（可独立单测），此处引用
+import { GUEST_TEXT_SCRIPT_V2, GUEST_LINKS_SCRIPT_V2 } from './b2b/guest-scripts';
+import { buildPageDigest } from './b2b/reader/digest-builder';
+import { addDigestToPool } from './b2b/reader/pool';
+void GUEST_LINKS_SCRIPT_V2;
 
 /** 评论展开点击（media 来源专属）：抖音/快手评论区默认折叠，不展开根本取不到评论内容。
  *  只点含"展开/查看更多/更多评论"文案的元素——不点视频/关注/点赞/分享等敏感按钮。 */
@@ -672,7 +676,7 @@ async function aiExtractLeads(
     {
       role: 'system',
       content:
-        '你是 B2B 获客线索分析引擎。输入是巡航时按 ICP 初筛出的网页内容摘要（带来源页）。请整理出「有用企业线索」：公司名必须具体（个人昵称/自媒体人名不是企业，isCompany=false 直接丢弃），evidence 摘自摘要原文。只输出一个 JSON 对象，格式：{"leads":[{"company":"公司名","evidence":"支撑线索的原文片段(≤80字)","region":"区域或空","url":"来源页或空","signal":"bid|recruit|finance|new|none","isCompany":true,"confidence":0.9}]}。没有线索输出 {"leads":[]}，不要输出任何其他文字。',
+        '你是 B2B 获客线索分析引擎。输入是自主浏览时的网页内容摘要（全量记录、未按 ICP 预过滤，请按 ICP 相关性自行甄别，无关内容直接忽略）。请整理出「有用企业线索」：公司名必须具体（个人昵称/自媒体人名不是企业，isCompany=false 直接丢弃），evidence 摘自摘要原文。只输出一个 JSON 对象，格式：{"leads":[{"company":"公司名","evidence":"支撑线索的原文片段(≤80字)","region":"区域或空","url":"来源页或空","signal":"bid|recruit|finance|new|none","isCompany":true,"confidence":0.9}]}。没有线索输出 {"leads":[]}，不要输出任何其他文字。',
     },
     {
       role: 'user',
@@ -690,7 +694,9 @@ const AI_DIGEST_MAX = 80;
 
 /**
  * 本地 ICP 实时匹配：把页面文本切成句/行，命中 ICP 关键词或企业主体特征的
- * 进入摘要池（去重）。这就是巡航过程中的"实时分析"——零 AI 成本。
+ * 进入摘要池（去重）。
+ * @deprecated V3 起被 reader 全量摘要取代（T-05-060）：collectSnippets 的 ICP 前置过滤
+ * 与"池空则 AI 不跑"是 N2 根因。保留导出仅供基线单测（baseline-snippets.test.ts）对照。
  */
 export function collectSnippets(
   pageText: string,
@@ -870,11 +876,21 @@ export async function b2bCruiseHumanStep(
     let pageNow = url;
     try { pageNow = guest.getURL() || url; } catch { /* destroyed 走下面兜底 */ }
     try {
-      const info = (await guest.executeJavaScript(GUEST_TEXT_SCRIPT)) as { url?: string; text?: string } | null;
-      const text = info?.text || '';
-      if (text) {
-        const added = collectSnippets(text, pageNow, keywords, pool);
-        summary.logs.push(`本页 ICP 匹配摘要 ${added} 条`);
+      // V3 弱关联（T-05-056）：全量分块提取 → digest（无前置 ICP 过滤）→ 全量入页级池
+      const raw = (await guest.executeJavaScript(GUEST_TEXT_SCRIPT_V2)) as import('./b2b/guest-scripts').GuestTextV2 | null;
+      if (raw && Array.isArray(raw.blocks)) {
+        const digest = buildPageDigest({
+          url: pageNow,
+          title: raw.title,
+          headings: raw.headings,
+          blocks: raw.blocks,
+          lists: raw.lists,
+          comments: raw.comments,
+          keywords,
+          siteKey: (() => { try { return new URL(pageNow).hostname.replace(/^www\./, ''); } catch { return undefined; } })(),
+        });
+        const added = addDigestToPool(pool, digest);
+        summary.logs.push(`本页全量摘要 ${added} 段（池 ${pool.size}，关键词命中 ${digest.keywordsHit.length}）`);
       }
     } catch { /* 忽略 */ }
 
@@ -1102,21 +1118,30 @@ export async function b2bCruise(
         }
 
         // 实时分析①：取页面文本 → 本地 ICP 匹配 → 相关摘要入池（零 AI 成本）
-        let pageText = '';
+        // V3 弱关联（T-05-055）：全量分块提取 → digest → 全量入池（不再 ICP 前置过滤）
         try {
-          const info = (await guest.executeJavaScript(GUEST_TEXT_SCRIPT)) as { url?: string; text?: string } | null;
-          pageText = info?.text || '';
-        } catch { /* 忽略 */ }
-        if (pageText) {
-          const added = collectSnippets(pageText, pageNow || pageUrl, keywords, snippetPool);
-          if (added > 0) {
-            emit('analyzing', `ICP 匹配 +${added} 条摘要（池 ${snippetPool.size}）`, (pageIdx - 1) * rounds + r);
+          const raw = (await guest.executeJavaScript(GUEST_TEXT_SCRIPT_V2)) as import('./b2b/guest-scripts').GuestTextV2 | null;
+          if (raw && Array.isArray(raw.blocks)) {
+            const digest = buildPageDigest({
+              url: pageNow || pageUrl,
+              title: raw.title,
+              headings: raw.headings,
+              blocks: raw.blocks,
+              lists: raw.lists,
+              comments: raw.comments,
+              keywords,
+              siteKey: (() => { try { return new URL(pageNow || pageUrl).hostname.replace(/^www\./, ''); } catch { return undefined; } })(),
+            });
+            const added = addDigestToPool(snippetPool, digest);
+            if (added > 0) {
+              emit('analyzing', `全量摘要 +${added} 段（池 ${snippetPool.size}）`, (pageIdx - 1) * rounds + r);
+            }
           }
-        }
+        } catch { /* 忽略 */ }
 
-        // 同源链接候选（本地选页原料）
+        // 同源链接候选（本地选页原料；V2 脚本带上下文）
         try {
-          const links = (await guest.executeJavaScript(GUEST_LINKS_SCRIPT)) as PageLink[] | null;
+          const links = (await guest.executeJavaScript(GUEST_LINKS_SCRIPT_V2)) as PageLink[] | null;
           if (Array.isArray(links)) for (const l of links) if (l?.href) linkSeen.set(l.href, l);
         } catch { /* 忽略 */ }
 
