@@ -16,36 +16,36 @@ import type {
   B2bSite,
   PageDigest,
 } from '../shared/contract';
+import {
+  siteListAll,
+  siteSave,
+  siteRemoveById,
+  siteToggle,
+  siteEnsureDefaults,
+} from './b2b-sites';
 
 const NOT_IMPL = (cap: string) => new Error(`B2B V3「${cap}」尚未实装（见 doc6 任务清单）`);
 
-/* ---------- 网站池（WP-02） ---------- */
+/* ---------- 网站池（WP-02 已实装） ---------- */
 
 export function sitesList(): B2bSite[] {
-  return [];
+  return siteListAll();
 }
 
 export function sitesUpsert(site: B2bSite): B2bSite {
-  if (!site || typeof site.homepage !== 'string' || !(site.homepage.startsWith('http://') || site.homepage.startsWith('https://'))) {
-    throw new Error('站点地址必须以 http:// 或 https:// 开头');
-  }
-  if (!site.name || !site.name.trim()) throw new Error('站点名称不能为空');
-  throw NOT_IMPL('网站池写入（WP-02）');
+  return siteSave(site);
 }
 
 export function sitesRemove(id: string): void {
-  if (!id) throw new Error('缺少站点 id');
-  throw NOT_IMPL('网站池删除（WP-02）');
+  siteRemoveById(id);
 }
 
 export function sitesToggle(id: string, enabled: boolean): B2bSite {
-  if (!id) throw new Error('缺少站点 id');
-  if (typeof enabled !== 'boolean') throw new Error('enabled 必须为布尔值');
-  throw NOT_IMPL('网站池启用切换（WP-02）');
+  return siteToggle(id, enabled);
 }
 
 export function sitesEnsureDefaults(): B2bSite[] {
-  return [];
+  return siteEnsureDefaults();
 }
 
 /* ---------- 浏览日志（WP-03） ---------- */

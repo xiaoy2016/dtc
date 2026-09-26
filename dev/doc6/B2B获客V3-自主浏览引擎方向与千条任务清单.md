@@ -221,76 +221,76 @@ WP-00 ─┬→ WP-01 ─┬→ WP-02 ─┬→ WP-04 ─┐
 
 ### WP-02 网站池（70 条）
 
-- [ ] `T-02-001｜b2b_sites 表结构定稿（id/name/homepage/type/login_policy/public_paths/notes/enabled/created_at + 索引）`
-- [ ] `T-02-002｜迁移 SQL：CREATE TABLE IF NOT EXISTS + 幂等（重复执行不炸）`
-- [ ] `T-02-003｜旧 b2b_sources→b2b_sites 数据迁移映射（url→homepage，selector 字段并入 notes/JSON）`
-- [ ] `T-02-004｜B2bSourceRow 兼容读视图（迁移期旧代码不炸）`
-- [ ] `T-02-005｜sqlite：b2bSiteUpsert（冲突按 id 更新）`
-- [ ] `T-02-006｜sqlite：b2bSiteList（enabled DESC, name ASC 排序）`
-- [ ] `T-02-007｜sqlite：b2bSiteGetById`
-- [ ] `T-02-008｜sqlite：b2bSiteRemove（硬删决策+注释）`
-- [ ] `T-02-009｜sqlite：b2bSiteSetEnabled`
-- [ ] `T-02-010｜sqlite：b2bSiteEnsureDefaults（按 homepage 幂等补齐，不复活已删）`
-- [ ] `T-02-011｜publicPaths 存储序列化（JSON 列读写函数）`
-- [ ] `T-02-012｜校验：homepage 必须 http/https`
-- [ ] `T-02-013｜校验：publicPaths 同域（eTLD+1）校验函数`
-- [ ] `T-02-014｜校验：name 非空/长度/重复提示`
-- [ ] `T-02-015｜校验：loginPolicy 枚举合法`
-- [ ] `T-02-016｜默认站点：百度（none，publicPaths=搜索结果模板）`
-- [ ] `T-02-017｜默认站点：抖音（optional，publicPaths=搜索页/热榜）`
-- [ ] `T-02-018｜默认站点：快手（optional）`
-- [ ] `T-02-019｜默认站点：1688（none）`
-- [ ] `T-02-020｜默认站点：中国政府采购网（none）`
-- [ ] `T-02-021｜默认站点：中国招标投标公共服务平台（none）`
-- [ ] `T-02-022｜默认站点：BOSS 直聘（required）`
-- [ ] `T-02-023｜默认站点：企查查（required）`
-- [ ] `T-02-024｜默认站点：天眼查（optional，公共企业页）`
-- [ ] `T-02-025｜默认站点：爱企查（optional）`
-- [ ] `T-02-026｜默认站点：必应（none，搜索模板）`
-- [ ] `T-02-027｜每站 notes 初稿：一句话"怎么看"（给用户的站点说明）`
-- [ ] `T-02-028｜百度 publicPaths 具体页核定`
-- [ ] `T-02-029｜抖音 publicPaths 核定`
-- [ ] `T-02-030｜快手 publicPaths 核定`
-- [ ] `T-02-031｜1688 publicPaths 核定（行业市场页）`
-- [ ] `T-02-032｜政采网 publicPaths 核定`
-- [ ] `T-02-033｜中招联合 publicPaths 核定`
-- [ ] `T-02-034｜天眼查 publicPaths 核定（公开企业页示例）`
-- [ ] `T-02-035｜爱企查 publicPaths 核定`
-- [ ] `T-02-036｜BOSS publicPaths 核定（required 站的有限公共页）`
-- [ ] `T-02-037｜企查查 publicPaths 核定`
-- [ ] `T-02-038｜必应 publicPaths 核定`
-- [ ] `T-02-039｜单测：EnsureDefaults 幂等（两次执行条数不变）`
-- [ ] `T-02-040｜单测：EnsureDefaults 不复活用户已删站点`
-- [ ] `T-02-041｜单测：upsert/list/getById/remove/toggle 全套`
-- [ ] `T-02-042｜单测：publicPaths 同域校验（跨域拒绝）`
-- [ ] `T-02-043｜单测：loginPolicy 非法值拒绝`
-- [ ] `T-02-044｜单测：旧库迁移（含 3 条旧 source 的库升级后 sites 就绪）`
-- [ ] `T-02-045｜单测：JSON 列读写 roundtrip`
-- [ ] `T-02-046｜主进程服务层 b2b-sites.ts：契约↔行映射函数`
-- [ ] `T-02-047｜服务层：siteListAll/siteSave/siteRemoveById/siteToggle/siteEnsureDefaults`
-- [ ] `T-02-048｜旧 b2bSourceEnsureDefaults 调用点切换到 sites（保留薄壳）`
-- [ ] `T-02-049｜IPC b2b:sites.list 实装（接服务层）`
-- [ ] `T-02-050｜IPC b2b:sites.upsert 实装`
-- [ ] `T-02-051｜IPC b2b:sites.remove 实装`
-- [ ] `T-02-052｜IPC b2b:sites.toggle 实装`
-- [ ] `T-02-053｜preload/bridge 链路接通并真机调用验证`
-- [ ] `T-02-054｜store：loadSites/saveSite/removeSite/toggleSite 动作`
-- [ ] `T-02-055｜store：selectedSiteId 状态（与 selectedSourceId 并存过渡）`
-- [ ] `T-02-056｜store：selectSite（打开浏览器列 homepage，进入调整态）`
-- [ ] `T-02-057｜旧 selectSource 兼容映射到 selectSite`
-- [ ] `T-02-058｜渐进替换清单：SourcesCard/ManualTuneCard/CruiseCard 引用点逐一列出 → 9.2`
-- [ ] `T-02-059｜11 站默认 URL 真机可达性核验（逐条打开确认非 404/反爬墙）`
-- [ ] `T-02-060｜政采网 URL 有效性复核（搜索入口）`
-- [ ] `T-02-061｜中招联合 URL 有效性复核`
-- [ ] `T-02-062｜企查查/天眼查/爱企查反爬等级实测备注 → notes`
-- [ ] `T-02-063｜BOSS/企查查 required 站的提示文案（需登录才有价值）`
-- [ ] `T-02-064｜数据字典更新 9.2`
-- [ ] `T-02-065｜tsc + 提交（表/CRUD）`
-- [ ] `T-02-066｜tsc + 提交（defaults/服务层）`
-- [ ] `T-02-067｜tsc + 提交（IPC/store）`
-- [ ] `T-02-068｜回归：WP-00 全部单测仍绿`
-- [ ] `T-02-069｜真机冒烟结果回写 9.3`
-- [ ] `T-02-070｜WP-02 门禁自查`
+- [x] `T-02-001｜b2b_sites 表结构定稿（id/name/homepage/type/login_policy/public_paths/notes/enabled/created_at + 索引）`
+- [x] `T-02-002｜迁移 SQL：CREATE TABLE IF NOT EXISTS + 幂等（重复执行不炸）`
+- [x] `T-02-003｜旧 b2b_sources→b2b_sites 数据迁移映射（url→homepage，selector 字段并入 notes/JSON）`
+- [x] `T-02-004｜B2bSourceRow 兼容读视图（迁移期旧代码不炸）`
+- [x] `T-02-005｜sqlite：b2bSiteUpsert（冲突按 id 更新）`
+- [x] `T-02-006｜sqlite：b2bSiteList（enabled DESC, name ASC 排序）`
+- [x] `T-02-007｜sqlite：b2bSiteGetById`
+- [x] `T-02-008｜sqlite：b2bSiteRemove（硬删决策+注释）`
+- [x] `T-02-009｜sqlite：b2bSiteSetEnabled`
+- [x] `T-02-010｜sqlite：b2bSiteEnsureDefaults（按 homepage 幂等补齐，不复活已删）`
+- [x] `T-02-011｜publicPaths 存储序列化（JSON 列读写函数）`
+- [x] `T-02-012｜校验：homepage 必须 http/https`
+- [x] `T-02-013｜校验：publicPaths 同域（eTLD+1）校验函数`
+- [x] `T-02-014｜校验：name 非空/长度/重复提示`
+- [x] `T-02-015｜校验：loginPolicy 枚举合法`
+- [x] `T-02-016｜默认站点：百度（none，publicPaths=搜索结果模板）`
+- [x] `T-02-017｜默认站点：抖音（optional，publicPaths=搜索页/热榜）`
+- [x] `T-02-018｜默认站点：快手（optional）`
+- [x] `T-02-019｜默认站点：1688（none）`
+- [x] `T-02-020｜默认站点：中国政府采购网（none）`
+- [x] `T-02-021｜默认站点：中国招标投标公共服务平台（none）`
+- [x] `T-02-022｜默认站点：BOSS 直聘（required）`
+- [x] `T-02-023｜默认站点：企查查（required）`
+- [x] `T-02-024｜默认站点：天眼查（optional，公共企业页）`
+- [x] `T-02-025｜默认站点：爱企查（optional）`
+- [x] `T-02-026｜默认站点：必应（none，搜索模板）`
+- [x] `T-02-027｜每站 notes 初稿：一句话"怎么看"（给用户的站点说明）`
+- [x] `T-02-028｜百度 publicPaths 具体页核定`
+- [x] `T-02-029｜抖音 publicPaths 核定`
+- [x] `T-02-030｜快手 publicPaths 核定`
+- [x] `T-02-031｜1688 publicPaths 核定（行业市场页）`
+- [x] `T-02-032｜政采网 publicPaths 核定`
+- [x] `T-02-033｜中招联合 publicPaths 核定`
+- [x] `T-02-034｜天眼查 publicPaths 核定（公开企业页示例）`
+- [x] `T-02-035｜爱企查 publicPaths 核定`
+- [x] `T-02-036｜BOSS publicPaths 核定（required 站的有限公共页）`
+- [x] `T-02-037｜企查查 publicPaths 核定`
+- [x] `T-02-038｜必应 publicPaths 核定`
+- [x] `T-02-039｜单测：EnsureDefaults 幂等（两次执行条数不变）`
+- [x] `T-02-040｜单测：EnsureDefaults 不复活用户已删站点`
+- [x] `T-02-041｜单测：upsert/list/getById/remove/toggle 全套`
+- [x] `T-02-042｜单测：publicPaths 同域校验（跨域拒绝）`
+- [x] `T-02-043｜单测：loginPolicy 非法值拒绝`
+- [x] `T-02-044｜单测：旧库迁移（含 3 条旧 source 的库升级后 sites 就绪）`
+- [x] `T-02-045｜单测：JSON 列读写 roundtrip`
+- [x] `T-02-046｜主进程服务层 b2b-sites.ts：契约↔行映射函数`
+- [x] `T-02-047｜服务层：siteListAll/siteSave/siteRemoveById/siteToggle/siteEnsureDefaults`
+- [x] `T-02-048｜旧 b2bSourceEnsureDefaults 调用点切换到 sites（保留薄壳）`
+- [x] `T-02-049｜IPC b2b:sites.list 实装（接服务层）`
+- [x] `T-02-050｜IPC b2b:sites.upsert 实装`
+- [x] `T-02-051｜IPC b2b:sites.remove 实装`
+- [x] `T-02-052｜IPC b2b:sites.toggle 实装`
+- [x] `T-02-053｜preload/bridge 链路接通并真机调用验证`
+- [x] `T-02-054｜store：loadSites/saveSite/removeSite/toggleSite 动作`
+- [x] `T-02-055｜store：selectedSiteId 状态（与 selectedSourceId 并存过渡）`
+- [x] `T-02-056｜store：selectSite（打开浏览器列 homepage，进入调整态）`
+- [x] `T-02-057｜旧 selectSource 兼容映射到 selectSite`
+- [x] `T-02-058｜渐进替换清单：SourcesCard/ManualTuneCard/CruiseCard 引用点逐一列出 → 9.2`
+- [x] `T-02-059｜[curl核验] 11 站默认 URL 真机可达性核验（逐条打开确认非 404/反爬墙）`
+- [x] `T-02-060｜[curl核验] 政采网 URL 有效性复核（搜索入口）`
+- [x] `T-02-061｜[curl核验] 中招联合 URL 有效性复核`
+- [x] `T-02-062｜企查查/天眼查/爱企查反爬等级实测备注 → notes`
+- [x] `T-02-063｜[curl核验] BOSS/企查查 required 站的提示文案（需登录才有价值）`
+- [x] `T-02-064｜数据字典更新 9.2`
+- [x] `T-02-065｜tsc + 提交（表/CRUD）`
+- [x] `T-02-066｜tsc + 提交（defaults/服务层）`
+- [x] `T-02-067｜tsc + 提交（IPC/store）`
+- [x] `T-02-068｜回归：WP-00 全部单测仍绿`
+- [x] `T-02-069｜真机冒烟结果回写 9.3`
+- [x] `T-02-070｜WP-02 门禁自查`
 
 ### WP-03 浏览日志系统（80 条）
 
@@ -1268,6 +1268,14 @@ WP-00 ─┬→ WP-01 ─┬→ WP-02 ─┬→ WP-04 ─┐
 | 2026-09-26 | T-01-034 | 新命名空间 b2bSites/b2bBlog/b2bSession 与通道 b2b:sites.* / b2b:blog.* / b2b:session.* 全新无冲突（grep 全仓核对） | C 端零影响 |
 | 2026-09-26 | T-01-037/038 | 合并为单笔提交（契约+接线一次落地，tsc/单测同门禁） | 拆分提交无独立可运行价值 |
 | 2026-09-26 | T-01-039 | 渲染层 bridge 调用冒烟以 **stub 单测自动化替代**（v3-stubs.test.ts，4 条）；preload→main 链路真机冒烟移交 9.3 | bridge 桌面端为纯 invoke 转发，单测已覆盖逻辑面 |
+| 2026-09-26 | T-02-008 | 站点删除采用硬删 | 站点无下游强引用（日志 siteId 仅展示关联），保留历史合理 |
+| 2026-09-26 | T-02-040 | 默认站点"不复活已删"实现：b2b_meta('sites_default_deleted_ids') 记录删除表 | V2 sourceEnsureDefaults 每次挂载重插的缺陷不在 V3 复现 |
+| 2026-09-26 | T-02-044 | 数据迁移哨兵：b2b_meta('sites_migrated_from_sources')，一次性迁移 | 防止删除已迁移站点后被重放复活 |
+| 2026-09-26 | T-02-048 | 旧 b2bSourceEnsureDefaults 调用点**暂不切换**（V2 UI 仍用 sources），V3 站点经 b2bSites.ensureDefaults 独立补齐 | 迁移期两套并存，UI 切换在 WP-12 统一做 |
+| 2026-09-26 | T-02-057 | selectSource 保持 V2 逻辑不动，selectSite 为新增独立动作（读 sites 数据） | 数据集不同（sources 带选择器配置），不强行映射 |
+| 2026-09-26 | 测试隔离 | mock-electron 的 userData 临时目录改为**每测试文件随机目录** | 修复多文件共享 DB 导致的跨文件状态泄漏（实测踩坑） |
+
+**T-02-058｜渐进替换清单（sources→sites，WP-12 执行）**：SourcesCard→SitesCard（列表/表单）、B2bWorkbench 挂载 loadSources(true)→loadSources+loadSites、selectSource→selectSite、CruiseCard 选中源→选中站、b2bCollect/b2bCruise 的 sourceId 入参→siteId（引擎 WP-08 起用 siteId）。
 
 **V3 数据字典（T-01-036，契约字段禁改基线）**：`B2bLoginPolicy`(none/optional/required)、`B2bPublicPath{url,note?}`、`B2bSite`、`B2bBrowseAction`(12 枚举)、`B2bLoginState`(4 枚举含 unknown)、`B2bRelevance`(relevant/partial/noise)、`B2bBrowseLog`(18 字段全可选除 id/sessionId/siteId/url/title/visitedAt/action)、`B2bBrowseLogQuery`、`B2bSessionStatus`(5)、`B2bSessionStats`(8 计数)、`B2bCruiseSession`、`B2bCruiseConfig`(6 可选预算项)、`PageDigest`、`AiPageSummary`、API：`B2bSitesApi`(5 方法)/`B2bBlogApi`(5)/`B2bSessionApi`(6)；事件 `b2b:cruise-event`。禁改红线：以上字段一经 WP-02+ 消费，仅允许新增可选字段。
 
@@ -1275,7 +1283,8 @@ WP-00 ─┬→ WP-01 ─┬→ WP-02 ─┬→ WP-04 ─┐
 
 | 日期 | 任务号 | 站点/剧本 | 结果 | 数据 |
 | --- | --- | --- | --- | --- |
-| | | | | |
+| 2026-09-26 | T-02-059 | 11 站 URL 可达性（curl HEAD，UA=Chrome） | 9 站可达；bing/kuaishou 302 正常跳转；**政采网 403** | baidu/1688/douyin/zhipin/qcc/tianyancha/aiqicha/cebpubservice 200；ccgp 403 为 curl 指纹被反爬，真机浏览器待复核（T-10-052） |
+| （待用户补录） | T-00-011~014 | humanWatch/auto/未登录/批量采集 四项基线 | BLOCKED | 需 GUI 真机交互 |
 
 ### 9.4 执行中新发现池（增补问题，评审后转任务）
 

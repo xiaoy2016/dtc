@@ -283,6 +283,26 @@ function initSchema() {
       created_at       TEXT NOT NULL
     );
 
+    -- B2B V3 网站池（自主浏览引擎的目标站点集合，T-02-001）
+    CREATE TABLE IF NOT EXISTS b2b_sites (
+      id            TEXT PRIMARY KEY,
+      name          TEXT NOT NULL,
+      homepage      TEXT NOT NULL,
+      type          TEXT NOT NULL CHECK (type IN ('bid','recruit','gongshang','b2b','media')),
+      login_policy  TEXT NOT NULL DEFAULT 'optional' CHECK (login_policy IN ('none','optional','required')),
+      public_paths  TEXT NOT NULL DEFAULT '[]',
+      notes         TEXT NOT NULL DEFAULT '',
+      enabled       INTEGER NOT NULL DEFAULT 1,
+      created_at    TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_b2b_sites_enabled ON b2b_sites(enabled);
+
+    -- V3 元数据标记（迁移幂等哨兵/删除记录等内部状态，不存业务数据）
+    CREATE TABLE IF NOT EXISTS b2b_meta (
+      key   TEXT PRIMARY KEY,
+      value TEXT NOT NULL
+    );
+
     CREATE TABLE IF NOT EXISTS b2b_companies (
       id            TEXT PRIMARY KEY,
       icp_id        TEXT NOT NULL DEFAULT '',
@@ -531,6 +551,45 @@ function initSchema() {
     )`);
     d.exec('DROP INDEX IF EXISTS idx_b2b_companies_key');
     d.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_b2b_companies_key ON b2b_companies(dedupe_key)');
+  }
+
+  // V3 数据迁移：b2b_sources（V2 数据源）→ b2b_sites（网站池）。
+  // 一次性：b2b_meta 标记防重放——否则用户删除已迁移站点后会在下次启动被复活（T-02-003/004）。
+  // url→homepage；type→type；V2 选择器配置并入 notes（JSON 段），V2 调整页仍读旧表不受影响。
+  const sitesMigrated = d
+    .prepare(`SELECT value FROM b2b_meta WHERE key = 'sites_migrated_from_sources'`)
+    .get() as { value: string } | undefined;
+  if (!sitesMigrated) {
+    const sourcesTableExists = d
+      .prepare(`SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'b2b_sources'`)
+      .get();
+    const migrateSites = d.transaction(() => {
+      if (sourcesTableExists) {
+        const rows = d
+          .prepare(
+            `SELECT id, name, type, url, list_selector, title_selector, company_selector, region_selector, enabled, created_at
+             FROM b2b_sources`
+          )
+          .all() as Array<{
+          id: string; name: string; type: string; url: string;
+          list_selector: string; title_selector: string; company_selector: string; region_selector: string;
+          enabled: number; created_at: string;
+        }>;
+        const ins = d.prepare(
+          `INSERT OR IGNORE INTO b2b_sites (id, name, homepage, type, login_policy, public_paths, notes, enabled, created_at)
+           VALUES (?, ?, ?, ?, 'optional', '[]', ?, ?, ?)`
+        );
+        for (const r of rows) {
+          const hasSelectors = [r.list_selector, r.title_selector, r.company_selector, r.region_selector].some(Boolean);
+          const note = hasSelectors
+            ? `V2 数据源选择器配置：${JSON.stringify({ list: r.list_selector, title: r.title_selector, company: r.company_selector, region: r.region_selector })}`
+            : '';
+          ins.run(r.id, r.name, r.url, r.type, note, r.enabled, r.created_at);
+        }
+      }
+      d.prepare(`INSERT OR REPLACE INTO b2b_meta (key, value) VALUES ('sites_migrated_from_sources', '1')`).run();
+    });
+    migrateSites();
   }
 
   // 记录 schema 版本：全部迁移均「按列 / 约束存在性探测」执行且幂等，
@@ -2448,6 +2507,110 @@ export function b2bSourceUpsert(row: B2bSourceRow): B2bSourceRow {
 
 export function b2bSourceRemove(id: string): void {
   getDb().prepare('DELETE FROM b2b_sources WHERE id = ?').run(id);
+}
+
+/* ---------- B2B V3 网站池（b2b_sites，T-02-005..011） ---------- */
+
+export interface B2bSiteRow {
+  id: string;
+  name: string;
+  homepage: string;
+  type: B2bSourceRow['type'];
+  loginPolicy: 'none' | 'optional' | 'required';
+  publicPaths: Array<{ url: string; note?: string }>;
+  notes: string;
+  enabled: boolean;
+  createdAt: string;
+}
+
+interface B2bSiteDbRow {
+  id: string;
+  name: string;
+  homepage: string;
+  type: B2bSiteRow['type'];
+  login_policy: B2bSiteRow['loginPolicy'];
+  public_paths: string;
+  notes: string;
+  enabled: number;
+  created_at: string;
+}
+
+function mapSiteRow(r: B2bSiteDbRow): B2bSiteRow {
+  return {
+    id: r.id,
+    name: r.name,
+    homepage: r.homepage,
+    type: r.type,
+    loginPolicy: r.login_policy,
+    publicPaths: safeParse(r.public_paths, []),
+    notes: r.notes,
+    enabled: Boolean(r.enabled),
+    createdAt: r.created_at,
+  };
+}
+
+/** 站点列表（启用优先，名称次序） */
+export function b2bSiteList(): B2bSiteRow[] {
+  const rows = getDb()
+    .prepare('SELECT * FROM b2b_sites ORDER BY enabled DESC, name ASC')
+    .all() as B2bSiteDbRow[];
+  return rows.map(mapSiteRow);
+}
+
+export function b2bSiteGetById(id: string): B2bSiteRow | undefined {
+  const row = getDb().prepare('SELECT * FROM b2b_sites WHERE id = ?').get(id) as B2bSiteDbRow | undefined;
+  return row ? mapSiteRow(row) : undefined;
+}
+
+/** 按 homepage 精确查（ensureDefaults 幂等判据） */
+export function b2bSiteGetByHomepage(homepage: string): B2bSiteRow | undefined {
+  const row = getDb()
+    .prepare('SELECT * FROM b2b_sites WHERE homepage = ?')
+    .get(homepage) as B2bSiteDbRow | undefined;
+  return row ? mapSiteRow(row) : undefined;
+}
+
+export function b2bSiteUpsert(row: B2bSiteRow): B2bSiteRow {
+  getDb()
+    .prepare(
+      `INSERT INTO b2b_sites
+         (id, name, homepage, type, login_policy, public_paths, notes, enabled, created_at)
+       VALUES
+         (@id, @name, @homepage, @type, @loginPolicy, @publicPaths, @notes, @enabled, @createdAt)
+       ON CONFLICT(id) DO UPDATE SET
+         name=@name, homepage=@homepage, type=@type, login_policy=@loginPolicy,
+         public_paths=@publicPaths, notes=@notes, enabled=@enabled`
+    )
+    .run({
+      ...row,
+      publicPaths: JSON.stringify(row.publicPaths),
+      enabled: row.enabled ? 1 : 0,
+    });
+  return row;
+}
+
+/** 硬删决策（T-02-008）：站点无下游引用（日志引用 siteId 仅作展示关联，保留历史合理），直接 DELETE */
+export function b2bSiteRemove(id: string): void {
+  getDb().prepare('DELETE FROM b2b_sites WHERE id = ?').run(id);
+}
+
+export function b2bSiteSetEnabled(id: string, enabled: boolean): B2bSiteRow | undefined {
+  getDb()
+    .prepare('UPDATE b2b_sites SET enabled = ? WHERE id = ?')
+    .run(enabled ? 1 : 0, id);
+  return b2bSiteGetById(id);
+}
+
+/** b2b_meta 读写（迁移哨兵/默认站点删除记录等内部状态） */
+export function b2bMetaGet(key: string): string | undefined {
+  const row = getDb().prepare('SELECT value FROM b2b_meta WHERE key = ?').get(key) as
+    | { value: string }
+    | undefined;
+  return row?.value;
+}
+
+export function b2bMetaSet(key: string, value: string): void {
+  getDb().prepare('INSERT OR REPLACE INTO b2b_meta (key, value) VALUES (?, ?)').run(key, value);
 }
 
 export interface B2bCompanyRow {

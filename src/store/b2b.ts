@@ -150,6 +150,15 @@ interface B2bState {
   sourcesLoaded: boolean;
   /** ② 当前选中的数据源（单选；null = 未选择） */
   selectedSourceId: string | null;
+  /** V3 网站池（WP-02）：站点列表 / 加载态 / 当前选中站点 */
+  sites: B2bSite[];
+  sitesLoadedV3: boolean;
+  selectedSiteId: string | null;
+  loadSites: () => Promise<void>;
+  saveSite: (site: B2bSite) => Promise<void>;
+  removeSite: (id: string) => Promise<void>;
+  toggleSite: (id: string) => Promise<void>;
+  selectSite: (id: string) => void;
   /** ③ 人工调整已显式确认（点过「确认页面」按钮；重选数据源后复位） */
   manualConfirmed: boolean;
   /** ③ 显式确认当前页面（解锁 ④ 自动巡航的唯一途径） */
@@ -201,6 +210,9 @@ export const useB2bStore = create<B2bState>()((set, get) => ({
   sources: [],
   sourcesLoaded: false,
   selectedSourceId: null,
+  sites: [],
+  sitesLoadedV3: false,
+  selectedSiteId: null,
   manualConfirmed: false,
   cruising: false,
   lastSummary: null,
@@ -329,6 +341,77 @@ export const useB2bStore = create<B2bState>()((set, get) => ({
   },
 
   confirmManual: () => set({ manualConfirmed: true }),
+
+  /* ---------- V3 网站池（WP-02）：数据动作，站点 UI 在 WP-12 接入 ---------- */
+
+  loadSites: async () => {
+    try {
+      const sites = await bridge.b2bSites.list();
+      set({ sites, sitesLoadedV3: true });
+    } catch (e) {
+      set({ sitesLoadedV3: true });
+      toast.error((e as Error).message || '网站池加载失败');
+    }
+  },
+
+  saveSite: async (site) => {
+    try {
+      const saved = await bridge.b2bSites.upsert(site);
+      set((s) => ({
+        sites: s.sites.some((x) => x.id === saved.id)
+          ? s.sites.map((x) => (x.id === saved.id ? saved : x))
+          : [...s.sites, saved],
+      }));
+      toast.success('站点已保存');
+    } catch (e) {
+      toast.error((e as Error).message || '站点保存失败');
+    }
+  },
+
+  removeSite: async (id) => {
+    try {
+      await bridge.b2bSites.remove(id);
+      set((s) => ({
+        sites: s.sites.filter((x) => x.id !== id),
+        ...(s.selectedSiteId === id ? { selectedSiteId: null } : {}),
+      }));
+    } catch (e) {
+      toast.error((e as Error).message || '删除失败');
+    }
+  },
+
+  toggleSite: async (id) => {
+    const target = get().sites.find((s) => s.id === id);
+    if (!target) return;
+    const next = !target.enabled;
+    // 乐观更新（与 toggleSource 同模式）
+    set((s) => ({ sites: s.sites.map((x) => (x.id === id ? { ...x, enabled: next } : x)) }));
+    try {
+      const saved = await bridge.b2bSites.toggle(id, next);
+      set((s) => ({ sites: s.sites.map((x) => (x.id === id ? saved : x)) }));
+    } catch (e) {
+      set((s) => ({ sites: s.sites.map((x) => (x.id === id ? { ...x, enabled: target.enabled } : x)) }));
+      toast.error((e as Error).message || '更新失败');
+    }
+  },
+
+  selectSite: (id) => {
+    // 流程顺序铁律沿用：必须先有 ICP 画像
+    if (!get().icp) {
+      toast.info('请先生成 ICP 画像（第 ① 步）');
+      set({ step: 'icp' });
+      return;
+    }
+    if (get().selectedSiteId === id) {
+      set({ step: 'manual' });
+      return;
+    }
+    const site = get().sites.find((s) => s.id === id);
+    if (!site) return;
+    set({ selectedSiteId: id, manualConfirmed: false, step: 'manual' });
+    // 选中即在浏览器列打开站点主页（与 V2 selectSource 同语义，数据源不同）
+    useEmbedBrowser.getState().openUrl(site.homepage, site.name);
+  },
 
   selectSource: (id) => {
     // 流程顺序铁律：必须先有 ICP 画像才能选数据源

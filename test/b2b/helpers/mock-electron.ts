@@ -13,7 +13,9 @@ vi.mock('electron', async () => {
   const fs = await import('node:fs');
   const os = await import('node:os');
 
-  const userDataDir = path.join(os.tmpdir(), 'zhike-v3-test-userdata');
+  // 每个测试文件模块实例独立目录：vitest 多文件共享进程池，若共用同一 DB
+  // 会出现跨文件状态泄漏（WP-02 实测踩坑）。目录名带随机段保证隔离。
+  const userDataDir = path.join(os.tmpdir(), `zhike-v3-test-${Math.random().toString(36).slice(2)}`);
   fs.mkdirSync(userDataDir, { recursive: true });
 
   return {
