@@ -16,6 +16,7 @@
 import { webContents, type WebContents } from 'electron';
 import { getOrCreateContainer, runJs, sleepWaitUrl } from './publish/browser/container';
 import { classifyLogin, LOGIN_PROBE_SCRIPT, type LoginSiteRef, type LoginProbe } from './b2b-login';
+import { summarizePage, summarizeBatch, summarizeSessionOverview } from './b2b/ai-summarizer';
 import { chat } from './llm';
 import { secureRead } from './secure-store';
 import { SECURE_KEY } from '../shared/secure-keys';
@@ -35,6 +36,7 @@ import {
   type B2bSourceRow,
   type B2bCompanyRow,
 } from './sqlite';
+import type { PageDigest } from '../shared/contract';
 import type {
   B2bCollectSummary,
   B2bCompany,
@@ -875,6 +877,7 @@ export async function b2bCruiseHumanStep(
     const pool = new Map<string, { url: string; text: string }>();
     let pageNow = url;
     try { pageNow = guest.getURL() || url; } catch { /* destroyed 走下面兜底 */ }
+    let lastDigest: PageDigest | null = null;
     try {
       // V3 弱关联（T-05-056）：全量分块提取 → digest（无前置 ICP 过滤）→ 全量入页级池
       const raw = (await guest.executeJavaScript(GUEST_TEXT_SCRIPT_V2)) as import('./b2b/guest-scripts').GuestTextV2 | null;
@@ -890,6 +893,7 @@ export async function b2bCruiseHumanStep(
           siteKey: (() => { try { return new URL(pageNow).hostname.replace(/^www\./, ''); } catch { return undefined; } })(),
         });
         const added = addDigestToPool(pool, digest);
+        lastDigest = digest;
         summary.logs.push(`本页全量摘要 ${added} 段（池 ${pool.size}，关键词命中 ${digest.keywordsHit.length}）`);
       }
     } catch { /* 忽略 */ }
@@ -917,6 +921,23 @@ export async function b2bCruiseHumanStep(
         if (apiKey) aiCfg = { provider: input.ai.provider, model: input.ai.model, baseUrl: input.ai.baseUrl, apiKey };
       } catch { /* Key 读取失败按无 AI 处理 */ }
     }
+    // V3 AI 三段式摘要（T-06-048：看到/发现/总结；aiSummaryMode=off 跳过）
+    if (aiCfg && (input.aiSummaryMode ?? 'ai') === 'ai' && lastDigest) {
+      const r = await summarizePage(aiCfg, lastDigest);
+      if (r.summary) {
+        summary.logs.push(
+          `AI 三段式：看到「${r.summary.saw}」发现 ${r.summary.found.length} 条｜${r.summary.summary}（${r.summary.relevance} ${r.summary.relevanceScore}）`
+        );
+        (summary.events ??= []).push({
+          phase: 'ai',
+          level: r.summary.relevance === 'noise' ? 'info' : 'success',
+          message: `本页理解：${r.summary.saw}｜${r.summary.summary}`,
+        });
+      } else if (r.reason) {
+        summary.logs.push(`AI 摘要失败（${r.reason}），以本地 digest 为准`);
+      }
+    }
+
     if (aiCfg && pool.size > 0) {
       emit('analyzing', `AI 整理本页 ${pool.size} 条摘要`);
       const digest = [...pool.values()]
@@ -1042,6 +1063,7 @@ export async function b2bCruise(
     const visited = new Set<string>([url.split('#')[0]]);
     const queue: string[] = [url]; // 第 1 页 = 人工确认页：原地开始，绝不重载
     const snippetPool = new Map<string, { url: string; text: string }>(); // ICP 相关摘要池（实时匹配产出）
+    const sessionDigests: PageDigest[] = []; // V3：每页全量 digest（AI 三段式原料，cap 60）
     const keywords = (icp.keywords || []).filter(Boolean);
     let pageIdx = 0;
     let searchFallbackUsed = false;
@@ -1133,6 +1155,8 @@ export async function b2bCruise(
               siteKey: (() => { try { return new URL(pageNow || pageUrl).hostname.replace(/^www\./, ''); } catch { return undefined; } })(),
             });
             const added = addDigestToPool(snippetPool, digest);
+            sessionDigests.push(digest);
+            if (sessionDigests.length > 60) sessionDigests.shift();
             if (added > 0) {
               emit('analyzing', `全量摘要 +${added} 段（池 ${snippetPool.size}）`, (pageIdx - 1) * rounds + r);
             }
@@ -1197,6 +1221,39 @@ export async function b2bCruise(
           if (enqueued >= 3) break;
         }
         if (enqueued === 0) summary.logs.push('没有新的同源页面可继续，巡航结束');
+      }
+    }
+
+    // V3 AI 三段式批量摘要（T-06-043）：每页 saw/found/summary + 会话总览（先于线索提炼）
+    if (aiCfg && (input.aiSummaryMode ?? 'ai') === 'ai' && sessionDigests.length > 0 && !cruiseAbort) {
+      emit('analyzing', `AI 三段式摘要 ${sessionDigests.length} 页`, totalUnits);
+      const batch = await summarizeBatch(aiCfg, sessionDigests);
+      const ok = batch.results.filter((r) => r.summary);
+      if (ok.length > 0) {
+        const rel = { relevant: 0, partial: 0, noise: 0 };
+        for (const r of ok) rel[r.summary!.relevance] += 1;
+        summary.logs.push(
+          `AI 三段式：${ok.length}/${sessionDigests.length} 页完成（relevant ${rel.relevant} / partial ${rel.partial} / noise ${rel.noise}）${batch.degraded ? `｜批量失败已降级逐页（${batch.reason}）` : ''}`
+        );
+        (summary.events ??= []).push({
+          phase: 'ai',
+          level: 'success',
+          message: `AI 已看 ${ok.length} 页：relevant ${rel.relevant}、partial ${rel.partial}、noise ${rel.noise}`,
+        });
+        // 会话总览（R7：看到/发现/总结 的会话级归拢）
+        const overview = await summarizeSessionOverview(aiCfg, ok.map((r) => r.summary!));
+        if (overview) {
+          summary.logs.push(`会话总览：${overview.saw}｜${overview.summary}`);
+          (summary.events ??= []).push({ phase: 'ai', level: 'info', message: `总览：${overview.summary}` });
+        }
+      } else {
+        summary.logs.push(`AI 三段式全部失败（${batch.reason ?? 'unknown'}），以本地 digest 为准`);
+        (summary.events ??= []).push({
+          phase: 'ai',
+          level: 'error',
+          message: `AI 摘要失败（${batch.reason ?? 'unknown'}）`,
+          action: { type: 'retry', label: '重试巡航' },
+        });
       }
     }
 

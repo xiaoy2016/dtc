@@ -362,6 +362,8 @@ export interface B2bCruiseInput {
   mode?: B2bCruiseMode;
   /** AI 配置（缺省或未配 Key 时回落 DOM 选择器提取） */
   ai?: B2bCruiseAiConfig;
+  /** V3 AI 摘要模式（R7 三段式）：off=不摘要 / local=仅本地 digest / ai=AI 三段式（默认 ai，有 ai 配置时） */
+  aiSummaryMode?: 'off' | 'local' | 'ai';
 }
 
 /** B2B 流水线桥接 API（六步：画像→采集→清洗→信号→评分→入表） */
