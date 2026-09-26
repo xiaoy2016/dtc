@@ -21,9 +21,11 @@ import { bridge } from '@/lib/bridge';
 import EmbedBrowser from '@/components/mining/parts/EmbedBrowser';
 import PipelineStepBar from './PipelineStepBar';
 import IcpCard from './IcpCard';
+import SitesCard from './SitesCard';
 import SourcesCard from './SourcesCard';
 import ManualTuneCard from './ManualTuneCard';
 import CruiseCard from './CruiseCard';
+import BrowseLogPanel from './BrowseLogPanel';
 import CompaniesCard from './CompaniesCard';
 
 export default function B2bWorkbench() {
@@ -38,17 +40,27 @@ export default function B2bWorkbench() {
   const toggleBrowser = useEmbedBrowser((s) => s.toggleBrowser);
   const pageUrl = useEmbedBrowser((s) => s.pageUrl);
 
-  // 模块挂载即加载持久化数据：画像 + 数据源（首次自动补预置源）+ 线索池。
-  // 缺了这步 store 永远是空的——列表无预置源（只能自定义）、ICP 显示未生成
+  // 模块挂载即加载持久化数据：画像 + 数据源（V2 兼容）+ 网站池 + 线索池；
+  // 并订阅引擎事件流（b2b:cruise-event → store.cruiseEvents）
   useEffect(() => {
     const s = useB2bStore.getState();
     void s.loadIcp();
     void s.loadSources(true);
+    void s.loadSites();
     void s.loadCompanies();
+    void s.loadLogs();
+    const off = bridge.on('b2b:cruise-event', (payload) => {
+      const ev = payload as import('../../../electron/shared/contract').B2bCruiseEvent;
+      useB2bStore.getState().pushCruiseEvent(ev);
+    });
+    return () => {
+      off();
+    };
   }, []);
 
   // 顺序铁律：当前步完成后「下一步」才可点
-  const flags = computeB2bStepFlags({ icp, selectedSourceId, manualConfirmed, lastSummary, companies }, pageUrl);
+  const sitesLoadedV3 = useB2bStore((s) => s.sitesLoadedV3);
+  const flags = computeB2bStepFlags({ icp, selectedSourceId, manualConfirmed, lastSummary, companies, sitesLoadedV3 }, pageUrl);
   const canAdvance = flags[step];
 
   // 防呆：当前步被锁定（前置状态缺失，如被清空）时回落到首个未完成步
@@ -91,10 +103,13 @@ export default function B2bWorkbench() {
 
         {/* 当前步骤页面 */}
         {step === 'icp' && <IcpCard />}
+        {step === 'sites' && <SitesCard />}
+        {step === 'cruise' && <CruiseCard />}
+        {step === 'logs' && <BrowseLogPanel />}
+        {step === 'companies' && <CompaniesCard />}
+        {/* V2 兼容路由（步骤条不再展示，直达链接仍可用） */}
         {step === 'sources' && <SourcesCard />}
         {step === 'manual' && <ManualTuneCard />}
-        {step === 'cruise' && <CruiseCard />}
-        {step === 'companies' && <CompaniesCard />}
 
         {/* 底部翻页导航：上一步 / 当前步说明 / 下一步 */}
         <div className="flex items-center gap-2 bg-white border border-slate-200 rounded-xl px-3 py-2 shadow-sm">

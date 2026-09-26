@@ -17,6 +17,7 @@ import type {
   B2bCollectSummary,
   B2bCompany,
   B2bCruiseConfig,
+  B2bCruiseEvent,
   B2bCruiseSession,
   B2bIcpProfile,
   B2bLoginPolicy,
@@ -53,7 +54,7 @@ export type {
 
 /* ---------- 流水线步骤（步骤条 / 页面切换 / 卡片徽章的唯一来源） ---------- */
 
-export type B2bStepKey = 'icp' | 'sources' | 'manual' | 'cruise' | 'companies';
+export type B2bStepKey = 'icp' | 'sites' | 'cruise' | 'logs' | 'companies' | 'sources' | 'manual';
 
 export interface B2bStep {
   key: B2bStepKey;
@@ -62,33 +63,37 @@ export interface B2bStep {
   desc: string;
 }
 
+/** V3 步骤条（T-12-001/002）：①画像 ②网站池 ③巡航 ④浏览日志 ⑤线索池；
+ *  sources/manual 为 V2 兼容键（步骤条不再展示，组件保留） */
 export const B2B_STEPS: B2bStep[] = [
   { key: 'icp', badge: '①', label: '画像', desc: 'AI 生成理想客户画像（ICP）' },
-  { key: 'sources', badge: '②', label: '数据源', desc: '选择一个数据源（选中即在右侧浏览器列打开）' },
-  { key: 'manual', badge: '③', label: '人工调整', desc: '在右侧浏览器列调整到目标页面（如抖音视频评论区）' },
-  { key: 'cruise', badge: '④', label: '自动巡航', desc: '对当前页拟人滚动 → 逐轮提取 → 清洗去重 → 评分入库' },
-  { key: 'companies', badge: '⑤', label: '线索池', desc: '评分排序 → 入表 CRM → 跟进' },
+  { key: 'sites', badge: '②', label: '网站池', desc: '管理自主浏览的目标站点（登录策略与免登录页面）' },
+  { key: 'cruise', badge: '③', label: '巡航', desc: '自主浏览引擎：代替你在网站池里慢慢看，登录墙自动换站' },
+  { key: 'logs', badge: '④', label: '浏览日志', desc: '引擎看了什么全程留痕：摘要/相关性/反馈，可回看导出' },
+  { key: 'companies', badge: '⑤', label: '线索池', desc: '相关性过滤 → 评分排序 → 入表 CRM → 跟进' },
 ];
 
-/** 流水线各步完成态（步骤条解锁 / 底部翻页共用判定） */
+/** 流水线各步完成态（V3：引擎自带柔性路由，不再强制人工确认） */
 export function computeB2bStepFlags(
   b2b: {
     icp: B2bIcpProfile | null;
     selectedSourceId: string | null;
-    /** ③ 人工调整是否已显式确认（决定 ④ 是否解锁） */
     manualConfirmed: boolean;
     lastSummary: B2bCollectSummary | null;
     companies: B2bCompany[];
+    sitesLoadedV3: boolean;
   },
   pageUrl: string | null
 ): Record<B2bStepKey, boolean> {
   return {
     icp: Boolean(b2b.icp),
-    sources: Boolean(b2b.selectedSourceId),
-    // ③ 完成 = 用户显式点过「确认页面」，仅页面存在不算（否则页面一加载就能跳步）
-    manual: Boolean(b2b.manualConfirmed && pageUrl && (pageUrl.startsWith('https://') || pageUrl.startsWith('http://'))),
-    cruise: Boolean(b2b.lastSummary),
+    sites: Boolean(b2b.sitesLoadedV3),
+    cruise: Boolean(b2b.sitesLoadedV3),
+    logs: true,
     companies: b2b.companies.length > 0,
+    // V2 兼容键（步骤条不展示）
+    sources: Boolean(b2b.selectedSourceId),
+    manual: Boolean(b2b.manualConfirmed && pageUrl && (pageUrl.startsWith('https://') || pageUrl.startsWith('http://'))),
   };
 }
 
@@ -213,6 +218,15 @@ interface B2bState {
   /** V3 弱关联（T-07-030）：partial 低置信线索显示开关 */
   includePartial: boolean;
   setIncludePartial: (v: boolean) => void;
+  /** V3 巡航会话（WP-12 T-12-044）：引擎控制台状态与事件流 */
+  sessionInfo: B2bCruiseSession | null;
+  cruiseEvents: B2bCruiseEvent[];
+  sessionBusy: boolean;
+  startSession: (config?: Partial<B2bCruiseConfig>) => Promise<void>;
+  pauseSession: () => Promise<void>;
+  resumeSession: () => Promise<void>;
+  stopSession: () => Promise<void>;
+  pushCruiseEvent: (ev: B2bCruiseEvent) => void;
 }
 
 export const useB2bStore = create<B2bState>()((set, get) => ({
@@ -243,6 +257,9 @@ export const useB2bStore = create<B2bState>()((set, get) => ({
   minScore: 3,
   pushing: false,
   includePartial: false,
+  sessionInfo: null,
+  cruiseEvents: [],
+  sessionBusy: false,
 
   loadIcp: async () => {
     try {
@@ -481,6 +498,81 @@ export const useB2bStore = create<B2bState>()((set, get) => ({
       await get().loadLogs();
     } catch (e) {
       toast.error((e as Error).message || '清理失败');
+    }
+  },
+
+  /* ---------- V3 巡航会话（WP-12）：控制台动作 + 事件流 ---------- */
+
+  startSession: async (config) => {
+    if (get().sessionBusy) return;
+    const embed = useEmbedBrowser.getState();
+    const st = useSettingsStore.getState().settings;
+    set({ sessionBusy: true, cruiseEvents: [] });
+    try {
+      const full: B2bCruiseConfig = {
+        perSitePages: 5,
+        perSiteMinutes: 8,
+        globalMinutes: 30,
+        allowSearchFill: true,
+        aiSummaryMode: st.apiKeyConfigured ? 'ai' : 'local',
+        searchKeywordsPerSite: 3,
+        ...config,
+      };
+      const info = await bridge.b2bSession.start({
+        config: full,
+        ...(embed.webContentsId ? { webContentsId: embed.webContentsId } : {}),
+        ...(st.apiKeyConfigured && st.model
+          ? { ai: { provider: st.provider, model: st.model, baseUrl: st.baseUrl || undefined } }
+          : {}),
+      });
+      set({ sessionInfo: info });
+    } catch (e) {
+      toast.error((e as Error).message || '巡航启动失败');
+    } finally {
+      set({ sessionBusy: false });
+    }
+  },
+
+  pauseSession: async () => {
+    try {
+      const info = await bridge.b2bSession.pause();
+      set({ sessionInfo: info });
+    } catch (e) {
+      toast.error((e as Error).message || '暂停失败');
+    }
+  },
+
+  resumeSession: async () => {
+    try {
+      const info = await bridge.b2bSession.resume();
+      set({ sessionInfo: info });
+    } catch (e) {
+      toast.error((e as Error).message || '恢复失败');
+    }
+  },
+
+  stopSession: async () => {
+    try {
+      const info = await bridge.b2bSession.stop();
+      set({ sessionInfo: info });
+      await get().loadCompanies();
+      await get().loadLogs();
+    } catch (e) {
+      toast.error((e as Error).message || '停止失败');
+    }
+  },
+
+  pushCruiseEvent: (ev) => {
+    // 事件流保留最近 100 条；done 事件触发数据刷新（线索池/日志）
+    set((s) => ({ cruiseEvents: [ev, ...s.cruiseEvents].slice(0, 100) }));
+    if (ev.phase === 'done') {
+      set((s) => (s.sessionInfo ? { sessionInfo: { ...s.sessionInfo, status: s.sessionInfo.status } } : {}));
+      void get().loadCompanies();
+      void get().loadLogs();
+    }
+    if (ev.phase === 'done' && typeof ev.message === 'string' && ev.message.includes('巡航开始')) {
+      // 开始事件：刷新会话快照
+      void bridge.b2bSession.status().then((info) => { if (info) set({ sessionInfo: info }); });
     }
   },
 

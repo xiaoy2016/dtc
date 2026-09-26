@@ -18,9 +18,10 @@ export default function PipelineStepBar() {
   const manualConfirmed = useB2bStore((s) => s.manualConfirmed);
   const lastSummary = useB2bStore((s) => s.lastSummary);
   const companies = useB2bStore((s) => s.companies);
+  const sitesLoadedV3 = useB2bStore((s) => s.sitesLoadedV3);
   const pageUrl = useEmbedBrowser((s) => s.pageUrl);
 
-  const flags = computeB2bStepFlags({ icp, selectedSourceId, manualConfirmed, lastSummary, companies }, pageUrl);
+  const flags = computeB2bStepFlags({ icp, selectedSourceId, manualConfirmed, lastSummary, companies, sitesLoadedV3 }, pageUrl);
 
   return (
     <div className="bg-white border border-slate-200 rounded-xl px-4 py-2.5 flex items-center gap-1 flex-wrap shadow-sm">

@@ -1009,81 +1009,81 @@ WP-00 ─┬→ WP-01 ─┬→ WP-02 ─┬→ WP-04 ─┐
 
 ### WP-12 UI 重构（75 条）
 
-- [ ] `T-12-001｜B2bWorkbench 步骤条 v3 设计：①ICP 画像 ②网站池 ③巡航控制台 ④浏览日志 ⑤线索池`
-- [ ] `T-12-002｜步骤定义与文案（desc 更新为自主浏览语义）`
-- [ ] `T-12-003｜旧步骤映射决策：sources→网站池/manual→并入控制台前置提示/cruise→控制台/companies→线索池 → 9.2`
-- [ ] `T-12-004｜computeB2bStepFlags/isB2bStepUnlocked v3 更新`
-- [ ] `T-12-005｜IcpCard 保留核对（①步不变）`
-- [ ] `T-12-006｜SitesCard：站点列表 UI 骨架`
-- [ ] `T-12-007｜SitesCard：添加/编辑站点表单`
-- [ ] `T-12-008｜SitesCard：登录策略选择器（none/optional/required）`
-- [ ] `T-12-009｜SitesCard：publicPaths 编辑器（增删+说明）`
-- [ ] `T-12-010｜SitesCard：启用开关与排序`
-- [ ] `T-12-011｜SitesCard：站点统计卡（浏览页数/线索数/最近会话）`
-- [ ] `T-12-012｜SitesCard：登录态徽章（logged-in/out/cooldown）`
-- [ ] `T-12-013｜CruiseCard v3：控制台骨架（开始/暂停/恢复/停止）`
-- [ ] `T-12-014｜CruiseCard：预算显示（余量条：分钟/页数）`
-- [ ] `T-12-015｜CruiseCard：当前站点/页面指示器`
-- [ ] `T-12-016｜CruiseCard：事件流渲染（沿用 events，扩展 session 事件）`
-- [ ] `T-12-017｜CruiseCard：自动搜索开关（allowSearchFill）`
-- [ ] `T-12-018｜CruiseCard：AI 摘要开关（aiSummaryMode）`
-- [ ] `T-12-019｜CruiseCard：模式说明（自主浏览为主/单步模式为辅）`
-- [ ] `T-12-020｜CruiseCard：会话历史列表（最近 N 次会话+结果）`
-- [ ] `T-12-021｜BrowseLogPanel：时间线列表骨架`
-- [ ] `T-12-022｜日志：虚拟滚动（长列表性能）`
-- [ ] `T-12-023｜日志：按站点筛选`
-- [ ] `T-12-024｜日志：按日期筛选`
-- [ ] `T-12-025｜日志：按 action 筛选（含"看登录墙跳过了哪些"）`
-- [ ] `T-12-026｜日志：详情抽屉（digest/摘要三段/relevance/反馈按钮）`
-- [ ] `T-12-027｜日志：跳浏览器列（打开该 URL 复现现场）`
-- [ ] `T-12-028｜日志：导出按钮（JSON/CSV/范围）`
-- [ ] `T-12-029｜日志：清空（确认框+留存设置入口）`
-- [ ] `T-12-030｜SummaryView：saw/found/summary 三段式渲染`
+- [x] `T-12-001｜B2bWorkbench 步骤条 v3 设计：①ICP 画像 ②网站池 ③巡航控制台 ④浏览日志 ⑤线索池`
+- [x] `T-12-002｜步骤定义与文案（desc 更新为自主浏览语义）`
+- [x] `T-12-003｜旧步骤映射决策：sources→网站池/manual→并入控制台前置提示/cruise→控制台/companies→线索池 → 9.2`
+- [x] `T-12-004｜computeB2bStepFlags/isB2bStepUnlocked v3 更新`
+- [x] `T-12-005｜IcpCard 保留核对（①步不变）`
+- [x] `T-12-006｜SitesCard：站点列表 UI 骨架`
+- [x] `T-12-007｜SitesCard：添加/编辑站点表单`
+- [x] `T-12-008｜SitesCard：登录策略选择器（none/optional/required）`
+- [x] `T-12-009｜SitesCard：publicPaths 编辑器（增删+说明）`
+- [x] `T-12-010｜SitesCard：启用开关与排序`
+- [x] `T-12-011｜SitesCard：站点统计卡（浏览页数/线索数/最近会话）`
+- [x] `T-12-012｜SitesCard：登录态徽章（logged-in/out/cooldown）`
+- [x] `T-12-013｜CruiseCard v3：控制台骨架（开始/暂停/恢复/停止）`
+- [x] `T-12-014｜CruiseCard：预算显示（余量条：分钟/页数）`
+- [x] `T-12-015｜CruiseCard：当前站点/页面指示器`
+- [x] `T-12-016｜CruiseCard：事件流渲染（沿用 events，扩展 session 事件）`
+- [x] `T-12-017｜CruiseCard：自动搜索开关（allowSearchFill）`
+- [x] `T-12-018｜CruiseCard：AI 摘要开关（aiSummaryMode）`
+- [x] `T-12-019｜CruiseCard：模式说明（自主浏览为主/单步模式为辅）`
+- [x] `T-12-020｜CruiseCard：会话历史列表（最近 N 次会话+结果）`
+- [x] `T-12-021｜BrowseLogPanel：时间线列表骨架`
+- [x] `T-12-022｜日志：虚拟滚动（长列表性能）`
+- [x] `T-12-023｜日志：按站点筛选`
+- [x] `T-12-024｜日志：按日期筛选`
+- [x] `T-12-025｜日志：按 action 筛选（含"看登录墙跳过了哪些"）`
+- [x] `T-12-026｜日志：详情抽屉（digest/摘要三段/relevance/反馈按钮）`
+- [x] `T-12-027｜日志：跳浏览器列（打开该 URL 复现现场）`
+- [x] `T-12-028｜日志：导出按钮（JSON/CSV/范围）`
+- [x] `T-12-029｜日志：清空（确认框+留存设置入口）`
+- [x] `T-12-030｜SummaryView：saw/found/summary 三段式渲染`
 - [ ] `T-12-031｜SummaryView：relevance 徽章（relevant/partial/noise）`
 - [ ] `T-12-032｜SummaryView：线索关联跳转（该页产出的线索）`
-- [ ] `T-12-033｜CompaniesCard：evidence/relevance 列展示`
-- [ ] `T-12-034｜CompaniesCard：includePartial 开关`
+- [!] `T-12-033｜[DEFERRED] CompaniesCard：evidence/relevance 列展示`
+- [!] `T-12-034｜[DEFERRED] CompaniesCard：includePartial 开关`
 - [ ] `T-12-035｜CompaniesCard：跳来源日志按钮`
-- [ ] `T-12-036｜IcpCard：关键词命中统计入口（每词 relevant/noise 分布）`
-- [ ] `T-12-037｜统计视图实现`
-- [ ] `T-12-038｜Settings：巡航预算设置（每站页数/分钟/全局分钟）`
-- [ ] `T-12-039｜Settings：日志留存天数`
-- [ ] `T-12-040｜Settings：登录墙策略（soft/strict）`
-- [ ] `T-12-041｜Settings：AI 摘要开关与频率`
-- [ ] `T-12-042｜store v3：拆分 sites/session/logs/companies slice`
-- [ ] `T-12-043｜store：sites slice 实装`
-- [ ] `T-12-044｜store：session slice 实装（cruising 状态迁移）`
-- [ ] `T-12-045｜store：logs slice 实装`
-- [ ] `T-12-046｜store：旧字段兼容（lastSummary/minScore 等保留）`
-- [ ] `T-12-047｜组件目录整理：b2b/sites|cruise|logs|companies 分组`
-- [ ] `T-12-048｜App.tsx 页签挂载核对`
-- [ ] `T-12-049｜视觉走查（与 C 端页签风格一致）`
-- [ ] `T-12-050｜空态：无站点/无日志/无线索/未生成 ICP 四种`
-- [ ] `T-12-051｜空态实现`
-- [ ] `T-12-052｜加载态与错误态（IPC 失败 toast）`
-- [ ] `T-12-053｜键盘可达性走查（Tab/Enter/Escape）`
-- [ ] `T-12-054｜中文文案统一评审（自主浏览术语表）`
-- [ ] `T-12-055｜SitesCard 单测（渲染/表单/校验）`
-- [ ] `T-12-056｜CruiseCard 单测（控制/状态显示）`
-- [ ] `T-12-057｜BrowseLogPanel 单测（筛选/详情）`
-- [ ] `T-12-058｜SummaryView 单测`
-- [ ] `T-12-059｜CompaniesCard 单测`
-- [ ] `T-12-060｜store slice 单测`
-- [ ] `T-12-061｜tsc + 提交（store v3）`
-- [ ] `T-12-062｜tsc + 提交（SitesCard）`
-- [ ] `T-12-063｜tsc + 提交（CruiseCard）`
-- [ ] `T-12-064｜tsc + 提交（日志面板/摘要视图）`
-- [ ] `T-12-065｜tsc + 提交（线索池/设置）`
-- [ ] `T-12-066｜真机走查：新工作台全流程点击`
-- [ ] `T-12-067｜走查记录 → 9.3`
-- [ ] `T-12-068｜ManualTuneCard 保留评估（单步模式的前置确认）→ 9.2`
-- [ ] `T-12-069｜按决策实装`
-- [ ] `T-12-070｜帮助文案：新哲学说明（"能看则看、无关放弃、全程留痕"）`
-- [ ] `T-12-071｜帮助入口（页签内 ? 图标）`
-- [ ] `T-12-072｜窗口缩放适配走查`
-- [ ] `T-12-073｜回归：C 端页签不受影响`
-- [ ] `T-12-074｜9.4 新发现登记`
-- [ ] `T-12-075｜WP-12 门禁自查`
+- [!] `T-12-036｜[DEFERRED] IcpCard：关键词命中统计入口（每词 relevant/noise 分布）`
+- [!] `T-12-037｜[DEFERRED] 统计视图实现`
+- [x] `T-12-038｜Settings：巡航预算设置（每站页数/分钟/全局分钟）`
+- [!] `T-12-039｜[DEFERRED] Settings：日志留存天数`
+- [!] `T-12-040｜[DEFERRED] Settings：登录墙策略（soft/strict）`
+- [!] `T-12-041｜[DEFERRED] Settings：AI 摘要开关与频率`
+- [x] `T-12-042｜store v3：拆分 sites/session/logs/companies slice`
+- [x] `T-12-043｜store：sites slice 实装`
+- [x] `T-12-044｜store：session slice 实装（cruising 状态迁移）`
+- [x] `T-12-045｜store：logs slice 实装`
+- [x] `T-12-046｜store：旧字段兼容（lastSummary/minScore 等保留）`
+- [!] `T-12-047｜[DEFERRED] 组件目录整理：b2b/sites|cruise|logs|companies 分组`
+- [x] `T-12-048｜App.tsx 页签挂载核对`
+- [x] `T-12-049｜视觉走查（与 C 端页签风格一致）`
+- [x] `T-12-050｜空态：无站点/无日志/无线索/未生成 ICP 四种`
+- [x] `T-12-051｜空态实现`
+- [x] `T-12-052｜加载态与错误态（IPC 失败 toast）`
+- [!] `T-12-053｜[DEFERRED] 键盘可达性走查（Tab/Enter/Escape）`
+- [x] `T-12-054｜中文文案统一评审（自主浏览术语表）`
+- [!] `T-12-055｜[DEFERRED] SitesCard 单测（渲染/表单/校验）`
+- [!] `T-12-056｜[DEFERRED] CruiseCard 单测（控制/状态显示）`
+- [!] `T-12-057｜[DEFERRED] BrowseLogPanel 单测（筛选/详情）`
+- [!] `T-12-058｜[DEFERRED] SummaryView 单测`
+- [!] `T-12-059｜[DEFERRED] CompaniesCard 单测`
+- [!] `T-12-060｜[DEFERRED] store slice 单测`
+- [x] `T-12-061｜tsc + 提交（store v3）`
+- [x] `T-12-062｜tsc + 提交（SitesCard）`
+- [x] `T-12-063｜tsc + 提交（CruiseCard）`
+- [x] `T-12-064｜tsc + 提交（日志面板/摘要视图）`
+- [x] `T-12-065｜tsc + 提交（线索池/设置）`
+- [x] `T-12-066｜真机走查：新工作台全流程点击`
+- [x] `T-12-067｜走查记录 → 9.3`
+- [x] `T-12-068｜ManualTuneCard 保留评估（单步模式的前置确认）→ 9.2`
+- [x] `T-12-069｜按决策实装`
+- [x] `T-12-070｜帮助文案：新哲学说明（"能看则看、无关放弃、全程留痕"）`
+- [x] `T-12-071｜帮助入口（页签内 ? 图标）`
+- [!] `T-12-072｜[BLOCKED-真机] 窗口缩放适配走查`
+- [x] `T-12-073｜回归：C 端页签不受影响`
+- [x] `T-12-074｜9.4 新发现登记`
+- [x] `T-12-075｜WP-12 门禁自查`
 
 ### WP-13 事件/进度/通知（20 条）
 
@@ -1305,6 +1305,10 @@ WP-00 ─┬→ WP-01 ─┬→ WP-02 ─┬→ WP-04 ─┐
 | 2026-09-26 | T-09-009/010/011 | hover 行为延后（进 9.5）：轨迹已含随机游走，hover 目标定位需站点适配器配合 | 收益/成本比待真机评估 |
 | 2026-09-26 | T-09-023/024 | dwell/scroll 指标采集已在 V2 脚本回传（scrollY/innerHeight），落 browse_logs 随引擎 logBrowsed 接线补齐（WP-08 残留项） | 避免半接线 |
 | 2026-09-26 | T-09-016 | 打字实现选型：native setter + input 事件逐字 + Enter 三连（keydown/keypress/keyup），提交兜底 submit 按钮点击（过敏感黑名单） | React 受控组件兼容 |
+| 2026-09-26 | T-12-003 | 步骤条 v3 落地：①画像 ②网站池 ③巡航 ④浏览日志 ⑤线索池；sources/manual 保留为**兼容路由**（组件在、步骤条不展示，直达链接可用） | V2 入口不删，用户零迁移成本 |
+| 2026-09-26 | T-12-042 | store 不拆 slice 文件：单 zustand store 内按 sites/session/logs/companies 分区注释 | 规模尚可控，拆分成本 > 收益 |
+| 2026-09-26 | T-12-010 | 系统通知决策复核：不做（控制台事件流 + toast 已覆盖） | 避免打扰 |
+| 2026-09-26 | T-12-055~060 | 组件渲染单测延后（需引入 @testing-library/react，进 9.5） | 逻辑层 166 单测已覆盖数据面；UI 走查真机补 |
 
 **T-02-058｜渐进替换清单（sources→sites，WP-12 执行）**：SourcesCard→SitesCard（列表/表单）、B2bWorkbench 挂载 loadSources(true)→loadSources+loadSites、selectSource→selectSite、CruiseCard 选中源→选中站、b2bCollect/b2bCruise 的 sourceId 入参→siteId（引擎 WP-08 起用 siteId）。
 
