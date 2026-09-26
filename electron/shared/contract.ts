@@ -304,6 +304,11 @@ export interface B2bCompany {
   scale: string;
   /** 信号 key：bid 发标 / recruit 招聘 / finance 融资 / new 新设立 */
   signals: string[];
+  /** V3 弱关联标签（T-07-026）：partial 低置信默认隐藏（线索池 includePartial 开启可见） */
+  relevance?: 'relevant' | 'partial' | 'noise';
+  relevanceScore?: number;
+  /** 来源浏览日志 id */
+  logId?: string;
   /** ICP 匹配 1-10 分 */
   score: number;
   status: 'New' | 'Imported' | 'Ignored';
@@ -396,8 +401,8 @@ export interface B2bApi {
   cruiseHumanStep(input: B2bCruiseInput): Promise<B2bCollectSummary>;
   /** 请求中止当前自动巡航批次（轮次间即时生效） */
   cruiseStop(): Promise<boolean>;
-  /** 企业线索池（评分倒序） */
-  companyList(query?: { minScore?: number }): Promise<B2bCompany[]>;
+  /** 企业线索池（评分倒序；includePartial=true 时显示低置信线索） */
+  companyList(query?: { minScore?: number; includePartial?: boolean }): Promise<B2bCompany[]>;
   /** 忽略线索 */
   companyIgnore(id: string): Promise<void>;
   /** ⑥ 整理入表：达到阈值的企业写入 CRM（leads）并生成跟进任务 */
@@ -591,6 +596,8 @@ export interface B2bBlogApi {
   exportLogs(opts: { format: 'json' | 'csv'; sessionId?: string; siteId?: string }): Promise<{ path: string }>;
   purge(retentionDays: number): Promise<{ removed: number }>;
   stats(query?: { siteId?: string }): Promise<{ actionCounts: Record<string, number>; total: number }>;
+  /** 用户反馈：该页内容相关（up）/不相关（down），驱动 ICP 调优（T-07-009/010） */
+  feedback(id: string, feedback: 'up' | 'down' | null): Promise<void>;
 }
 
 /** 巡航会话 API（引擎控制台数据源；WP-08 实装引擎，本契约先行） */

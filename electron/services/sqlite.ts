@@ -367,7 +367,7 @@ function initSchema() {
       icp_id        TEXT NOT NULL DEFAULT '',
       name          TEXT NOT NULL,
       dedupe_key    TEXT NOT NULL,
-      source        TEXT NOT NULL CHECK (source IN ('bid','recruit','gongshang','b2b')),
+      source        TEXT NOT NULL CHECK (source IN ('bid','recruit','gongshang','b2b','media')),
       source_url    TEXT NOT NULL DEFAULT '',
       website       TEXT NOT NULL DEFAULT '',
       region        TEXT NOT NULL DEFAULT '',
@@ -376,7 +376,10 @@ function initSchema() {
       score         INTEGER NOT NULL DEFAULT 1,
       status        TEXT NOT NULL CHECK (status IN ('New','Imported','Ignored')) DEFAULT 'New',
       first_seen_at TEXT NOT NULL,
-      updated_at    TEXT NOT NULL
+      updated_at    TEXT NOT NULL,
+      relevance       TEXT,
+      relevance_score INTEGER,
+      log_id          TEXT
     );
     CREATE UNIQUE INDEX IF NOT EXISTS idx_b2b_companies_key    ON b2b_companies(dedupe_key);
     CREATE INDEX IF NOT EXISTS idx_b2b_companies_score  ON b2b_companies(score);
@@ -651,9 +654,66 @@ function initSchema() {
     migrateSites();
   }
 
+  // V3 修复（T-07 执行中发现）：b2b_companies.source CHECK 缺 'media' —— V2 media 来源
+  // 线索入库必然 CHECK 失败（整批回滚），是"找不到线索"的存量根因之一。按存在性探测重建。
+  const companiesSql = (d.prepare("SELECT sql FROM sqlite_master WHERE name='b2b_companies'").get() as { sql: string } | undefined)?.sql ?? '';
+  if (companiesSql && /source\s+TEXT NOT NULL CHECK \(source IN \('bid','recruit','gongshang','b2b'\)\)/.test(companiesSql)) {
+    const migrateCompanies = d.transaction(() => {
+      d.exec('DROP TABLE IF EXISTS b2b_companies_migrate');
+      d.exec(`
+        CREATE TABLE b2b_companies_migrate (
+          id            TEXT PRIMARY KEY,
+          icp_id        TEXT NOT NULL DEFAULT '',
+          name          TEXT NOT NULL,
+          dedupe_key    TEXT NOT NULL,
+          source        TEXT NOT NULL CHECK (source IN ('bid','recruit','gongshang','b2b','media')),
+          source_url    TEXT NOT NULL DEFAULT '',
+          website       TEXT NOT NULL DEFAULT '',
+          region        TEXT NOT NULL DEFAULT '',
+          scale         TEXT NOT NULL DEFAULT '',
+          signals       TEXT NOT NULL DEFAULT '[]',
+          score         INTEGER NOT NULL DEFAULT 1,
+          status        TEXT NOT NULL CHECK (status IN ('New','Imported','Ignored')) DEFAULT 'New',
+          first_seen_at TEXT NOT NULL,
+          updated_at    TEXT NOT NULL,
+          relevance       TEXT,
+          relevance_score INTEGER,
+          log_id          TEXT
+        )`);
+      d.exec(`
+        INSERT OR IGNORE INTO b2b_companies_migrate
+          (id, icp_id, name, dedupe_key, source, source_url, website, region, scale, signals, score, status, first_seen_at, updated_at)
+        SELECT id, icp_id, name, dedupe_key, source, source_url, website, region, scale, signals, score, status, first_seen_at, updated_at
+        FROM b2b_companies`);
+      d.exec('DROP TABLE b2b_companies');
+      d.exec('ALTER TABLE b2b_companies_migrate RENAME TO b2b_companies');
+      d.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_b2b_companies_key ON b2b_companies(dedupe_key)');
+      d.exec('CREATE INDEX IF NOT EXISTS idx_b2b_companies_score ON b2b_companies(score)');
+      d.exec('CREATE INDEX IF NOT EXISTS idx_b2b_companies_status ON b2b_companies(status)');
+    });
+    migrateCompanies();
+  }
+
+  // V3 WP-07：b2b_companies 相关性列（幂等；新建表已含，旧表补列）
+  ensureB2bCompanyRelevanceColumns(d);
+
   // 记录 schema 版本：全部迁移均「按列 / 约束存在性探测」执行且幂等，
   // 因此不按版本号跳过迁移 —— 存量库 user_version 为 0，按版本跳过会漏迁移
   d.pragma(`user_version = ${SCHEMA_VERSION}`);
+}
+
+/** V3 WP-07 列迁移（幂等）：b2b_companies 增加 relevance / relevance_score / log_id（T-07-026/027/034） */
+function ensureB2bCompanyRelevanceColumns(d: ReturnType<typeof getDb>): void {
+  const cols = (d.prepare('PRAGMA table_info(b2b_companies)').all() as Array<{ name: string }>).map((c) => c.name);
+  if (!cols.includes('relevance')) {
+    d.exec(`ALTER TABLE b2b_companies ADD COLUMN relevance TEXT`);
+  }
+  if (!cols.includes('relevance_score')) {
+    d.exec(`ALTER TABLE b2b_companies ADD COLUMN relevance_score INTEGER`);
+  }
+  if (!cols.includes('log_id')) {
+    d.exec(`ALTER TABLE b2b_companies ADD COLUMN log_id TEXT`);
+  }
 }
 
 // ---------- Schedule Items ----------
@@ -2978,6 +3038,11 @@ export interface B2bCompanyRow {
   region: string;
   scale: string;
   signals: string[];
+  /** V3 弱关联标签（T-07-025/026）：relevant/partial/noise；noise 不入库，partial 低置信 */
+  relevance?: 'relevant' | 'partial' | 'noise';
+  relevanceScore?: number;
+  /** 来源浏览日志 id（T-11-034 预埋） */
+  logId?: string;
   score: number;
   status: 'New' | 'Imported' | 'Ignored';
   firstSeenAt: string;
@@ -2999,6 +3064,9 @@ interface B2bCompanyDbRow {
   status: B2bCompanyRow['status'];
   first_seen_at: string;
   updated_at: string;
+  relevance: B2bCompanyRow['relevance'] | null;
+  relevance_score: number | null;
+  log_id: string | null;
 }
 
 function mapCompanyRow(r: B2bCompanyDbRow): B2bCompanyRow {
@@ -3017,11 +3085,29 @@ function mapCompanyRow(r: B2bCompanyDbRow): B2bCompanyRow {
     status: r.status,
     firstSeenAt: r.first_seen_at,
     updatedAt: r.updated_at,
+    relevance: r.relevance ?? undefined,
+    relevanceScore: r.relevance_score ?? undefined,
+    logId: r.log_id ?? undefined,
   };
 }
 
-/** 企业线索池查询（按评分倒序；可按最低分/状态过滤） */
-export function b2bCompanyList(query?: { minScore?: number; status?: B2bCompanyRow['status'] }): B2bCompanyRow[] {
+/** T-07-012：ICP 关键词命中统计（每词命中 digest 数，跨全库） */
+export function b2bKeywordHitStats(): Array<{ keyword: string; hits: number }> {
+  const rows = getDb()
+    .prepare(`SELECT keywords_hit FROM b2b_page_digests WHERE keywords_hit != '[]'`)
+    .all() as Array<{ keywords_hit: string }>;
+  const counts = new Map<string, number>();
+  for (const r of rows) {
+    const kws = safeParse<string[]>(r.keywords_hit, []);
+    for (const k of kws) counts.set(k, (counts.get(k) ?? 0) + 1);
+  }
+  return [...counts.entries()]
+    .map(([keyword, hits]) => ({ keyword, hits }))
+    .sort((a, b) => b.hits - a.hits);
+}
+
+/** 企业线索池查询（按评分倒序；可按最低分/状态过滤；partial 默认隐藏，T-07-029） */
+export function b2bCompanyList(query?: { minScore?: number; status?: B2bCompanyRow['status']; includePartial?: boolean }): B2bCompanyRow[] {
   const clauses: string[] = [];
   const params: Record<string, unknown> = {};
   if (query?.minScore && query.minScore > 1) {
@@ -3031,6 +3117,10 @@ export function b2bCompanyList(query?: { minScore?: number; status?: B2bCompanyR
   if (query?.status) {
     clauses.push('status = @status');
     params.status = query.status;
+  }
+  if (!query?.includePartial) {
+    // partial 低置信线索默认隐藏（历史行为：relevance 为 NULL 的旧数据照常显示）
+    clauses.push(`(relevance IS NULL OR relevance != 'partial')`);
   }
   const where = clauses.length ? `WHERE ${clauses.join(' AND ')}` : '';
   const rows = getDb()
@@ -3049,9 +3139,9 @@ export function b2bCompanyUpsertBatch(
   const d = getDb();
   const stmt = d.prepare(
     `INSERT INTO b2b_companies
-       (id, icp_id, name, dedupe_key, source, source_url, website, region, scale, signals, score, status, first_seen_at, updated_at)
+       (id, icp_id, name, dedupe_key, source, source_url, website, region, scale, signals, score, status, first_seen_at, updated_at, relevance, relevance_score, log_id)
      VALUES
-       (@id, @icpId, @name, @dedupeKey, @source, @sourceUrl, @website, @region, @scale, @signals, @score, @status, @firstSeenAt, @updatedAt)
+       (@id, @icpId, @name, @dedupeKey, @source, @sourceUrl, @website, @region, @scale, @signals, @score, @status, @firstSeenAt, @updatedAt, @relevance, @relevanceScore, @logId)
      ON CONFLICT(dedupe_key) DO UPDATE SET
        name = CASE WHEN excluded.name != '' THEN excluded.name ELSE b2b_companies.name END,
        icp_id = excluded.icp_id,
@@ -3066,6 +3156,9 @@ export function b2bCompanyUpsertBatch(
          SELECT value FROM json_each(excluded.signals)
        ),
        source_url = CASE WHEN excluded.source_url != '' THEN excluded.source_url ELSE b2b_companies.source_url END,
+       relevance = COALESCE(excluded.relevance, b2b_companies.relevance),
+       relevance_score = COALESCE(excluded.relevance_score, b2b_companies.relevance_score),
+       log_id = COALESCE(excluded.log_id, b2b_companies.log_id),
        updated_at = excluded.updated_at`
   );
   const selStmt = d.prepare('SELECT id FROM b2b_companies WHERE dedupe_key = ?');
@@ -3077,7 +3170,14 @@ export function b2bCompanyUpsertBatch(
       const existed = selStmt.get(item.dedupeKey) as { id: string } | undefined;
       if (existed) deduped += 1;
       else created += 1;
-      stmt.run({ ...item, signals: JSON.stringify(item.signals) });
+      stmt.run({
+        ...item,
+        signals: JSON.stringify(item.signals),
+        // better-sqlite3 不接受 undefined：可选字段归一为 null
+        relevance: item.relevance ?? null,
+        relevanceScore: item.relevanceScore ?? null,
+        logId: item.logId ?? null,
+      });
       rows.push(item);
     }
   });

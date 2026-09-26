@@ -210,6 +210,9 @@ interface B2bState {
   /** ⑥ 单条入表 */
   pushOne: (company: B2bCompany) => Promise<void>;
   pushAll: () => Promise<void>;
+  /** V3 弱关联（T-07-030）：partial 低置信线索显示开关 */
+  includePartial: boolean;
+  setIncludePartial: (v: boolean) => void;
 }
 
 export const useB2bStore = create<B2bState>()((set, get) => ({
@@ -239,6 +242,7 @@ export const useB2bStore = create<B2bState>()((set, get) => ({
   // 3 分起显：社媒/搜索来源的 AI 线索普遍 2-5 分（无招标/融资强信号），6 分门槛会过滤光
   minScore: 3,
   pushing: false,
+  includePartial: false,
 
   loadIcp: async () => {
     try {
@@ -456,15 +460,18 @@ export const useB2bStore = create<B2bState>()((set, get) => ({
   clearSelectedLog: () => set({ selectedLogDetail: null }),
 
   setLogFeedback: async (id, feedback) => {
-    // 渲染层侧反馈：主进程通道在 WP-12 接线（b2b:blog.feedback），当前走 detail 桩暂存
-    // 本地乐观更新，避免 UI 无响应
+    // 本地乐观更新 + 主进程持久化（T-07-009/010）
     set((s) => ({
       browseLogs: {
         ...s.browseLogs,
         items: s.browseLogs.items.map((l) => (l.id === id ? { ...l, feedback } : l)),
       },
     }));
-    void id; void feedback;
+    try {
+      await bridge.b2bBlog.feedback(id, feedback);
+    } catch (e) {
+      toast.error((e as Error).message || '反馈保存失败');
+    }
   },
 
   purgeLogs: async (days) => {
@@ -635,12 +642,21 @@ export const useB2bStore = create<B2bState>()((set, get) => ({
 
   loadCompanies: async () => {
     try {
-      const companies = await bridge.b2b.companyList({ minScore: get().minScore });
+      const companies = await bridge.b2b.companyList({
+        minScore: get().minScore,
+        includePartial: get().includePartial,
+      });
       set({ companies, companiesLoaded: true });
     } catch (e) {
       set({ companiesLoaded: true });
       toast.error((e as Error).message || '线索池加载失败');
     }
+  },
+
+  /** T-07-030/031：partial 低置信线索显示开关 */
+  setIncludePartial: (v) => {
+    set({ includePartial: v });
+    void get().loadCompanies();
   },
 
   setMinScore: async (score) => {

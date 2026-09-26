@@ -195,6 +195,7 @@ const fallback: BridgeApi = {
     },
     purge: async () => ({ removed: 0 }),
     stats: async () => ({ actionCounts: {}, total: 0 }),
+    feedback: async () => {},
   },
   b2bSession: {
     start: async () => {

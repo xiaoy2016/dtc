@@ -329,8 +329,13 @@ export function buildCompanyRows(
     /** media 来源软筛：丢弃纯昵称/操作词条目（不做企业主体强匹配，
      *  真正的企业判定下沉到 AI 终局整理的 isCompany 字段） */
     mediaSoftFilter?: boolean;
+    /** V3 弱关联标签（T-07-005..007）：noise=放弃入库；partial=低置信（评分夹取 [2,5]） */
+    relevance?: 'relevant' | 'partial' | 'noise';
+    relevanceScore?: number;
   }
 ): { rows: B2bCompanyRow[]; filtered: number } {
+  // T-07-005：noise = 放弃入库（摘要已留日志）
+  if (opts?.relevance === 'noise') return { rows: [], filtered: entries.length };
   const rows: B2bCompanyRow[] = [];
   let filtered = 0;
   for (const e of entries) {
@@ -356,14 +361,21 @@ export function buildCompanyRows(
       region: region.slice(0, 20),
       scale: icp.sizeHint,
       signals,
-      score: Math.min(10, scoreCompany({
-        name: rawName,
-        text: e.title || '',
-        region,
-        signals,
-        icp,
-        hasUrl: Boolean(e.url),
-      }) + (opts?.scoreBoost ?? 0)),
+      score: (() => {
+        const base = Math.min(10, scoreCompany({
+          name: rawName,
+          text: e.title || '',
+          region,
+          signals,
+          icp,
+          hasUrl: Boolean(e.url),
+        }) + (opts?.scoreBoost ?? 0));
+        // T-07-006：partial 低置信评分夹取 [2,5]——可见但排后
+        if (opts?.relevance === 'partial') return Math.max(2, Math.min(5, base));
+        return base;
+      })(),
+      relevance: opts?.relevance,
+      relevanceScore: opts?.relevanceScore,
       status: 'New',
       firstSeenAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
@@ -947,7 +959,7 @@ export async function b2bCruiseHumanStep(
       const leads = await aiExtractLeads(aiCfg, icp, digest);
       if (leads && leads.length > 0) {
         const entries = aiLeadsToEntries(leads, url);
-        const { rows } = buildCompanyRows(entries, src, icp, { scoreBoost: 2 });
+        const { rows } = buildCompanyRows(entries, src, icp, { scoreBoost: 2, relevance: 'relevant' });
         if (rows.length > 0) {
           const { created, deduped } = b2bCompanyUpsertBatch(rows);
           summary.created += created;
@@ -1267,7 +1279,7 @@ export async function b2bCruise(
       const leads = await aiExtractLeads(aiCfg, icp, digest);
       if (leads && leads.length > 0) {
         const entries = aiLeadsToEntries(leads, url);
-        const aiRows = ingest(entries, { scoreBoost: 2 });
+        const aiRows = ingest(entries, { scoreBoost: 2, relevance: 'relevant' });
         summary.logs.push(`AI 整理：摘要 ${snippetPool.size} 条 → 线索 ${entries.length} 条 → 有效 ${aiRows} 条（评分+2）`);
         (summary.events ??= []).push({
           phase: 'ai', level: 'success',
@@ -1337,13 +1349,16 @@ function toContractCompany(r: B2bCompanyRow): B2bCompany {
     scale: r.scale,
     signals: r.signals,
     score: r.score,
+    relevance: r.relevance,
+    relevanceScore: r.relevanceScore,
+    logId: r.logId,
     status: r.status,
     firstSeenAt: r.firstSeenAt,
     updatedAt: r.updatedAt,
   };
 }
 
-export function b2bCompanyListFiltered(query?: { minScore?: number }): B2bCompany[] {
+export function b2bCompanyListFiltered(query?: { minScore?: number; includePartial?: boolean }): B2bCompany[] {
   return b2bCompanyList(query).map(toContractCompany);
 }
 

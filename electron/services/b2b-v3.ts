@@ -33,6 +33,7 @@ import {
   purgeOldLogs,
   logStats,
   listSessions,
+  setLogFeedback,
 } from './browse-logger';
 
 const NOT_IMPL = (cap: string) => new Error(`B2B V3「${cap}」尚未实装（见 doc6 任务清单）`);
@@ -118,6 +119,15 @@ export function blogPurge(retentionDays: number): { removed: number } {
 
 export function blogStats(_query?: { siteId?: string }): { actionCounts: Record<string, number>; total: number } {
   return logStats(_query?.siteId);
+}
+
+/** T-07-010：用户反馈（相关/不相关）写浏览日志 */
+export function blogFeedback(id: string, feedback: 'up' | 'down' | null): void {
+  if (!id) throw new Error('缺少日志 id');
+  if (feedback !== 'up' && feedback !== 'down' && feedback !== null) {
+    throw new Error('feedback 必须是 up / down / null');
+  }
+  setLogFeedback(id, feedback);
 }
 
 /* ---------- 巡航会话（WP-08） ---------- */

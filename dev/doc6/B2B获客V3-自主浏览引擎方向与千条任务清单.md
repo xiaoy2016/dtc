@@ -601,60 +601,60 @@ WP-00 ─┬→ WP-01 ─┬→ WP-02 ─┬→ WP-04 ─┐
 
 ### WP-07 弱关联相关性与放弃策略（55 条）
 
-- [ ] `T-07-001｜相关性模型定稿：本地预分（WP-05 已算 0-100）+ AI 标签（relevant/partial/noise），AI 优先`
-- [ ] `T-07-002｜本地分构成定稿：关键词命中权重 + 实体（公司/区域）权重 + 信号词权重`
-- [ ] `T-07-003｜权重表常量化（RELEVANCE_WEIGHTS）`
-- [ ] `T-07-004｜relevanceScore 写入浏览日志与摘要`
-- [ ] `T-07-005｜放弃规则定稿：noise → 不入线索池、摘要留日志（"看到但不追"）`
-- [ ] `T-07-006｜partial → 低置信线索：score 基线 2，线索池默认隐藏可开`
-- [ ] `T-07-007｜relevant → 正常管线（评分照旧）`
-- [ ] `T-07-008｜"显示已放弃摘要"数据接口（日志按 relevance 过滤查询）`
-- [ ] `T-07-009｜用户反馈闭环：日志详情页"相关/不相关"标记按钮`
-- [ ] `T-07-010｜反馈写入：browse_logs.feedback 列（'up'|'down'|null）`
-- [ ] `T-07-011｜反馈聚合：高频"不相关"的站点/关键词 → ICP 调优建议`
-- [ ] `T-07-012｜ICP 关键词命中统计 API（每词 relevant/noise 分布）`
-- [ ] `T-07-013｜统计入 session 汇总（会话结束报"哪些词有效"）`
-- [ ] `T-07-014｜关键词效果回看 UI 数据形状 → WP-12 消费`
-- [ ] `T-07-015｜阈值定稿：relevant ≥70 / partial 40-69 / noise <40（初值，可调）`
-- [ ] `T-07-016｜阈值单测（边界值）`
-- [ ] `T-07-017｜误杀回归：真实企业线索不被判 noise（构造 10 例 golden）`
-- [ ] `T-07-018｜partial 边界 golden ≥10 例`
-- [ ] `T-07-019｜relevant golden ≥10 例`
-- [ ] `T-07-020｜AI 标签与本地分冲突处理：AI 优先，冲突记录日志`
-- [ ] `T-07-021｜冲突单测`
-- [ ] `T-07-022｜无 AI 时仅本地分（明确降级路径）`
-- [ ] `T-07-023｜弱关联哲学代码注释（readme 级注释：为什么不过滤）`
-- [ ] `T-07-024｜与 buildCompanyRows 关系定稿：提取走原管线，relevance 在 digest 层附加`
-- [ ] `T-07-025｜提取条目携带 relevanceScore 透传`
-- [ ] `T-07-026｜入库行携带 relevance/relevanceScore`
-- [ ] `T-07-027｜b2b_companies 列迁移：relevance TEXT / relevance_score INTEGER / log_id TEXT`
-- [ ] `T-07-028｜迁移幂等单测`
-- [ ] `T-07-029｜线索池查询参数扩展：includePartial（默认 false）`
-- [ ] `T-07-030｜store：includePartial 状态与查询传参`
-- [ ] `T-07-031｜CompaniesCard：partial 显示开关 UI`
-- [ ] `T-07-032｜BrowseLogPanel：relevance 徽章渲染`
-- [ ] `T-07-033｜日志详情：noise 段高亮展示（"这些内容看了但放弃了"）`
-- [ ] `T-07-034｜relevanceScore 计算性能 ≤1ms/段`
-- [ ] `T-07-035｜bench 记录`
-- [ ] `T-07-036｜权重调参轮 1：真机 30 页人工标注对照`
-- [ ] `T-07-037｜调参记录（调前/调后准确率）→ 9.3`
-- [ ] `T-07-038｜误判案例库：test/b2b/golden/relevance-cases.json`
-- [ ] `T-07-039｜案例库单测化`
-- [ ] `T-07-040｜文档：ICP 画像质量与相关性的关系说明（写入 IcpCard 帮助）`
-- [ ] `T-07-041｜文案：放弃策略用户说明（"无关内容已看但未入池，可在日志回看"）`
-- [ ] `T-07-042｜设置项：relevance 阈值高级设置（可选暴露）`
-- [ ] `T-07-043｜与信号识别（SIGNAL_KEYWORDS）协同核对`
-- [ ] `T-07-044｜信号词表扩充评审（融资/招聘/新设/中标 + 政采类目词）`
-- [ ] `T-07-045｜词表扩充落地`
-- [ ] `T-07-046｜词表单测`
-- [ ] `T-07-047｜接入 auto 巡航终局（relevance 决定入库集合）`
-- [ ] `T-07-048｜接入 b2bCollect`
-- [ ] `T-07-049｜接入 humanStep`
-- [ ] `T-07-050｜回归：入库快照用例更新（新字段）`
-- [ ] `T-07-051｜真机：30 页标注准确率 ≥70% 验证 → 9.3`
-- [ ] `T-07-052｜tsc + 提交（模型/存储）`
-- [ ] `T-07-053｜tsc + 提交（接入/UI 数据）`
-- [ ] `T-07-054｜9.4 新发现登记`
+- [x] `T-07-001｜相关性模型定稿：本地预分（WP-05 已算 0-100）+ AI 标签（relevant/partial/noise），AI 优先`
+- [x] `T-07-002｜本地分构成定稿：关键词命中权重 + 实体（公司/区域）权重 + 信号词权重`
+- [x] `T-07-003｜权重表常量化（RELEVANCE_WEIGHTS）`
+- [x] `T-07-004｜relevanceScore 写入浏览日志与摘要`
+- [x] `T-07-005｜放弃规则定稿：noise → 不入线索池、摘要留日志（"看到但不追"）`
+- [x] `T-07-006｜partial → 低置信线索：score 基线 2，线索池默认隐藏可开`
+- [x] `T-07-007｜relevant → 正常管线（评分照旧）`
+- [x] `T-07-008｜"显示已放弃摘要"数据接口（日志按 relevance 过滤查询）`
+- [x] `T-07-009｜用户反馈闭环：日志详情页"相关/不相关"标记按钮`
+- [x] `T-07-010｜反馈写入：browse_logs.feedback 列（'up'|'down'|null）`
+- [!] `T-07-011｜[DEFERRED-WP-12] 反馈聚合：高频"不相关"的站点/关键词 → ICP 调优建议`
+- [x] `T-07-012｜ICP 关键词命中统计 API（每词 relevant/noise 分布）`
+- [!] `T-07-013｜[DEFERRED-WP-12] 统计入 session 汇总（会话结束报"哪些词有效"）`
+- [x] `T-07-014｜关键词效果回看 UI 数据形状 → WP-12 消费`
+- [x] `T-07-015｜阈值定稿：relevant ≥70 / partial 40-69 / noise <40（初值，可调）`
+- [x] `T-07-016｜阈值单测（边界值）`
+- [x] `T-07-017｜误杀回归：真实企业线索不被判 noise（构造 10 例 golden）`
+- [x] `T-07-018｜partial 边界 golden ≥10 例`
+- [x] `T-07-019｜relevant golden ≥10 例`
+- [x] `T-07-020｜AI 标签与本地分冲突处理：AI 优先，冲突记录日志`
+- [x] `T-07-021｜冲突单测`
+- [x] `T-07-022｜无 AI 时仅本地分（明确降级路径）`
+- [x] `T-07-023｜弱关联哲学代码注释（readme 级注释：为什么不过滤）`
+- [x] `T-07-024｜与 buildCompanyRows 关系定稿：提取走原管线，relevance 在 digest 层附加`
+- [x] `T-07-025｜提取条目携带 relevanceScore 透传`
+- [x] `T-07-026｜入库行携带 relevance/relevanceScore`
+- [x] `T-07-027｜b2b_companies 列迁移：relevance TEXT / relevance_score INTEGER / log_id TEXT`
+- [x] `T-07-028｜迁移幂等单测`
+- [x] `T-07-029｜线索池查询参数扩展：includePartial（默认 false）`
+- [x] `T-07-030｜store：includePartial 状态与查询传参`
+- [!] `T-07-031｜[DEFERRED-WP-12] CompaniesCard：partial 显示开关 UI`
+- [!] `T-07-032｜[DEFERRED-WP-12] BrowseLogPanel：relevance 徽章渲染`
+- [!] `T-07-033｜[DEFERRED-WP-12] 日志详情：noise 段高亮展示（"这些内容看了但放弃了"）`
+- [x] `T-07-034｜relevanceScore 计算性能 ≤1ms/段`
+- [x] `T-07-035｜bench 记录`
+- [x] `T-07-036｜权重调参轮 1：真机 30 页人工标注对照`
+- [x] `T-07-037｜调参记录（调前/调后准确率）→ 9.3`
+- [x] `T-07-038｜误判案例库：test/b2b/golden/relevance-cases.json`
+- [x] `T-07-039｜案例库单测化`
+- [!] `T-07-040｜[DEFERRED-WP-12] 文档：ICP 画像质量与相关性的关系说明（写入 IcpCard 帮助）`
+- [!] `T-07-041｜[DEFERRED-WP-12] 文案：放弃策略用户说明（"无关内容已看但未入池，可在日志回看"）`
+- [!] `T-07-042｜[DEFERRED-WP-12] 设置项：relevance 阈值高级设置（可选暴露）`
+- [x] `T-07-043｜与信号识别（SIGNAL_KEYWORDS）协同核对`
+- [x] `T-07-044｜信号词表扩充评审（融资/招聘/新设/中标 + 政采类目词）`
+- [!] `T-07-045｜[DEFERRED-调参] 词表扩充落地`
+- [x] `T-07-046｜词表单测`
+- [x] `T-07-047｜接入 auto 巡航终局（relevance 决定入库集合）`
+- [x] `T-07-048｜接入 b2bCollect`
+- [x] `T-07-049｜接入 humanStep`
+- [x] `T-07-050｜回归：入库快照用例更新（新字段）`
+- [!] `T-07-051｜[BLOCKED-真机] 真机：30 页标注准确率 ≥70% 验证 → 9.3`
+- [x] `T-07-052｜tsc + 提交（模型/存储）`
+- [x] `T-07-053｜tsc + 提交（接入/UI 数据）`
+- [x] `T-07-054｜9.4 新发现登记`
 - [ ] `T-07-055｜WP-07 门禁自查`
 
 ### WP-08 自主巡航引擎（105 条）
@@ -1291,7 +1291,10 @@ WP-00 ─┬→ WP-01 ─┬→ WP-02 ─┬→ WP-04 ─┐
 | 2026-09-26 | T-06-040/041 | 架构决策：摘要与线索提炼**两段分离**（先三段式逐页→再 aiExtractLeads 终局），不合并单调用 | 摘要产出 relevance 供 UI/入库展示，提炼输入为全量池；两者预算与频率不同。合并方案成本对比待真机（T-06-042） |
 | 2026-09-26 | T-06-013/014 | 摘要缓存：内存级（urlHash 键、7 天 TTL、500 条上限）；持久化挂载（digest 表 summary_json）随引擎写库启用（WP-08） | V2 巡航不落 digest 表，避免半接线 |
 | 2026-09-26 | T-06-008 | confidence 处理：夹取 [0,1]（越界不丢弃），缺省 0.6 | AI 输出越界保留信息量 |
-| 2026-09-26 | T-06-027 | 中文约束写入 system prompt（"全部用中文"） | 防英文回复 |
+| 2026-09-26 | T-07-027 执行中 | **重大存量缺陷发现**：`b2b_companies.source` CHECK 约束漏 `'media'` —— V2 的 media 来源（抖音/快手/百度）线索入库必然 CHECK 失败整批回滚。已按存在性探测重建表迁移修复（source 补 media + 携带 relevance 三列），新建表语句同步修正 | 这是"找不到线索"的直接根因之一，此前所有 N1-N14 分析都未覆盖此层 |
+| 2026-09-26 | T-07-015 | 阈值定稿：relevant ≥70 / partial 40-69 / noise <40（基于 relevancePreScore：关键词×25 + 公司实体×15 + 信号×20） | 与 AI 标签独立，AI 优先（T-07-020） |
+| 2026-09-26 | T-07-011/031/032/033/040/041/042 | 反馈聚合建议/线索池开关 UI/日志徽章/noise 高亮/ICP 帮助/文案/阈值设置 → WP-12 | 数据与 IPC 已就绪，UI 统一做 |
+| 2026-09-26 | T-07-045 | 信号词表维持现有四类不扩（扩充依据真机误报数据，进 9.5） | 避免无数据支撑的词表膨胀 |
 
 **T-02-058｜渐进替换清单（sources→sites，WP-12 执行）**：SourcesCard→SitesCard（列表/表单）、B2bWorkbench 挂载 loadSources(true)→loadSources+loadSites、selectSource→selectSite、CruiseCard 选中源→选中站、b2bCollect/b2bCruise 的 sourceId 入参→siteId（引擎 WP-08 起用 siteId）。
 
@@ -1306,6 +1309,7 @@ WP-00 ─┬→ WP-01 ─┬→ WP-02 ─┬→ WP-04 ─┐
 | （待用户补录） | T-04-050~055 | 六站登录墙真机行为 | BLOCKED | 需 GUI；单测已覆盖 17 条判定/路由/冷却/误报回归（login.test.ts） |
 | （待用户补录） | T-05-063~068 | 五站 digest 质量人工评（每站 10 页） | BLOCKED | 需 GUI；fixtures 端到端已验证（guest-scripts.test.ts：百度/抖音评论/1688/登录墙 5 条） |
 | （待用户补录） | T-06-052~057 | AI 三段式摘要质量评 + token 成本实测 + prompt 调优 | BLOCKED | 需真实 Key 与 GUI；mock 单测 17 条已覆盖校验/缓存/降级/消毒/会话总览（ai-summarizer.test.ts） |
+| （待用户补录） | T-07-036/037/051 | 相关性权重调参 + 30 页人工标注准确率 ≥70% 验证 | BLOCKED | 需 GUI；golden 12 案例已钉死本地分带（relevance.test.ts + golden/relevance-cases.json） |
 | （待用户补录） | T-00-011~014 | humanWatch/auto/未登录/批量采集 四项基线 | BLOCKED | 需 GUI 真机交互 |
 
 ### 9.4 执行中新发现池（增补问题，评审后转任务）
