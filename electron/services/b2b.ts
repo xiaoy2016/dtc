@@ -15,6 +15,7 @@
  */
 import { webContents, type WebContents } from 'electron';
 import { getOrCreateContainer, runJs, sleepWaitUrl } from './publish/browser/container';
+import { classifyLogin, LOGIN_PROBE_SCRIPT, type LoginSiteRef, type LoginProbe } from './b2b-login';
 import { chat } from './llm';
 import { secureRead } from './secure-store';
 import { SECURE_KEY } from '../shared/secure-keys';
@@ -519,37 +520,31 @@ async function humanNavigate(wc: WebContents, href: string): Promise<void> {
   });
 }
 
-/** P0-2 登录态探测：巡航开始前 + 每页导航后调用。
- *  基于 URL + 页面文本综合判断（cookie 校验留给 P1-3 的握手徽章）。
- *  命中即抛错，绝不重试绕过——交给用户去浏览器列完成登录。 */
+/** V3 登录态探测（T-04-028：assertLoggedIn 语义迁移——检测升级为双判据，硬停语义暂留）。
+ *  检测经 b2b-login 的分站判据表：URL/文案/弹窗三类，≥2 类命中才判未登录（修 N10 误报），
+ *  扫描范围 2000→6000 字符（修 N10 截断）。unknown（判据不足）不拦截——V3 哲学。
+ *  完整柔性路由（换公共页/换站）由自主巡航引擎（WP-08）落地；V2 入口保持硬停兼容。 */
 async function assertLoggedIn(wc: WebContents, srcType: B2bSourceType): Promise<void> {
-  let pageUrl = '';
-  try { pageUrl = wc.getURL().toLowerCase(); } catch { /* destroyed 由调用方兜底 */ }
-  // URL 域级跳转检测：抖音/快手未登录态访问 search/feed 会被重定向到 login/passport
-  const LOGIN_URL_PATTERNS: Array<[B2bSourceType, RegExp]> = [
-    ['media', /passport\.|\/login|\/passport|sso\.|account\.|verify\.|captcha/i],
-    ['recruit', /login|passport|sso\.|captcha/i],
-    ['gongshang', /login|captcha|verify/i],
-  ];
-  const patterns = LOGIN_URL_PATTERNS.filter(([t]) => t === srcType).map(([, p]) => p);
-  if (patterns.some((p) => p.test(pageUrl))) {
-    throw new Error('当前数据源未登录（页面被重定向到登录页），请在浏览器列完成登录后再开巡航');
+  let probe: LoginProbe | null = null;
+  try {
+    probe = (await wc.executeJavaScript(LOGIN_PROBE_SCRIPT).catch(() => null)) as LoginProbe | null;
+  } catch {
+    return; // 探测失败不阻断（V3：unknown 按可看处理）
   }
-  // 文本兜底：登录页通常包含"扫码登录/请登录"等关键词
-  if (srcType === 'media' || srcType === 'recruit' || srcType === 'gongshang') {
-    try {
-      const hit = await wc.executeJavaScript(`(() => {
-        const t = ((document.body && document.body.innerText) || '').slice(0, 2000);
-        return /(扫码登录|请先登录|登录后查看|登录抖音|登录快手|请登录|微信扫码|QQ扫码|手机号登录)/.test(t);
-      })()`);
-      if (hit) {
-        throw new Error('当前数据源疑似未登录（页面含登录提示文案），请在浏览器列完成登录后再开巡航');
-      }
-    } catch (e) {
-      // executeJavaScript 抛的是上面那个 throw → 重新抛出
-      if (e instanceof Error && /未登录/.test(e.message)) throw e;
-      // 其他 JS 执行失败忽略，不阻断巡航
-    }
+  if (!probe) return;
+  const policy = srcType === 'bid' || srcType === 'b2b' ? 'none' : 'optional';
+  const siteRef: LoginSiteRef = {
+    id: `v2:${srcType}`,
+    name: srcType,
+    homepage: probe.url || 'https://unknown.invalid/',
+    loginPolicy: policy,
+    publicPaths: [],
+  };
+  const result = classifyLogin(siteRef, probe);
+  if (result.state === 'logged-out') {
+    throw new Error(
+      `当前数据源未登录（命中判据：${result.evidence.join('+')}），请在浏览器列完成登录后再开巡航`
+    );
   }
 }
 

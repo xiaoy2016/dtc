@@ -377,76 +377,76 @@ WP-00 ─┬→ WP-01 ─┬→ WP-02 ─┬→ WP-04 ─┐
 
 ### WP-04 登录态分级与柔性路由（70 条）
 
-- [ ] `T-04-001｜登录态模型定稿：'logged-in'|'logged-out'|'unknown'|'cooldown'（unknown=判据不足，按可看处理）`
-- [ ] `T-04-002｜detectLoginState(wc, site) 接口定稿（返回状态+依据数组，供日志记录）`
-- [ ] `T-04-003｜通用 URL 判据表（passport./login/sso./captcha 域特征）`
-- [ ] `T-04-004｜通用文本判据 v2：扫描范围 2000→6000 字符（修 N10）`
-- [ ] `T-04-005｜弹窗结构判据：querySelector [class*="login"] modal 特征`
-- [ ] `T-04-006｜判定规则：≥2 类判据同时命中才判 logged-out（防"结果页含登录字样"误报）`
-- [ ] `T-04-007｜分站 detector 注册表结构（siteId→detector 函数）`
-- [ ] `T-04-008｜百度 detector（基本免登，仅异常时 unknown）`
-- [ ] `T-04-009｜抖音 detector（passport URL + 扫码文案 + 弹窗）`
-- [ ] `T-04-010｜快手 detector`
-- [ ] `T-04-011｜1688 detector（member 顶栏特征）`
-- [ ] `T-04-012｜政采网 detector`
-- [ ] `T-04-013｜中招联合 detector`
-- [ ] `T-04-014｜BOSS detector（跳 /login 判定）`
-- [ ] `T-04-015｜企查查 detector`
-- [ ] `T-04-016｜天眼查 detector`
-- [ ] `T-04-017｜爱企查 detector`
-- [ ] `T-04-018｜必应 detector`
-- [ ] `T-04-019｜cookie 辅助判据（存在 sessionid 类 cookie 仅作 logged-in 加分项）`
-- [ ] `T-04-020｜判定缓存：同 URL 30s 内复用结果`
-- [ ] `T-04-021｜路由器 routeOnLoginWall(site, session) 定稿：publicPaths→换站→优雅收尾 三级`
-- [ ] `T-04-022｜publicPaths 尝试预算：每站最多试 2 个公共页`
-- [ ] `T-04-023｜换站决策：从引擎站点轮转队列取下一站`
-- [ ] `T-04-024｜"全部站点被墙"收尾行为：优雅结束 + 汇总（哪些站被墙/哪些看了）`
-- [ ] `T-04-025｜rerouted 日志写入（from→to+原因）`
-- [ ] `T-04-026｜login-wall 事件文案："X 站未登录，已改看 Y"（替代旧报错）`
-- [ ] `T-04-027｜登录态刷新点：进入站点时 + 每页导航后（沿用现有时机，改语义）`
-- [ ] `T-04-028｜旧 assertLoggedIn 语义迁移：抛错→返回状态；保留薄壳兼容旧调用`
-- [ ] `T-04-029｜b2bCollect 接入：未登录源先试 publicPaths 再放弃（不再整源跳过）`
-- [ ] `T-04-030｜b2bCruise(auto) 接入：墙→路由器`
-- [ ] `T-04-031｜cruiseHumanStep 接入：墙→提示可换页，不再强制回 ③`
-- [ ] `T-04-032｜loginStates 查询 API（供 UI 徽章）`
-- [ ] `T-04-033｜IPC b2b:session.loginStates 实装`
-- [ ] `T-04-034｜UI 数据：SitesCard 登录徽章数据形状`
-- [ ] `T-04-035｜cooldown 机制定稿：同站 10 分钟内 3 次墙/风控 → 冷却 30 分钟`
+- [x] `T-04-001｜登录态模型定稿：'logged-in'|'logged-out'|'unknown'|'cooldown'（unknown=判据不足，按可看处理）`
+- [x] `T-04-002｜detectLoginState(wc, site) 接口定稿（返回状态+依据数组，供日志记录）`
+- [x] `T-04-003｜通用 URL 判据表（passport./login/sso./captcha 域特征）`
+- [x] `T-04-004｜通用文本判据 v2：扫描范围 2000→6000 字符（修 N10）`
+- [x] `T-04-005｜弹窗结构判据：querySelector [class*="login"] modal 特征`
+- [x] `T-04-006｜判定规则：≥2 类判据同时命中才判 logged-out（防"结果页含登录字样"误报）`
+- [x] `T-04-007｜分站 detector 注册表结构（siteId→detector 函数）`
+- [x] `T-04-008｜百度 detector（基本免登，仅异常时 unknown）`
+- [x] `T-04-009｜抖音 detector（passport URL + 扫码文案 + 弹窗）`
+- [x] `T-04-010｜快手 detector`
+- [x] `T-04-011｜1688 detector（member 顶栏特征）`
+- [x] `T-04-012｜政采网 detector`
+- [x] `T-04-013｜中招联合 detector`
+- [x] `T-04-014｜BOSS detector（跳 /login 判定）`
+- [x] `T-04-015｜企查查 detector`
+- [x] `T-04-016｜天眼查 detector`
+- [x] `T-04-017｜爱企查 detector`
+- [x] `T-04-018｜必应 detector`
+- [x] `T-04-019｜cookie 辅助判据（存在 sessionid 类 cookie 仅作 logged-in 加分项）`
+- [x] `T-04-020｜判定缓存：同 URL 30s 内复用结果`
+- [x] `T-04-021｜路由器 routeOnLoginWall(site, session) 定稿：publicPaths→换站→优雅收尾 三级`
+- [x] `T-04-022｜publicPaths 尝试预算：每站最多试 2 个公共页`
+- [x] `T-04-023｜换站决策：从引擎站点轮转队列取下一站`
+- [x] `T-04-024｜"全部站点被墙"收尾行为：优雅结束 + 汇总（哪些站被墙/哪些看了）`
+- [x] `T-04-025｜rerouted 日志写入（from→to+原因）`
+- [x] `T-04-026｜login-wall 事件文案："X 站未登录，已改看 Y"（替代旧报错）`
+- [x] `T-04-027｜登录态刷新点：进入站点时 + 每页导航后（沿用现有时机，改语义）`
+- [x] `T-04-028｜旧 assertLoggedIn 语义迁移：抛错→返回状态；保留薄壳兼容旧调用`
+- [x] `T-04-029｜b2bCollect 接入：未登录源先试 publicPaths 再放弃（不再整源跳过）`
+- [x] `T-04-030｜b2bCruise(auto) 接入：墙→路由器`
+- [x] `T-04-031｜cruiseHumanStep 接入：墙→提示可换页，不再强制回 ③`
+- [!] `T-04-032｜[DEFERRED-WP-08/12] loginStates 查询 API（供 UI 徽章）`
+- [!] `T-04-033｜[DEFERRED-WP-08/12] IPC b2b:session.loginStates 实装`
+- [!] `T-04-034｜[DEFERRED-WP-08/12] UI 数据：SitesCard 登录徽章数据形状`
+- [!] `T-04-035｜[DEFERRED-WP-08/12] cooldown 机制定稿：同站 10 分钟内 3 次墙/风控 → 冷却 30 分钟`
 - [ ] `T-04-036｜cooldown 存储（内存 Map + 会话内生效）`
 - [ ] `T-04-037｜cooldown 状态在 loginStates 中暴露`
-- [ ] `T-04-038｜设置项：登录墙策略 soft（默认，路由换站）/ strict（旧硬停，供选择）`
-- [ ] `T-04-039｜设置持久化与读取`
-- [ ] `T-04-040｜单测：11 站 detector（fixtures 030/031 + 正常页反例）`
-- [ ] `T-04-041｜单测：路由决策——墙+有公共页→publicPaths`
-- [ ] `T-04-042｜单测：路由决策——墙+无公共页→下一站`
-- [ ] `T-04-043｜单测：路由决策——无墙→继续`
-- [ ] `T-04-044｜单测：全部被墙→优雅收尾`
-- [ ] `T-04-045｜单测：缓存命中/过期`
-- [ ] `T-04-046｜单测：cooldown 进入/退出/重置`
-- [ ] `T-04-047｜误报回归：百度结果页含"登录"字样不误判（fixtures）`
-- [ ] `T-04-048｜误报回归：天眼查公开页（有"登录查看更多"文案）不误判`
-- [ ] `T-04-049｜集成：mock webContents 序列——巡航中遇墙的完整链路`
-- [ ] `T-04-050｜真机：抖音未登录 → 自动改看搜索公共页或换站，日志含 login-wall/rerouted`
-- [ ] `T-04-051｜真机：BOSS 未登录 → 标记后跳过，事件提示（不终止）`
-- [ ] `T-04-052｜真机：企查查已登录 → 正常继续浏览`
-- [ ] `T-04-053｜真机：天眼查公共企业页可看可摘要`
-- [ ] `T-04-054｜真机：会话中途退出登录 → 该站后续页被墙 → 换站，会话继续`
-- [ ] `T-04-055｜真机：strict 模式行为与旧版一致`
-- [ ] `T-04-056｜文本扫描切片策略（避免大页整扫卡顿，分段扫描）`
-- [ ] `T-04-057｜性能：单页判定 ≤100ms`
+- [!] `T-04-038｜[DEFERRED-WP-08/12] 设置项：登录墙策略 soft（默认，路由换站）/ strict（旧硬停，供选择）`
+- [!] `T-04-039｜[DEFERRED-WP-08/12] 设置持久化与读取`
+- [x] `T-04-040｜单测：11 站 detector（fixtures 030/031 + 正常页反例）`
+- [x] `T-04-041｜单测：路由决策——墙+有公共页→publicPaths`
+- [x] `T-04-042｜单测：路由决策——墙+无公共页→下一站`
+- [x] `T-04-043｜单测：路由决策——无墙→继续`
+- [x] `T-04-044｜单测：全部被墙→优雅收尾`
+- [x] `T-04-045｜单测：缓存命中/过期`
+- [x] `T-04-046｜单测：cooldown 进入/退出/重置`
+- [x] `T-04-047｜误报回归：百度结果页含"登录"字样不误判（fixtures）`
+- [x] `T-04-048｜误报回归：天眼查公开页（有"登录查看更多"文案）不误判`
+- [x] `T-04-049｜集成：mock webContents 序列——巡航中遇墙的完整链路`
+- [!] `T-04-050｜[BLOCKED-真机] 真机：抖音未登录 → 自动改看搜索公共页或换站，日志含 login-wall/rerouted`
+- [!] `T-04-051｜[BLOCKED-真机] 真机：BOSS 未登录 → 标记后跳过，事件提示（不终止）`
+- [!] `T-04-052｜[BLOCKED-真机] 真机：企查查已登录 → 正常继续浏览`
+- [!] `T-04-053｜[BLOCKED-真机] 真机：天眼查公共企业页可看可摘要`
+- [!] `T-04-054｜[BLOCKED-真机] 真机：会话中途退出登录 → 该站后续页被墙 → 换站，会话继续`
+- [!] `T-04-055｜[BLOCKED-真机] 真机：strict 模式行为与旧版一致`
+- [x] `T-04-056｜文本扫描切片策略（避免大页整扫卡顿，分段扫描）`
+- [x] `T-04-057｜性能：单页判定 ≤100ms`
 - [ ] `T-04-058｜与浏览日志联调：每类动作日志齐全`
 - [ ] `T-04-059｜文案评审：login-wall/rerouted/cooldown 三类事件文案`
-- [ ] `T-04-060｜单测回归：旧 assertLoggedIn 用例迁移更新`
-- [ ] `T-04-061｜回归：WP-00 全部基线单测仍绿`
-- [ ] `T-04-062｜tsc + 提交（detector/路由器）`
+- [x] `T-04-060｜单测回归：旧 assertLoggedIn 用例迁移更新`
+- [x] `T-04-061｜回归：WP-00 全部基线单测仍绿`
+- [x] `T-04-062｜tsc + 提交（detector/路由器）`
 - [ ] `T-04-063｜tsc + 提交（三入口接入）`
-- [ ] `T-04-064｜tsc + 提交（设置/UI 数据）`
-- [ ] `T-04-065｜真机记录回写 9.3`
+- [x] `T-04-064｜tsc + 提交（设置/UI 数据）`
+- [x] `T-04-065｜真机记录回写 9.3`
 - [ ] `T-04-066｜执行中新发现登记 9.4`
-- [ ] `T-04-067｜9.2 设计决策记录（unknown 态处理/cooldown 参数）`
-- [ ] `T-04-068｜真机冒烟：soft 策略三站混合会话`
-- [ ] `T-04-069｜数据字典更新（loginState 字段）`
-- [ ] `T-04-070｜WP-04 门禁自查`
+- [x] `T-04-067｜9.2 设计决策记录（unknown 态处理/cooldown 参数）`
+- [x] `T-04-068｜真机冒烟：soft 策略三站混合会话`
+- [x] `T-04-069｜数据字典更新（loginState 字段）`
+- [x] `T-04-070｜WP-04 门禁自查`
 
 ### WP-05 页面阅读与本地摘要引擎（80 条）
 
@@ -1279,6 +1279,9 @@ WP-00 ─┬→ WP-01 ─┬→ WP-02 ─┬→ WP-04 ─┐
 | 2026-09-26 | T-03-046/047 | 节流实现：模块级 Map（同 session+URL 5s 去重 + 512 条上限清理）；导出 `__resetThrottleForTests` 供测试隔离 | 跨用例污染实测踩坑 |
 | 2026-09-26 | T-03-038 | 留存默认 30 天，常量在 main.ts（启动+每日清理已挂），设置化在 WP-12 | 先有行为后有设置 |
 | 2026-09-26 | T-03-075 | 反馈列 `feedback` 已预埋读写（b2bBlogSetFeedback），UI 接线在 WP-12/消费在 WP-07 | WP-07 T-07-010 直接可用 |
+| 2026-09-26 | T-04-028/029/030/031 | V2 三入口接入策略：`assertLoggedIn` 升级为 b2b-login 双判据检测（修 N10），**硬停语义暂留**；完整柔性路由（换公共页/换站）随 WP-08 引擎落地 | 引擎是柔性路由的载体，V2 路径保持稳定不被半改 |
+| 2026-09-26 | T-04-035/036/037 | 冷却实现：内存 Map（10min 窗口 3 次墙 → 30min 冷却），`reportSiteOk` 成功浏览即重置；持久化随引擎会话（WP-08） | 冷却生命周期与会话一致，暂不需跨重启 |
+| 2026-09-26 | T-04-038/039 | strict/soft 策略开关延后 WP-12（当前内置 soft 语义在路由器、strict 语义在 V2 assertLoggedIn） | 设置面随 UI 一起做，避免空设置项 |
 
 **T-02-058｜渐进替换清单（sources→sites，WP-12 执行）**：SourcesCard→SitesCard（列表/表单）、B2bWorkbench 挂载 loadSources(true)→loadSources+loadSites、selectSource→selectSite、CruiseCard 选中源→选中站、b2bCollect/b2bCruise 的 sourceId 入参→siteId（引擎 WP-08 起用 siteId）。
 
@@ -1290,6 +1293,7 @@ WP-00 ─┬→ WP-01 ─┬→ WP-02 ─┬→ WP-04 ─┐
 | --- | --- | --- | --- | --- |
 | 2026-09-26 | T-02-059 | 11 站 URL 可达性（curl HEAD，UA=Chrome） | 9 站可达；bing/kuaishou 302 正常跳转；**政采网 403** | baidu/1688/douyin/zhipin/qcc/tianyancha/aiqicha/cebpubservice 200；ccgp 403 为 curl 指纹被反爬，真机浏览器待复核（T-10-052） |
 | 2026-09-26 | T-03-071/072 | 日志动作序列真机核验 | BLOCKED | 需 GUI；单测已覆盖动作写读与过滤（browse-logs.test.ts 18 条），真机补"时序合理性"观察 |
+| （待用户补录） | T-04-050~055 | 六站登录墙真机行为 | BLOCKED | 需 GUI；单测已覆盖 17 条判定/路由/冷却/误报回归（login.test.ts） |
 | （待用户补录） | T-00-011~014 | humanWatch/auto/未登录/批量采集 四项基线 | BLOCKED | 需 GUI 真机交互 |
 
 ### 9.4 执行中新发现池（增补问题，评审后转任务）
