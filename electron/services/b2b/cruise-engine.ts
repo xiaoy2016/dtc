@@ -62,10 +62,7 @@ import {
 } from './ai-summarizer';
 import { GUEST_TEXT_SCRIPT_V2, GUEST_LINKS_SCRIPT_V2, type GuestTextV2 } from './guest-scripts';
 import { siteListAll } from '../b2b-sites';
-
-/** 拟人滚动（引擎内简化版；行为增强在 WP-09） */
-const ENGINE_SCROLL_SCRIPT =
-  '(() => { try { window.scrollBy({ top: Math.round(window.innerHeight * (0.2 + Math.random() * 0.3)), behavior: "smooth" }); } catch (e) { window.scrollBy(0, 200); } return true; })()';
+import { behaviorFor, buildScrollScript, buildSearchFillScript, lognormalPause } from './human-behavior';
 
 /* ---------- 引擎可注入的 webview 最小接口（测试用 mock 替换） ---------- */
 
@@ -435,13 +432,17 @@ class CruiseEngine {
 
         // ===== 每站页循环：entering → reading → summarizing → linking =====
         let nextUrl: string | null = site.homepage;
+        let skipNextNavigate = false;
         while (!this.stopRequested && nextUrl && this.sitePages < this.config.perSitePages && Date.now() < this.siteDeadline && Date.now() < this.globalDeadline) {
           await this.waitIfPaused();
           if (this.stopRequested) break;
 
           if (this.sitePages > 0) {
             this.state = 'entering';
-            await this.navigateWc(wc, nextUrl, site);
+            if (!skipNextNavigate) {
+              await this.navigateWc(wc, nextUrl, site);
+            }
+            skipNextNavigate = false;
             const p2 = await this.probePage(wc);
             if (p2.risk) {
               this.stats.cooldowns += 1;
@@ -495,9 +496,11 @@ class CruiseEngine {
             this.ingestPage(digest, site, relevance);
           }
 
-          // ===== linking（挑下一页：同源链接 → 搜索兜底）=====
+          // ===== linking（挑下一页：同源链接 → 人类路径搜索 → URL 兜底）=====
           this.state = 'linking';
-          nextUrl = await this.pickNextUrl(wc, site, digest);
+          const next = await this.pickNextUrl(wc, site, digest);
+          skipNextNavigate = next.navigated;
+          nextUrl = next.navigated ? (this.getWc()?.getURL() ?? null) : next.url;
           if (this.zeroGainStreak >= 3) {
             // 活锁防护（T-08-050/052）：连续 3 页零收益换站
             emitEvent({ phase: 'done', level: 'warn', message: `「${site.name}」连续 3 页无新内容，换下一站` });
@@ -562,15 +565,21 @@ class CruiseEngine {
   private async readPage(wc: EngineWc, site: B2bSite, pageUrl: string): Promise<PageDigest | null> {
     const icp = b2bIcpGet();
     const keywords = (icp?.keywords ?? []).filter(Boolean);
-    // 拟人滚动 2-3 轮（T-08-028：行为细节由 WP-09 行为层增强）
-    const rounds = 2 + (Math.random() < 0.5 ? 1 : 0);
+    // 拟人滚动 2-3 轮（T-09-003..006：变速曲线 + 对数正态停顿 + 视频长停顿）
+    const { behavior, rand } = behaviorFor(site.type);
+    const rounds = 2 + (rand() < 0.5 ? 1 : 0);
     let lastRaw: GuestTextV2 | null = null;
     for (let r = 0; r < rounds; r++) {
       if (this.stopRequested || this.paused) break;
+      const { script, videoPause } = buildScrollScript(behavior, rand, `${site.id}-${r}`);
       try {
-        await withTimeout(wc.executeJavaScript(ENGINE_SCROLL_SCRIPT), 3000);
+        const out = (await withTimeout(wc.executeJavaScript(script), 4000)) as { videoPause?: boolean; longMs?: number } | null;
+        if (videoPause || out?.videoPause) {
+          await this.nap(out?.longMs ?? behavior.longPauseMinMs);
+        } else {
+          await this.nap(lognormalPause(rand, behavior.pauseMuMs, behavior.pauseSigmaMs));
+        }
       } catch { /* 滚动失败忽略 */ }
-      await this.nap(2000 + Math.floor(Math.random() * 2500));
       if (this.stopRequested || this.paused) break;
       try {
         lastRaw = (await withTimeout(wc.executeJavaScript(GUEST_TEXT_SCRIPT_V2), 5000)) as GuestTextV2 | null;
@@ -626,8 +635,10 @@ class CruiseEngine {
     } catch { /* 入库失败不阻断浏览 */ }
   }
 
-  /** 下一页：同源链接（ICP 打分）→ 搜索兜底（T-08-039..042） */
-  private async pickNextUrl(wc: EngineWc, site: B2bSite, digest: PageDigest | null): Promise<string | null> {
+  /** 下一页：同源链接（ICP 打分）→ 人类路径搜索填词（T-09-033）→ URL 构造兜底 */
+  private async pickNextUrl(
+    wc: EngineWc, site: B2bSite, _digest: PageDigest | null
+  ): Promise<{ url: string | null; navigated: boolean }> {
     const links: Array<{ label: string; href: string; context?: string }> = [];
     try {
       const raw = (await withTimeout(wc.executeJavaScript(GUEST_LINKS_SCRIPT_V2), 5000)) as typeof links | null;
@@ -648,22 +659,39 @@ class CruiseEngine {
       .sort((a, b) => b.s - a.s);
     if (candidates.length > 0) {
       tried.add(candidates[0].href);
-      return candidates[0].href;
+      return { url: candidates[0].href, navigated: false };
     }
-    // 搜索兜底：ICP 关键词轮换（T-08-041/042 预算内）
+    // 搜索：优先人类路径（页内打字提交，T-09-033），失败才 URL 构造（T-08-039）
     if (this.config.allowSearchFill && keywords.length > 0) {
       const used = this.keywordsUsedBySite.get(site.id) ?? 0;
+      const budget = Math.min(this.config.searchKeywordsPerSite, keywords.length);
       const tpl = SEARCH_TEMPLATES[siteKeyOf(site.homepage)];
-      if (tpl && used < Math.min(this.config.searchKeywordsPerSite, keywords.length)) {
+      if (used < budget) {
         const kw = keywords[used];
         this.keywordsUsedBySite.set(site.id, used + 1);
-        const url = tpl(kw);
-        tried.add(url);
-        emitEvent({ phase: 'navigate', level: 'info', message: `「${site.name}」按 ICP 关键词搜索「${kw}」` });
-        return url;
+        if (!tried.has(`fill:${kw}`)) {
+          tried.add(`fill:${kw}`);
+          const { behavior, rand } = behaviorFor(site.type);
+          try {
+            const fill = (await withTimeout(wc.executeJavaScript(buildSearchFillScript(kw, behavior, rand)), 8000)) as
+              | { ok: boolean; reason?: string }
+              | null;
+            if (fill?.ok) {
+              emitEvent({ phase: 'navigate', level: 'info', message: `「${site.name}」已用人类路径搜索「${kw}」（逐字输入）` });
+              await this.nap(2500 + Math.floor(Math.random() * 2000)); // 等结果页渲染
+              return { url: wc.getURL() || null, navigated: true };
+            }
+          } catch { /* 填词失败 → URL 兜底 */ }
+        }
+        if (tpl) {
+          const url = tpl(kw);
+          tried.add(url);
+          emitEvent({ phase: 'navigate', level: 'info', message: `「${site.name}」按 ICP 关键词构造搜索页「${kw}」` });
+          return { url, navigated: false };
+        }
       }
     }
-    return null;
+    return { url: null, navigated: false };
   }
 
   private originOf(url: string): string {
