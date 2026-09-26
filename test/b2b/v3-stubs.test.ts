@@ -20,6 +20,7 @@ import {
   blogStats,
   sessionStart,
   sessionPause,
+  sessionStop,
   sessionStatus,
   sessionLoginStates,
 } from '../../electron/services/b2b-v3';
@@ -58,9 +59,11 @@ describe('b2b-v3 服务（sites 已实装，blog/session 仍为桩）', () => {
     await expect(blogExport({ format: 'json' })).resolves.toEqual({ path: '' });
   });
 
-  it('未实装类：session 写入面抛「未实装」而非假成功', () => {
-    expect(() => sessionStart({})).toThrow('尚未实装');
-    expect(() => sessionPause()).toThrow('尚未实装');
+  it('session 已实装：start 缺浏览器列时明确报错；status 空会话返回 null', async () => {
+    await expect(sessionStart({})).rejects.toThrow('找不到浏览器列页面');
+    expect(sessionStatus()).toBeNull();
+    expect(() => sessionPause()).not.toThrow();
+    expect(() => sessionStop()).not.toThrow();
   });
 
   it('sites 写入链路：合法 upsert 保存成功、toggle/remove 生效', () => {

@@ -128,6 +128,11 @@ export function getSession(id: string): B2bSessionRow | undefined {
   return b2bSessionGet(id);
 }
 
+/** 仅改状态不写 session-end 日志（引擎暂停用） */
+export function setSessionStatus(id: string, status: B2bSessionRow['status']): void {
+  try { b2bSessionSetStatus(id, status); } catch (e) { console.warn('[browse-logger] 状态更新失败:', (e as Error).message); }
+}
+
 export function listSessions(limit?: number): B2bSessionRow[] {
   return b2bSessionList(limit);
 }

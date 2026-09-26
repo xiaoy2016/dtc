@@ -600,9 +600,16 @@ export interface B2bBlogApi {
   feedback(id: string, feedback: 'up' | 'down' | null): Promise<void>;
 }
 
-/** 巡航会话 API（引擎控制台数据源；WP-08 实装引擎，本契约先行） */
+/** 巡航会话 API（引擎控制台数据源；WP-08 实装） */
 export interface B2bSessionApi {
-  start(input: { config?: B2bCruiseConfig; siteIds?: string[] }): Promise<B2bCruiseSession>;
+  start(input: {
+    config?: B2bCruiseConfig;
+    siteIds?: string[];
+    /** 渲染层浏览器列 webview 的 webContentsId（引擎原地驱动同一页面） */
+    webContentsId?: number;
+    /** AI 配置（模型选择来自渲染层设置；Key 由主进程注入） */
+    ai?: B2bCruiseAiConfig;
+  }): Promise<B2bCruiseSession>;
   pause(): Promise<B2bCruiseSession>;
   resume(): Promise<B2bCruiseSession>;
   stop(): Promise<B2bCruiseSession>;

@@ -1,0 +1,756 @@
+/**
+ * V3 自主巡航引擎（WP-08）——代替人在网站池里慢慢看（R1/R6）。
+ *
+ * 状态机：idle → entering → reading → summarizing → linking → (rerouting|cooldown) → next-site → closing
+ * 红线：全程前台可见（驱动用户浏览器列的 webview）；不登录自动化；风控→冷却→跳站，绝不硬闯。
+ * 柔性路由（R3）：登录墙 → publicPaths(≤2) → 换下一站 → 全墙优雅收尾。
+ * 预算（R6）：每站页数/分钟 + 全局分钟；活锁防护：连续 3 页零收益换站；同站每日频次 ≤3。
+ */
+import { webContents as electronWebContents, type WebContents } from 'electron';
+import { secureRead } from '../secure-store';
+import { SECURE_KEY } from '../../shared/secure-keys';
+import type {
+  AiPageSummary,
+  B2bCruiseConfig,
+  B2bCruiseEvent,
+  B2bCruiseSession,
+  B2bLoginState,
+  B2bSite,
+  PageDigest,
+} from '../../shared/contract';
+import {
+  detectLoginState,
+  routeOnLoginWall,
+  reportWallHit,
+  reportSiteOk,
+  isInCooldown,
+  hasNextSite,
+  wallEventMessage,
+  siteKeyOf,
+  LOGIN_PROBE_SCRIPT,
+  type LoginSiteRef,
+} from '../b2b-login';
+import { buildPageDigest } from './reader/digest-builder';
+import { addDigestToPool, type DigestPool } from './reader/pool';
+import { buildCompanyRows } from '../b2b';
+import {
+  b2bIcpGet,
+  b2bCompanyUpsertBatch,
+  b2bMetaGet,
+  b2bMetaSet,
+  type B2bIcpRow,
+} from '../sqlite';
+import {
+  logSessionStart,
+  logSessionEnd,
+  setSessionStatus,
+  logSiteEnter,
+  logPageLoaded,
+  logSummarized,
+  logLoginWall,
+  logRerouted,
+  logCooldown,
+  logSkippedBudget,
+  updateSessionRuntime,
+  getSession,
+  listSessions,
+} from '../browse-logger';
+import {
+  summarizeBatch,
+  summarizeSessionOverview,
+  type AiSummaryConfig,
+} from './ai-summarizer';
+import { GUEST_TEXT_SCRIPT_V2, GUEST_LINKS_SCRIPT_V2, type GuestTextV2 } from './guest-scripts';
+import { siteListAll } from '../b2b-sites';
+
+/** 拟人滚动（引擎内简化版；行为增强在 WP-09） */
+const ENGINE_SCROLL_SCRIPT =
+  '(() => { try { window.scrollBy({ top: Math.round(window.innerHeight * (0.2 + Math.random() * 0.3)), behavior: "smooth" }); } catch (e) { window.scrollBy(0, 200); } return true; })()';
+
+/* ---------- 引擎可注入的 webview 最小接口（测试用 mock 替换） ---------- */
+
+export interface EngineWc {
+  getURL(): string;
+  loadURL(url: string): Promise<void>;
+  executeJavaScript(code: string): Promise<unknown>;
+  isDestroyed(): boolean;
+}
+
+type WcProvider = () => EngineWc | null;
+
+const defaultWcProvider: WcProvider = () => {
+  const id = engine.currentWebContentsId;
+  if (!id) return null;
+  try {
+    const wc = electronWebContents.fromId(id);
+    if (wc && !wc.isDestroyed()) return wc as unknown as EngineWc;
+  } catch { /* destroyed */ }
+  return null;
+};
+
+/* ---------- 事件通道（main.ts 注入 mainWindow 发送器） ---------- */
+
+let eventSender: ((ev: B2bCruiseEvent) => void) | null = null;
+
+export function setCruiseEventSender(fn: ((ev: B2bCruiseEvent) => void) | null): void {
+  eventSender = fn;
+}
+
+function emitEvent(ev: B2bCruiseEvent): void {
+  try { eventSender?.(ev); } catch { /* 发送失败不影响引擎 */ }
+}
+
+/* ---------- 每日频次（T-08-053..055） ---------- */
+
+export function dailyKey(siteId: string, now = new Date()): string {
+  const ymd = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}${String(now.getDate()).padStart(2, '0')}`;
+  return `cruise_daily_${siteId}_${ymd}`;
+}
+
+export function dailyCount(siteId: string): number {
+  const raw = b2bMetaGet(dailyKey(siteId));
+  return raw ? Number(raw) || 0 : 0;
+}
+
+export function bumpDaily(siteId: string): void {
+  b2bMetaSet(dailyKey(siteId), String(dailyCount(siteId) + 1));
+}
+
+const DAILY_LIMIT = 3;
+
+/* ---------- 搜索 URL 模板（T-08-039：链接稀疏时按 ICP 关键词构造搜索页） ---------- */
+
+const SEARCH_TEMPLATES: Record<string, (kw: string) => string> = {
+  'baidu.com': (kw) => `https://www.baidu.com/s?wd=${encodeURIComponent(kw)}`,
+  'bing.com': (kw) => `https://www.bing.com/search?q=${encodeURIComponent(kw)}`,
+  'douyin.com': (kw) => `https://www.douyin.com/search/${encodeURIComponent(kw)}?type=video`,
+  'kuaishou.com': (kw) => `https://www.kuaishou.com/search/${encodeURIComponent(kw)}`,
+  '1688.com': (kw) => `https://s.1688.com/selloffer/offer_search.htm?keywords=${encodeURIComponent(kw)}`,
+  'qcc.com': (kw) => `https://www.qcc.com/web/search?key=${encodeURIComponent(kw)}`,
+  'tianyancha.com': (kw) => `https://www.tianyancha.com/search?key=${encodeURIComponent(kw)}`,
+  'aiqicha.baidu.com': (kw) => `https://aiqicha.baidu.com/s?q=${encodeURIComponent(kw)}`,
+};
+
+/* ---------- 引擎主体 ---------- */
+
+type EngineState =
+  | 'idle' | 'entering' | 'reading' | 'summarizing' | 'linking'
+  | 'rerouting' | 'cooldown' | 'closing';
+
+const DEFAULT_CONFIG: Required<B2bCruiseConfig> = {
+  perSitePages: 5,
+  perSiteMinutes: 8,
+  globalMinutes: 30,
+  allowSearchFill: true,
+  aiSummaryMode: 'ai',
+  searchKeywordsPerSite: 3,
+};
+
+const RISK_TEXT_RE = /(安全验证|拖动滑块|访问过于频繁|验证码|异常流量)/;
+const RISK_URL_RE = /(captcha|verify|security-check|wappass)/i;
+
+export interface EngineStartInput {
+  config?: B2bCruiseConfig;
+  siteIds?: string[];
+  webContentsId?: number;
+  ai?: { provider: 'openai' | 'deepseek' | 'custom'; model: string; baseUrl?: string };
+  /** 测试钩子：每站完成后回调（暂停/停止的确定性测试用） */
+  __afterSite?: (siteIdx: number, engine: CruiseEngine) => Promise<void>;
+  /** 测试钩子：覆盖 sleep（0 = 零等待） */
+  __sleepMs?: number;
+}
+
+class CruiseEngine {
+  state: EngineState = 'idle';
+  currentWebContentsId: number | null = null;
+  wcProvider: WcProvider = defaultWcProvider;
+
+  private sessionId: string | null = null;
+  private queue: B2bSite[] = [];
+  private siteCursor = 0;
+  private config: Required<B2bCruiseConfig> = { ...DEFAULT_CONFIG };
+  private aiCfg: AiSummaryConfig | null = null;
+
+  private stopRequested = false;
+  private paused = false;
+
+  private pool: DigestPool = new Map();
+  private sessionDigests: PageDigest[] = [];
+  private pageSummaries: AiPageSummary[] = [];
+  private triedUrls = new Map<string, Set<string>>();
+  private keywordsUsedBySite = new Map<string, number>();
+  private stats = { pages: 0, digests: 0, leads: 0, loginWalls: 0, reroutes: 0, cooldowns: 0, skippedBudget: 0, emptyPages: 0 };
+  private startedAt = 0;
+  private siteStartedAt = 0;
+  private sitePages = 0;
+  private zeroGainStreak = 0;
+  private lastSummaryText: B2bCruiseSession | null = null;
+  /** 测试钩子：每站完成后回调（暂停/停止确定性测试） */
+  private afterSiteHook: ((siteIdx: number, engine: CruiseEngine) => Promise<void>) | null = null;
+
+  /** 统一可中断等待 */
+  private async nap(ms: number): Promise<void> {
+    const real = this.testSleepMs ?? ms;
+    const end = Date.now() + real;
+    while (Date.now() < end) {
+      if (this.stopRequested) return;
+      // eslint-disable-next-line no-await-in-loop
+      await new Promise((r) => setTimeout(r, Math.min(100, end - Date.now())));
+    }
+  }
+
+  private testSleepMs?: number;
+
+  private getWc(): EngineWc | null {
+    const wc = this.wcProvider();
+    if (!wc || wc.isDestroyed()) return null;
+    return wc;
+  }
+
+  private asLoginRef(site: B2bSite): LoginSiteRef {
+    return { id: site.id, name: site.name, homepage: site.homepage, loginPolicy: site.loginPolicy, publicPaths: site.publicPaths };
+  }
+
+  private siteTried(siteId: string): Set<string> {
+    if (!this.triedUrls.has(siteId)) this.triedUrls.set(siteId, new Set());
+    return this.triedUrls.get(siteId)!;
+  }
+
+  private persistRuntime(): void {
+    if (!this.sessionId) return;
+    updateSessionRuntime(this.sessionId, {
+      siteQueue: this.queue.map((s) => s.id),
+      currentSiteId: this.queue[this.siteCursor]?.id,
+      stats: this.stats,
+    });
+  }
+
+  /* ---------- 生命周期 ---------- */
+
+  async start(input: EngineStartInput): Promise<B2bCruiseSession> {
+    if (this.state !== 'idle' && this.state !== 'closing') {
+      throw new Error('巡航会话已在进行中，请先停止当前会话');
+    }
+    this.stopRequested = false;
+    this.paused = false;
+    this.pool = new Map();
+    this.sessionDigests = [];
+    this.pageSummaries = [];
+    this.triedUrls = new Map();
+    this.keywordsUsedBySite = new Map();
+    this.stats = { pages: 0, digests: 0, leads: 0, loginWalls: 0, reroutes: 0, cooldowns: 0, skippedBudget: 0, emptyPages: 0 };
+    this.siteCursor = 0;
+    this.zeroGainStreak = 0;
+    this.testSleepMs = input.__sleepMs;
+    this.currentWebContentsId = input.webContentsId ?? null;
+    this.afterSiteHook = input.__afterSite ?? null;
+
+    this.config = { ...DEFAULT_CONFIG, ...(input.config ?? {}) };
+    // 预算夹取（T-08-057）
+    this.config.perSitePages = Math.max(1, Math.min(20, this.config.perSitePages));
+    this.config.perSiteMinutes = Math.max(1, Math.min(60, this.config.perSiteMinutes));
+    this.config.globalMinutes = Math.max(1, Math.min(180, this.config.globalMinutes));
+
+    const wc = this.getWc();
+    if (!wc) {
+      throw new Error('找不到浏览器列页面（请先在 B 端工作台打开浏览器列）');
+    }
+
+    // 站点队列：启用站点（siteIds 优先序），排除冷却/当日超频
+    const all = siteListAll().filter((s) => s.enabled);
+    const ordered: B2bSite[] = [];
+    for (const id of input.siteIds ?? []) {
+      const s = all.find((x) => x.id === id);
+      if (s) ordered.push(s);
+    }
+    for (const s of all) {
+      if (!ordered.includes(s)) ordered.push(s);
+    }
+    const runnable = ordered.filter((s) => !isInCooldown(s.id) && dailyCount(s.id) < DAILY_LIMIT);
+    const skipped = ordered.length - runnable.length;
+    if (runnable.length === 0) {
+      throw new Error('网站池没有可浏览的站点（全部冷却或达到当日频次上限）');
+    }
+    this.queue = runnable;
+
+    // AI 配置（T-08-062 前置）：Key 主进程注入
+    this.aiCfg = null;
+    if (input.ai && (this.config.aiSummaryMode === 'ai')) {
+      try {
+        const apiKey = await secureRead(SECURE_KEY.aiApiKey);
+        if (apiKey) this.aiCfg = { provider: input.ai.provider, model: input.ai.model, baseUrl: input.ai.baseUrl, apiKey };
+      } catch { /* 无 Key → local 模式 */ }
+    }
+
+    const session = logSessionStart({
+      id: `cru_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`,
+      budgets: { ...this.config },
+      siteQueue: this.queue.map((s) => s.id),
+    });
+    if (!session) throw new Error('会话创建失败');
+    this.sessionId = session.id;
+    this.startedAt = Date.now();
+    this.lastSummaryText = null;
+    emitEvent({ phase: 'done', level: 'info', message: `巡航开始：${this.queue.length} 站${skipped > 0 ? `（${skipped} 站因冷却/频次跳过）` : ''}` });
+
+    // 异步主循环（start 立即返回会话快照；进度经事件推送）
+    void this.runLoop().catch((e) => {
+      this.state = 'closing';
+      logSessionEnd(this.sessionId ?? '', 'failed');
+      emitEvent({ phase: 'error', level: 'error', message: `巡航异常终止：${(e as Error).message?.slice(0, 120) ?? e}` });
+    });
+
+    return this.snapshot(session.id);
+  }
+
+  private snapshot(sessionId: string): B2bCruiseSession {
+    const row = getSession(sessionId);
+    return {
+      id: sessionId,
+      status: row?.status ?? 'running',
+      budgets: this.config,
+      siteQueue: this.queue.map((s) => s.id),
+      currentSiteId: this.queue[this.siteCursor]?.id,
+      startedAt: new Date(this.startedAt).toISOString(),
+      stats: this.stats,
+    };
+  }
+
+  status(): B2bCruiseSession | null {
+    if (!this.sessionId) return null;
+    return this.snapshot(this.sessionId);
+  }
+
+  pause(): B2bCruiseSession | null {
+    if (!this.sessionId) return null;
+    this.paused = true;
+    this.persistRuntime();
+    setSessionStatus(this.sessionId, 'paused');
+    emitEvent({ phase: 'done', level: 'info', message: '巡航已暂停（现场已保留，可恢复）' });
+    return this.status();
+  }
+
+  resume(): B2bCruiseSession | null {
+    if (!this.sessionId) {
+      // 跨重启恢复：从持久化会话重建队列
+      const latest = listSessions(5).find((s) => s.status === 'paused');
+      if (!latest) throw new Error('没有可恢复的巡航会话');
+      this.sessionId = latest.id;
+      this.startedAt = Date.parse(latest.startedAt);
+      this.config = { ...DEFAULT_CONFIG, ...(latest.budgets as B2bCruiseConfig) };
+      const enabledIds = new Set(siteListAll().filter((s) => s.enabled).map((s) => s.id));
+      this.queue = latest.siteQueue
+        .map((id) => siteListAll().find((s) => s.id === id))
+        .filter((s): s is B2bSite => Boolean(s) && enabledIds.has(s!.id));
+      this.siteCursor = 0;
+      this.triedUrls = new Map();
+    }
+    this.paused = false;
+    this.stopRequested = false;
+    emitEvent({ phase: 'done', level: 'info', message: '巡航已恢复' });
+    if (this.state === 'idle' || this.state === 'closing') {
+      // 引擎循环不在跑（跨重启）：重新拉起
+      void this.runLoop().catch(() => { /* 与 start 同款兜底 */ });
+    }
+    return this.status();
+  }
+
+  stop(): B2bCruiseSession | null {
+    this.stopRequested = true;
+    this.paused = false;
+    return this.status();
+  }
+
+  private async waitIfPaused(): Promise<void> {
+    while (this.paused && !this.stopRequested) {
+      // eslint-disable-next-line no-await-in-loop
+      await new Promise((r) => setTimeout(r, 80));
+    }
+  }
+
+  private get globalDeadline(): number {
+    return this.startedAt + this.config.globalMinutes * 60_000;
+  }
+
+  private get siteDeadline(): number {
+    return this.siteStartedAt + this.config.perSiteMinutes * 60_000;
+  }
+
+  /* ---------- 主循环 ---------- */
+
+  private async runLoop(): Promise<void> {
+    this.state = 'entering';
+    let finishedNaturally = false;
+    try {
+      while (!this.stopRequested && this.siteCursor < this.queue.length && Date.now() < this.globalDeadline) {
+        await this.waitIfPaused();
+        if (this.stopRequested) break;
+
+        const site = this.queue[this.siteCursor];
+        this.siteStartedAt = Date.now();
+        this.sitePages = 0;
+        this.zeroGainStreak = 0;
+        this.state = 'entering';
+        bumpDaily(site.id);
+
+        // ===== entering（登录探测 + 风控探测，柔性路由 R3）=====
+        const wc = this.getWc();
+        if (!wc) {
+          // 用户关闭浏览器列：暂停保现场（T-08-022/024）
+          this.pause();
+          emitEvent({ phase: 'error', level: 'warn', message: '浏览器列已关闭，巡航自动暂停（重新打开后可恢复）' });
+          await this.waitIfPaused();
+          if (this.stopRequested) break;
+          continue;
+        }
+        logSiteEnter(this.sessionId ?? '', site.id, site.homepage);
+        await this.navigateWc(wc, site.homepage, site);
+
+        const probe = await this.probePage(wc);
+        if (probe.risk) {
+          // 风控：冷却 + 跳站（绝不硬闯）
+          this.state = 'cooldown';
+          this.stats.cooldowns += 1;
+          logCooldown(this.sessionId ?? '', site.id, probe.url ?? '', 'risk-page');
+          const hit = reportWallHit(site.id);
+          emitEvent({
+            phase: 'error',
+            level: 'error',
+            message: hit.cooled
+              ? `「${site.name}」风控命中，已冷却 30 分钟并跳过`
+              : `「${site.name}」风控/验证页命中，跳过该站`,
+          });
+          await this.nextSite('risk');
+          continue;
+        }
+        const login = await detectLoginState(wc, this.asLoginRef(site));
+        if (login.state === 'logged-out') {
+          this.stats.loginWalls += 1;
+          logLoginWall(this.sessionId ?? '', site.id, probe.url ?? site.homepage, 'logged-out', 'routing');
+          reportWallHit(site.id);
+          await this.rerouteOnWall(site);
+          continue;
+        }
+        reportSiteOk(site.id);
+
+        // ===== 每站页循环：entering → reading → summarizing → linking =====
+        let nextUrl: string | null = site.homepage;
+        while (!this.stopRequested && nextUrl && this.sitePages < this.config.perSitePages && Date.now() < this.siteDeadline && Date.now() < this.globalDeadline) {
+          await this.waitIfPaused();
+          if (this.stopRequested) break;
+
+          if (this.sitePages > 0) {
+            this.state = 'entering';
+            await this.navigateWc(wc, nextUrl, site);
+            const p2 = await this.probePage(wc);
+            if (p2.risk) {
+              this.stats.cooldowns += 1;
+              logCooldown(this.sessionId ?? '', site.id, p2.url ?? nextUrl, 'risk-page');
+              reportWallHit(site.id);
+              break;
+            }
+            const l2 = await detectLoginState(wc, this.asLoginRef(site));
+            if (l2.state === 'logged-out') {
+              this.stats.loginWalls += 1;
+              logLoginWall(this.sessionId ?? '', site.id, p2.url ?? nextUrl, 'logged-out', 'mid-site');
+              reportWallHit(site.id);
+              break;
+            }
+          }
+          const pageLogId = logPageLoaded(this.sessionId ?? '', site.id, nextUrl, '');
+          const before = this.pool.size;
+
+          // ===== reading（拟人滚动 + 全量摘要，T-08-028/029）=====
+          this.state = 'reading';
+          const digest = await this.readPage(wc, site, nextUrl);
+          this.stats.pages += 1;
+          this.sitePages += 1;
+          if (!digest || digest.blocks.length === 0) {
+            this.stats.emptyPages += 1;
+            this.zeroGainStreak += 1;
+          } else {
+            const gain = this.pool.size - before;
+            this.zeroGainStreak = gain > 0 ? 0 : this.zeroGainStreak + 1;
+          }
+
+          // ===== summarizing（AI 三段式，单页）=====
+          this.state = 'summarizing';
+          let relevance: 'relevant' | 'partial' | 'noise' | undefined;
+          if (digest) {
+            if (this.aiCfg) {
+              const r = await summarizeBatch(this.aiCfg, [digest]);
+              const s = r.results[0]?.summary;
+              if (s) {
+                this.pageSummaries.push(s);
+                relevance = s.relevance;
+                emitEvent({ phase: 'ai', level: s.relevance === 'noise' ? 'info' : 'success', message: `「${site.name}」${s.saw}｜${s.summary}` });
+              }
+            }
+            logSummarized(this.sessionId ?? '', site.id, digest.url, digest.digestId, relevance ?? 'noise', digest.relevancePre);
+          }
+
+          // ===== 线索提炼（弱关联入库：noise 放弃 / partial 低置信）=====
+          if (digest) {
+            this.state = 'linking';
+            this.ingestPage(digest, site, relevance);
+          }
+
+          // ===== linking（挑下一页：同源链接 → 搜索兜底）=====
+          this.state = 'linking';
+          nextUrl = await this.pickNextUrl(wc, site, digest);
+          if (this.zeroGainStreak >= 3) {
+            // 活锁防护（T-08-050/052）：连续 3 页零收益换站
+            emitEvent({ phase: 'done', level: 'warn', message: `「${site.name}」连续 3 页无新内容，换下一站` });
+            nextUrl = null;
+          }
+        }
+
+        // ===== 每站收尾 =====
+        if (this.sitePages >= this.config.perSitePages) {
+          logSkippedBudget(this.sessionId ?? '', site.id, site.homepage, `每站页数上限 ${this.config.perSitePages}`);
+        }
+        this.persistRuntime();
+        if (this.afterSiteHook) {
+          await this.afterSiteHook(this.siteCursor, this);
+        }
+        await this.nextSite('site-done');
+      }
+
+      this.state = 'closing';
+      } finally {
+      const status = this.stopRequested ? 'stopped' : 'finished';
+      // 会话总览（R7）
+      if (this.aiCfg && this.pageSummaries.length > 0) {
+        const overview = await summarizeSessionOverview(this.aiCfg, this.pageSummaries);
+        if (overview) {
+          emitEvent({ phase: 'ai', level: 'info', message: `会话总览：${overview.saw}｜${overview.summary}` });
+        }
+      }
+      logSessionEnd(this.sessionId ?? '', status, { ...this.stats });
+      emitEvent({
+        phase: 'done',
+        level: this.stats.leads > 0 ? 'success' : 'info',
+        message: `巡航结束（${status}）：${this.stats.pages} 页 / ${this.stats.digests} 摘要 / ${this.stats.leads} 线索（登录墙 ${this.stats.loginWalls}、冷却 ${this.stats.cooldowns}）`,
+      });
+      this.state = 'idle';
+      this.lastSummaryText = this.status();
+      }
+      }
+
+  /* ---------- 导航与探测 ---------- */
+
+  private async navigateWc(wc: EngineWc, url: string, _site: B2bSite): Promise<void> {
+    try {
+      await wc.loadURL(url);
+    } catch { /* 导航失败按当前页继续（零收益防护会兜底换站） */ }
+    await this.nap(1500 + Math.floor(Math.random() * 1500));
+  }
+
+  private async probePage(wc: EngineWc): Promise<{ risk: boolean; url?: string; text?: string; hasModal?: boolean }> {
+    try {
+      const probe = (await withTimeout(wc.executeJavaScript(LOGIN_PROBE_SCRIPT), 5000)) as
+        | { url?: string; text?: string; hasModal?: boolean }
+        | null;
+      if (!probe) return { risk: false };
+      const risk = RISK_TEXT_RE.test(probe.text ?? '') || RISK_URL_RE.test(probe.url ?? '');
+      return { risk, url: probe.url, text: probe.text, hasModal: probe.hasModal };
+    } catch {
+      return { risk: false };
+    }
+  }
+
+  private async readPage(wc: EngineWc, site: B2bSite, pageUrl: string): Promise<PageDigest | null> {
+    const icp = b2bIcpGet();
+    const keywords = (icp?.keywords ?? []).filter(Boolean);
+    // 拟人滚动 2-3 轮（T-08-028：行为细节由 WP-09 行为层增强）
+    const rounds = 2 + (Math.random() < 0.5 ? 1 : 0);
+    let lastRaw: GuestTextV2 | null = null;
+    for (let r = 0; r < rounds; r++) {
+      if (this.stopRequested || this.paused) break;
+      try {
+        await withTimeout(wc.executeJavaScript(ENGINE_SCROLL_SCRIPT), 3000);
+      } catch { /* 滚动失败忽略 */ }
+      await this.nap(2000 + Math.floor(Math.random() * 2500));
+      if (this.stopRequested || this.paused) break;
+      try {
+        lastRaw = (await withTimeout(wc.executeJavaScript(GUEST_TEXT_SCRIPT_V2), 5000)) as GuestTextV2 | null;
+      } catch { /* 取文失败下一轮再试 */ }
+    }
+    if (!lastRaw || !Array.isArray(lastRaw.blocks) || lastRaw.blocks.length === 0) return null;
+    const digest = buildPageDigest({
+      url: pageUrl,
+      title: lastRaw.title,
+      headings: lastRaw.headings,
+      blocks: lastRaw.blocks,
+      lists: lastRaw.lists,
+      comments: lastRaw.comments,
+      keywords,
+      siteKey: siteKeyOf(pageUrl),
+    });
+    const added = addDigestToPool(this.pool, digest);
+    this.sessionDigests.push(digest);
+    if (this.sessionDigests.length > 60) this.sessionDigests.shift();
+    this.stats.digests += added;
+    if (added > 0) {
+      emitEvent({ phase: 'ai', level: 'info', message: `「${site.name}」摘要 +${added} 段（池 ${this.pool.size}）` });
+    }
+    return digest;
+  }
+
+  /** 弱关联入库（T-08-073）：noise 放弃 / partial 低置信夹取 / relevant 正常（R5） */
+  private ingestPage(digest: PageDigest, site: B2bSite, aiRelevance: 'relevant' | 'partial' | 'noise' | undefined): void {
+    const icp: B2bIcpRow | null = b2bIcpGet();
+    if (!icp) return;
+    const relevance: 'relevant' | 'partial' | 'noise' =
+      aiRelevance ?? (digest.relevancePre >= 70 ? 'relevant' : digest.relevancePre >= 40 ? 'partial' : 'noise');
+    if (relevance === 'noise') return; // T-07-005：放弃入库但摘要留日志
+    const entries = digest.blocks.slice(0, 20).map((b) => ({
+      title: b,
+      url: digest.url,
+      company: (digest.entities?.companies ?? [])[0] ?? '',
+      region: (digest.entities?.regions ?? [])[0] ?? '',
+    }));
+    const src = { type: site.type, url: site.homepage };
+    const { rows } = buildCompanyRows(entries, src, icp, {
+      mediaSoftFilter: site.type === 'media',
+      relevance,
+      relevanceScore: aiRelevance ? undefined : digest.relevancePre,
+    });
+    if (rows.length === 0) return;
+    try {
+      const { created } = b2bCompanyUpsertBatch(rows);
+      this.stats.leads += created;
+      if (created > 0) {
+        emitEvent({ phase: 'ai', level: 'success', message: `「${site.name}」新增 ${created} 条线索（${relevance}）` });
+      }
+    } catch { /* 入库失败不阻断浏览 */ }
+  }
+
+  /** 下一页：同源链接（ICP 打分）→ 搜索兜底（T-08-039..042） */
+  private async pickNextUrl(wc: EngineWc, site: B2bSite, digest: PageDigest | null): Promise<string | null> {
+    const links: Array<{ label: string; href: string; context?: string }> = [];
+    try {
+      const raw = (await withTimeout(wc.executeJavaScript(GUEST_LINKS_SCRIPT_V2), 5000)) as typeof links | null;
+      if (Array.isArray(raw)) links.push(...raw);
+    } catch { /* 链接提取失败走搜索兜底 */ }
+    const tried = this.siteTried(site.id);
+    const icp = b2bIcpGet();
+    const keywords = (icp?.keywords ?? []).filter(Boolean);
+    const candidates = links
+      .filter((l) => !tried.has(l.href) && l.href.startsWith(this.originOf(site.homepage)))
+      .map((l) => {
+        let s = 0;
+        if (keywords.some((k) => k && (l.label.includes(k) || (l.context ?? '').includes(k)))) s += 3;
+        if (/(招聘|采购|招标|供应|招商|供应商|经销商|案例|产品)/.test(l.label)) s += 1;
+        return { href: l.href, s };
+      })
+      .filter((x) => x.s > 0)
+      .sort((a, b) => b.s - a.s);
+    if (candidates.length > 0) {
+      tried.add(candidates[0].href);
+      return candidates[0].href;
+    }
+    // 搜索兜底：ICP 关键词轮换（T-08-041/042 预算内）
+    if (this.config.allowSearchFill && keywords.length > 0) {
+      const used = this.keywordsUsedBySite.get(site.id) ?? 0;
+      const tpl = SEARCH_TEMPLATES[siteKeyOf(site.homepage)];
+      if (tpl && used < Math.min(this.config.searchKeywordsPerSite, keywords.length)) {
+        const kw = keywords[used];
+        this.keywordsUsedBySite.set(site.id, used + 1);
+        const url = tpl(kw);
+        tried.add(url);
+        emitEvent({ phase: 'navigate', level: 'info', message: `「${site.name}」按 ICP 关键词搜索「${kw}」` });
+        return url;
+      }
+    }
+    return null;
+  }
+
+  private originOf(url: string): string {
+    try { return new URL(url).origin; } catch { return ''; }
+  }
+
+  /** 登录墙柔性路由（T-08-033/034：publicPaths → 换站 → 全墙收尾） */
+  private async rerouteOnWall(site: B2bSite): Promise<void> {
+    this.state = 'rerouting';
+    const decision = routeOnLoginWall(this.asLoginRef(site), { triedUrls: this.siteTried(site.id) });
+    if (decision.kind === 'publicPaths') {
+      for (const u of decision.urls) this.siteTried(site.id).add(u);
+      logRerouted(this.sessionId ?? '', site.id, site.homepage, decision.urls[0], 'wall→publicPaths');
+      emitEvent({ phase: 'error', level: 'warn', message: wallEventMessage(site, decision) });
+      this.stats.reroutes += 1;
+      // 公共页当作下一页在本站继续（回主循环由 pickNext 逻辑自然接手）
+      this.siteCursor -= 0; // 保持当前站
+      const wc = this.getWc();
+      if (wc) {
+        await this.navigateWc(wc, decision.urls[0], site);
+        const probe = await this.probePage(wc);
+        if (!probe.risk) {
+          const digest = await this.readPage(wc, site, decision.urls[0]);
+          this.stats.pages += 1;
+          if (digest) {
+            logSummarized(this.sessionId ?? '', site.id, digest.url, digest.digestId, 'partial', digest.relevancePre);
+            this.ingestPage(digest, site, undefined);
+          }
+        }
+      }
+      await this.nextSite('after-public');
+      return;
+    }
+    emitEvent({ phase: 'error', level: 'warn', message: wallEventMessage(site, decision) });
+    await this.nextSite(decision.kind === 'nextSite' ? 'wall→nextSite' : 'finish');
+  }
+
+  /** 换站（T-08-008/009）：游标推进 + 全墙判定 */
+  private async nextSite(reason: string): Promise<void> {
+    this.siteCursor += 1;
+    this.persistRuntime();
+    if (reason.startsWith('wall') || reason === 'risk') {
+      if (!hasNextSite(this.queue.slice(this.siteCursor))) {
+        // 全墙/全冷却：优雅收尾
+        this.stopRequested = true;
+        emitEvent({ phase: 'done', level: 'warn', message: '站点池全部不可看（登录墙/风控/频次），本次浏览到此结束' });
+      }
+    }
+  }
+}
+
+async function withTimeout<T>(p: Promise<T>, timeoutMs: number): Promise<T> {
+  return Promise.race([
+    p,
+    new Promise<T>((_, reject) => setTimeout(() => reject(new Error('page call timeout')), timeoutMs)),
+  ]);
+}
+
+/* ---------- 单例 + IPC 门面 ---------- */
+
+export const engine = new CruiseEngine();
+
+export function cruiseStart(input: EngineStartInput): Promise<B2bCruiseSession> {
+  return engine.start(input);
+}
+
+export function cruisePause(): B2bCruiseSession | null {
+  return engine.pause();
+}
+
+export function cruiseResume(): B2bCruiseSession | null {
+  return engine.resume();
+}
+
+export function cruiseStop(): B2bCruiseSession | null {
+  return engine.stop();
+}
+
+export function cruiseStatus(): B2bCruiseSession | null {
+  return engine.status();
+}
+
+export function cruiseLoginStates(): Array<{ siteId: string; state: B2bLoginState; checkedAt: string }> {
+  // 站点级登录态批量探测需要打开页面，随站点适配器联调（WP-10）；当前返回冷却态
+  const out: Array<{ siteId: string; state: B2bLoginState; checkedAt: string }> = [];
+  for (const s of siteListAll().filter((x) => x.enabled)) {
+    if (isInCooldown(s.id)) out.push({ siteId: s.id, state: 'cooldown', checkedAt: new Date().toISOString() });
+  }
+  return out;
+}

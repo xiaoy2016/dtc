@@ -72,6 +72,10 @@ const TEXT_WALL: Record<string, RegExp | undefined> = {
 /** 免登站不设判据（登录墙概念不存在） */
 const NO_WALL_SITES = new Set(['baidu.com', 'bing.com', 'ccgp.gov.cn', 'cebpubservice.com']);
 
+/** 通用兜底判据（T-04-007 补：注册表未收录的自定义站点走通用特征） */
+const GENERIC_URL_WALL = /passport\.|\/login(\?|\/|$)|\/signin|sso\.|account\..*login/i;
+const GENERIC_TEXT_WALL = /(扫码登录|请先登录|登录后查看|请登录后操作|微信扫码登录|QQ扫码登录)/;
+
 /** 弹窗结构判据：通用登录浮层特征（T-04-005） */
 const MODAL_SELECTOR =
   '[data-e2e*="login"], [class*="login-modal"], [class*="loginPanel"], [class*="passport-container"], [class*="login-dialog"]';
@@ -166,9 +170,9 @@ export function classifyLogin(
   const text = probe.text ?? '';
 
   let hits = 0;
-  const urlRe = URL_WALL[key];
+  const urlRe = URL_WALL[key] ?? GENERIC_URL_WALL;
   if (urlRe && urlRe.test(url)) { hits += 1; evidence.push('url'); }
-  const textRe = TEXT_WALL[key];
+  const textRe = TEXT_WALL[key] ?? GENERIC_TEXT_WALL;
   if (textRe && textRe.test(text)) { hits += 1; evidence.push('text'); }
   if (probe.hasModal) { hits += 1; evidence.push('modal'); }
 

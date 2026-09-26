@@ -28,6 +28,14 @@ import {
   siteEnsureDefaults,
 } from './b2b-sites';
 import {
+  cruiseStart,
+  cruisePause,
+  cruiseResume,
+  cruiseStop,
+  cruiseStatus,
+  cruiseLoginStates,
+} from './b2b/cruise-engine';
+import {
   queryLogs,
   getLogDetail,
   purgeOldLogs,
@@ -37,6 +45,7 @@ import {
 } from './browse-logger';
 
 const NOT_IMPL = (cap: string) => new Error(`B2B V3「${cap}」尚未实装（见 doc6 任务清单）`);
+void NOT_IMPL; // 残余桩（blog 导出以外均已实装；保留工具函数）
 
 /* ---------- 网站池（WP-02 已实装） ---------- */
 
@@ -130,45 +139,40 @@ export function blogFeedback(id: string, feedback: 'up' | 'down' | null): void {
   setLogFeedback(id, feedback);
 }
 
-/* ---------- 巡航会话（WP-08） ---------- */
+/* ---------- 巡航会话（WP-08 已实装：引擎单例） ---------- */
 
-export function sessionStart(input?: { config?: unknown; siteIds?: string[] }): B2bCruiseSession {
-  void input;
-  throw NOT_IMPL('自主巡航引擎（WP-08）');
+export async function sessionStart(input?: {
+  config?: B2bCruiseSession['budgets'];
+  siteIds?: string[];
+  webContentsId?: number;
+  ai?: { provider: 'openai' | 'deepseek' | 'custom'; model: string; baseUrl?: string };
+}): Promise<B2bCruiseSession> {
+  return cruiseStart({
+    config: input?.config,
+    siteIds: input?.siteIds,
+    webContentsId: input?.webContentsId,
+    ai: input?.ai,
+  });
 }
 
-export function sessionPause(): B2bCruiseSession {
-  throw NOT_IMPL('自主巡航引擎（WP-08）');
+export function sessionPause(): B2bCruiseSession | null {
+  return cruisePause();
 }
 
-export function sessionResume(): B2bCruiseSession {
-  throw NOT_IMPL('自主巡航引擎（WP-08）');
+export function sessionResume(): B2bCruiseSession | null {
+  return cruiseResume();
 }
 
-export function sessionStop(): B2bCruiseSession {
-  throw NOT_IMPL('自主巡航引擎（WP-08）');
+export function sessionStop(): B2bCruiseSession | null {
+  return cruiseStop();
 }
 
 export function sessionStatus(): B2bCruiseSession | null {
-  // WP-08 引擎前的占位语义：返回最近一次未结束的会话（无则 null）
-  const [latest] = listSessions(1);
-  if (latest && (latest.status === 'running' || latest.status === 'paused')) {
-    return {
-      id: latest.id,
-      status: latest.status,
-      budgets: latest.budgets as B2bCruiseSession['budgets'],
-      siteQueue: latest.siteQueue,
-      currentSiteId: latest.currentSiteId,
-      startedAt: latest.startedAt,
-      endedAt: latest.endedAt,
-      stats: latest.stats as B2bCruiseSession['stats'],
-    };
-  }
-  return null;
+  return cruiseStatus();
 }
 
 export function sessionLoginStates(): Array<{ siteId: string; state: B2bLoginState; checkedAt: string }> {
-  return [];
+  return cruiseLoginStates();
 }
 
 /* ---------- 日志导出（T-03-041..044）：保存对话框 + 文件写入 ---------- */

@@ -85,6 +85,7 @@ import { registerBrowserControlIpc } from './services/browser-control';
 import * as b2bService from './services/b2b';
 import * as b2bV3 from './services/b2b-v3';
 import { purgeOldLogs as purgeOldBrowseLogs } from './services/browse-logger';
+import { setCruiseEventSender } from './services/b2b/cruise-engine';
 
 // ── 证书容错：仅放行已知平台域名，不全局放行 ──
 const CERT_ALLOW_DOMAINS = [
@@ -521,6 +522,11 @@ function registerIpc() {
   ipcMain.handle('b2b:session.stop', guard(() => b2bV3.sessionStop()));
   ipcMain.handle('b2b:session.status', guard(() => b2bV3.sessionStatus()));
   ipcMain.handle('b2b:session.loginStates', guard(() => b2bV3.sessionLoginStates()));
+
+  // V3 巡航事件通道（T-08-065）：引擎 → 渲染层 b2b:cruise-event
+  setCruiseEventSender((ev) => {
+    try { mainWindow?.webContents.send('b2b:cruise-event', ev); } catch { /* 主窗销毁中 */ }
+  });
 
   // V3 浏览日志留存清理（T-03-039）：启动时 + 每日一次（默认 30 天，设置项 WP-12 暴露）
   const B2B_LOG_RETENTION_DAYS = 30;
