@@ -6,7 +6,7 @@
  * 完成步打勾、当前步实心高亮。
  */
 import { Check, ChevronRight, Lock } from 'lucide-react';
-import { B2B_STEPS, computeB2bStepFlags, isB2bStepUnlocked, useB2bStore } from '@/store/b2b';
+import { B2B_STEPS, computeB2bStepFlags, isB2bStepUnlocked, normalizeStepKey, useB2bStore } from '@/store/b2b';
 import { useEmbedBrowser } from '@/store/embed-browser';
 import { cn } from '@/lib/utils';
 
@@ -27,7 +27,7 @@ export default function PipelineStepBar() {
     <div className="bg-white border border-slate-200 rounded-xl px-4 py-2.5 flex items-center gap-1 flex-wrap shadow-sm">
       <span className="text-[11px] font-medium text-slate-400 shrink-0 mr-1">获客流水线</span>
       {B2B_STEPS.map((s, i) => {
-        const isActive = s.key === step;
+        const isActive = s.key === normalizeStepKey(step);
         const isDone = flags[s.key];
         // 顺序铁律：前面所有步完成才可点击；首步永远解锁
         const unlocked = i === 0 || B2B_STEPS.slice(0, i).every((p) => flags[p.key]);

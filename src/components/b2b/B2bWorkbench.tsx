@@ -15,7 +15,7 @@
  */
 import { useEffect } from 'react';
 import { ChevronLeft, ChevronRight, PanelRightOpen } from 'lucide-react';
-import { B2B_STEPS, computeB2bStepFlags, isB2bStepUnlocked, useB2bStore } from '@/store/b2b';
+import { B2B_STEPS, computeB2bStepFlags, isB2bStepUnlocked, normalizeStepKey, useB2bStore } from '@/store/b2b';
 import { useEmbedBrowser } from '@/store/embed-browser';
 import { bridge } from '@/lib/bridge';
 import EmbedBrowser from '@/components/mining/parts/EmbedBrowser';
@@ -91,7 +91,9 @@ export default function B2bWorkbench() {
     };
   }, []);
 
-  const stepIdx = B2B_STEPS.findIndex((s) => s.key === step);
+  // 防御：step 若为 V2 兼容键（sources/manual）按归一落位取步骤条信息，避免数组越界崩溃
+  const activeStep = normalizeStepKey(step);
+  const stepIdx = B2B_STEPS.findIndex((s) => s.key === activeStep);
   const prevStep = stepIdx > 0 ? B2B_STEPS[stepIdx - 1] : null;
   const nextStep = stepIdx < B2B_STEPS.length - 1 ? B2B_STEPS[stepIdx + 1] : null;
 
@@ -122,9 +124,9 @@ export default function B2bWorkbench() {
           </button>
           <div
             className="flex-1 text-center text-[11px] text-slate-400 truncate min-w-0"
-            title={B2B_STEPS[stepIdx].desc}
+            title={B2B_STEPS[stepIdx]?.desc ?? ''}
           >
-            {B2B_STEPS[stepIdx].badge} {B2B_STEPS[stepIdx].desc}
+            {B2B_STEPS[stepIdx]?.badge ?? '①'} {B2B_STEPS[stepIdx]?.desc ?? ''}
           </div>
           <button
             onClick={() => nextStep && setStep(nextStep.key)}

@@ -73,6 +73,13 @@ export const B2B_STEPS: B2bStep[] = [
   { key: 'companies', badge: '⑤', label: '线索池', desc: '相关性过滤 → 评分排序 → 入表 CRM → 跟进' },
 ];
 
+/** V2 兼容步骤 → V3 归一（旧调用点 setStep('manual'/'sources') 统一落位，防步骤数组越界） */
+export function normalizeStepKey(step: B2bStepKey): B2bStepKey {
+  if (step === 'sources') return 'sites';
+  if (step === 'manual') return 'cruise';
+  return step;
+}
+
 /** 流水线各步完成态（V3：引擎自带柔性路由，不再强制人工确认） */
 export function computeB2bStepFlags(
   b2b: {
@@ -231,7 +238,8 @@ interface B2bState {
 
 export const useB2bStore = create<B2bState>()((set, get) => ({
   step: 'icp',
-  setStep: (key) => set({ step: key }),
+  // setStep 归一：V2 调用点（gotoManual/gotoIcp 等）统一落到 V3 步骤，防 B2B_STEPS 越界
+  setStep: (key) => set({ step: normalizeStepKey(key) }),
   icp: null,
   icpLoading: false,
   sources: [],
