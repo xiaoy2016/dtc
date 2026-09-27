@@ -1309,6 +1309,7 @@ WP-00 ─┬→ WP-01 ─┬→ WP-02 ─┬→ WP-04 ─┐
 | 2026-09-26 | T-12-042 | store 不拆 slice 文件：单 zustand store 内按 sites/session/logs/companies 分区注释 | 规模尚可控，拆分成本 > 收益 |
 | 2026-09-26 | T-12-010 | 系统通知决策复核：不做（控制台事件流 + toast 已覆盖） | 避免打扰 |
 | 2026-09-26 | T-12-055~060 | 组件渲染单测延后（需引入 @testing-library/react，进 9.5） | 逻辑层 166 单测已覆盖数据面；UI 走查真机补 |
+| 2026-09-28 | 启动暴露 | **门禁升级**：根 `tsc --noEmit` 不覆盖 electron 目录（tsconfig 分治），此前 4 个严格配置错误漏网（恒真条件/Promise 签名/shared 相对路径/any 索引）——已全部修复；**此后门禁以 `npm run build:electron`（含 noImplicitAny）为准** | 首次启动客户端即暴露，修复后 ELECTRON tsc 0 + 166 单测绿 |
 
 **T-02-058｜渐进替换清单（sources→sites，WP-12 执行）**：SourcesCard→SitesCard（列表/表单）、B2bWorkbench 挂载 loadSources(true)→loadSources+loadSites、selectSource→selectSite、CruiseCard 选中源→选中站、b2bCollect/b2bCruise 的 sourceId 入参→siteId（引擎 WP-08 起用 siteId）。
 

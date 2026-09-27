@@ -10,7 +10,7 @@
  *  - 成本：优先读 LLM usage，缺省按字符数估算
  */
 import { chat } from '../llm';
-import type { AiPageSummary, ChatMessage, LLMProviderId, PageDigest } from '../../../shared/contract';
+import type { AiPageSummary, ChatMessage, LLMProviderId, PageDigest } from '../../shared/contract';
 
 const uid = (prefix: string) =>
   `${prefix}_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;

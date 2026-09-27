@@ -180,7 +180,7 @@ export function sessionLoginStates(): Array<{ siteId: string; state: B2bLoginSta
 function exportLogsToFileDialog(
   items: Array<Record<string, unknown>>,
   format: 'json' | 'csv'
-): { path: string } {
+): Promise<{ path: string }> {
   const ext = format === 'json' ? 'json' : 'csv';
   return dialog.showSaveDialog({
     title: '导出浏览日志',

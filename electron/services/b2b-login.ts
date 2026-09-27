@@ -171,9 +171,9 @@ export function classifyLogin(
 
   let hits = 0;
   const urlRe = URL_WALL[key] ?? GENERIC_URL_WALL;
-  if (urlRe && urlRe.test(url)) { hits += 1; evidence.push('url'); }
+  if (urlRe.test(url)) { hits += 1; evidence.push('url'); }
   const textRe = TEXT_WALL[key] ?? GENERIC_TEXT_WALL;
-  if (textRe && textRe.test(text)) { hits += 1; evidence.push('text'); }
+  if (textRe.test(text)) { hits += 1; evidence.push('text'); }
   if (probe.hasModal) { hits += 1; evidence.push('modal'); }
 
   // 双判据规则：≥2 类才判未登录；1 类 → unknown；0 类 → logged-in
@@ -189,8 +189,6 @@ export async function detectLoginState(wc: ProbeWebContents, site: LoginSiteRef)
   if (site.loginPolicy === 'none' || NO_WALL_SITES.has(siteKeyOf(site.homepage))) {
     return { state: 'logged-in', evidence: ['loginPolicy=none'], checkedAt: new Date().toISOString() };
   }
-  let url = '';
-  try { url = wc.executeJavaScript ? '' : ''; } catch { /* noop */ }
   // 缓存按当前 URL（探测前先取 URL 不可靠，统一以脚本回传 url 为键）
   const probe = (await wc.executeJavaScript(LOGIN_PROBE_SCRIPT).catch(() => null)) as LoginProbe | null;
   if (!probe) {

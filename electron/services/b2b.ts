@@ -1250,7 +1250,7 @@ export async function b2bCruise(
       const batch = await summarizeBatch(aiCfg, sessionDigests);
       const ok = batch.results.filter((r) => r.summary);
       if (ok.length > 0) {
-        const rel = { relevant: 0, partial: 0, noise: 0 };
+        const rel: Record<'relevant' | 'partial' | 'noise', number> = { relevant: 0, partial: 0, noise: 0 };
         for (const r of ok) rel[r.summary!.relevance] += 1;
         summary.logs.push(
           `AI 三段式：${ok.length}/${sessionDigests.length} 页完成（relevant ${rel.relevant} / partial ${rel.partial} / noise ${rel.noise}）${batch.degraded ? `｜批量失败已降级逐页（${batch.reason}）` : ''}`
