@@ -176,6 +176,53 @@ describe('引擎全链（mock webContents）', () => {
     expect((getDb().prepare(`SELECT COUNT(*) c FROM b2b_browse_logs WHERE action='skipped-budget'`).get() as { c: number }).c).toBe(1);
   });
 
+  it('回环防护：同页变体链接（#fragment）不重复浏览（真机"一直看同一页"回归）', async () => {
+    // 复现：SPA 页面 tab/筛选链接全是同页 hash 变体，且每次取文都有"新"内容
+    // （滚动出新卡片）→ 旧代码零收益防护不触发，5 页预算全耗在同一页
+    const ids = await seedSites(['loop.test']);
+    engine.wcProvider = () => makeWc({
+      'loop.test': {
+        blocks: (n) => [`同页第${n}次读取：华信五金精密加工新卡片${n}`],
+        links: () => [{ label: '精密加工精选', href: `https://loop.test/#tab${Math.floor(Math.random() * 1e9)}` }],
+      },
+    });
+    await engine.start({ siteIds: ids, webContentsId: 1, config: { perSitePages: 5, allowSearchFill: false, aiSummaryMode: 'off' }, __sleepMs: 0 });
+    await waitIdle();
+    const urls = getDb().prepare(`SELECT url FROM b2b_browse_logs WHERE action='page-loaded'`).all() as Array<{ url: string }>;
+    const distinct = new Set(urls.map((u) => u.url.split('#')[0].replace(/\/+$/, '')));
+    expect(distinct.size).toBe(1);      // 只有同一个页面
+    expect(urls.length).toBe(1);        // 只读一次（旧代码读 5 次）
+    expect(getSessionStats().pages).toBe(1);
+    expect(events.some((e) => e.message.includes('巡航结束'))).toBe(true); // 会话正常收尾
+  });
+
+  it('回环防护：搜索兜底不重复构造已看过的结果页（换关键词推进）', async () => {
+    const ids = await seedSites(['www.baidu.com']);
+    let cur = 'https://www.baidu.com/';
+    let n = 0;
+    engine.wcProvider = () => ({
+      getURL: () => cur,
+      isDestroyed: () => false,
+      async loadURL(u: string) { cur = u; },
+      async executeJavaScript(code: string) {
+        if (code.includes('hasModal')) return { url: cur, text: '正常页面', hasModal: false };
+        if (code.includes('headings')) {
+          return { url: cur, title: `结果${++n}`, headings: [], lists: [], comments: [], blocks: [`结果页新卡片${n}：华信精密加工`], scrollY: 1, innerHeight: 2 };
+        }
+        if (code.includes('a[href]')) return []; // 结果页无可跳链接
+        return null;
+      },
+    });
+    await engine.start({ siteIds: ids, webContentsId: 1, config: { perSitePages: 5, aiSummaryMode: 'off' }, __sleepMs: 0 });
+    await waitIdle();
+    const urls = getDb().prepare(`SELECT url FROM b2b_browse_logs WHERE action='page-loaded'`).all() as Array<{ url: string }>;
+    // 首页 + 各关键词结果页各一次，无重复
+    const distinct = new Set(urls.map((u) => u.url.split('#')[0].replace(/\/+$/, '')));
+    expect(distinct.size).toBe(urls.length);
+    expect(urls.length).toBeGreaterThanOrEqual(2); // 首页 + 至少一个搜索结果页
+    expect(urls.some((u) => u.url.includes('/s?wd='))).toBe(true);
+  });
+
   it('T-08-085 暂停/恢复/停止：afterSite 钩子确定性驱动', async () => {
     const ids = await seedSites(['p1.test', 'p2.test', 'p3.test']);
     for (const h of ['p1.test', 'p2.test', 'p3.test']) {

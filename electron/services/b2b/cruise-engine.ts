@@ -450,16 +450,17 @@ class CruiseEngine {
         // ===== 每站页循环：entering → reading → summarizing → linking =====
         let nextUrl: string | null = site.homepage;
         let skipNextNavigate = false;
+        let forceNavigate = false;
         while (!this.stopRequested && nextUrl && this.sitePages < this.config.perSitePages && Date.now() < this.siteDeadline && Date.now() < this.globalDeadline) {
           await this.waitIfPaused();
           if (this.stopRequested) break;
 
-          if (this.sitePages > 0) {
+          if (this.sitePages > 0 || forceNavigate) {
+            forceNavigate = false;
             this.state = 'entering';
             if (!skipNextNavigate) {
               await this.navigateWc(wc, nextUrl, site);
             }
-            skipNextNavigate = false;
             const p2 = await this.probePage(wc);
             if (p2.risk) {
               this.stats.cooldowns += 1;
@@ -475,6 +476,31 @@ class CruiseEngine {
               break;
             }
           }
+          skipNextNavigate = false;
+
+          // ===== 回环防护（T-08-012 补全）：这一页已看过 → 不再重复浏览，直接重新挑 =====
+          const actualClean = this.cleanUrl(wc.getURL() || nextUrl || '');
+          if (this.siteTried(site.id).has(actualClean)) {
+            this.zeroGainStreak += 1;
+            if (this.zeroGainStreak >= 3) {
+              emitEvent({ phase: 'done', level: 'warn', message: `「${site.name}」没有可看的新页面了，换下一站` });
+              break;
+            }
+            const again = await this.pickNextUrl(wc, site, null);
+            if (again.navigated) {
+              nextUrl = wc.getURL() || null;
+              skipNextNavigate = true;
+            } else {
+              nextUrl = again.url;
+            }
+            if (!nextUrl) {
+              emitEvent({ phase: 'done', level: 'info', message: `「${site.name}」这一站看完了，换下一站` });
+              break;
+            }
+            forceNavigate = true; // 下轮强制走导航+探测（repick 出的新页必须过风控/登录检查）
+            continue;
+          }
+          this.siteTried(site.id).add(actualClean);
           const pageLogId = logPageLoaded(this.sessionId ?? '', site.id, nextUrl, '');
           const before = this.pool.size;
 
@@ -517,7 +543,7 @@ class CruiseEngine {
           this.state = 'linking';
           const next = await this.pickNextUrl(wc, site, digest);
           skipNextNavigate = next.navigated;
-          nextUrl = next.navigated ? (this.getWc()?.getURL() ?? null) : next.url;
+          nextUrl = next.navigated ? (wc.getURL() || null) : next.url;
           if (this.zeroGainStreak >= 3) {
             // 活锁防护（T-08-050/052）：连续 3 页零收益换站
             emitEvent({ phase: 'done', level: 'warn', message: `「${site.name}」连续 3 页无新内容，换下一站` });
@@ -665,7 +691,7 @@ class CruiseEngine {
     const icp = b2bIcpGet();
     const keywords = (icp?.keywords ?? []).filter(Boolean);
     const candidates = links
-      .filter((l) => !tried.has(l.href) && l.href.startsWith(this.originOf(site.homepage)))
+      .filter((l) => !tried.has(this.cleanUrl(l.href)) && l.href.startsWith(this.originOf(site.homepage)))
       .map((l) => {
         let s = 0;
         if (keywords.some((k) => k && (l.label.includes(k) || (l.context ?? '').includes(k)))) s += 3;
@@ -675,36 +701,39 @@ class CruiseEngine {
       .filter((x) => x.s > 0)
       .sort((a, b) => b.s - a.s);
     if (candidates.length > 0) {
-      tried.add(candidates[0].href);
+      // 注意：此处不登记 tried——URL 统一由页循环读页前登记（否则回环检查会误判）
       return { url: candidates[0].href, navigated: false };
     }
-    // 搜索：优先人类路径（页内打字提交，T-09-033），失败才 URL 构造（T-08-039）
+    // 搜索：遍历关键词预算，结果页已看过的词直接换下一个（防同页回环）；
+    // 优先人类路径（页内打字提交，T-09-033），失败才 URL 构造（T-08-039）
     if (this.config.allowSearchFill && keywords.length > 0) {
-      const used = this.keywordsUsedBySite.get(site.id) ?? 0;
-      const budget = Math.min(this.config.searchKeywordsPerSite, keywords.length);
       const tpl = SEARCH_TEMPLATES[siteKeyOf(site.homepage)];
-      if (used < budget) {
-        const kw = keywords[used];
-        this.keywordsUsedBySite.set(site.id, used + 1);
-        if (!tried.has(`fill:${kw}`)) {
-          tried.add(`fill:${kw}`);
-          const { behavior, rand } = behaviorFor(site.type);
-          try {
-            const fill = (await withTimeout(wc.executeJavaScript(buildSearchFillScript(kw, behavior, rand)), 8000)) as
-              | { ok: boolean; reason?: string }
-              | null;
-            if (fill?.ok) {
-              emitEvent({ phase: 'navigate', level: 'info', message: `「${site.name}」已用人类路径搜索「${kw}」（逐字输入）` });
-              await this.nap(2500 + Math.floor(Math.random() * 2000)); // 等结果页渲染
+      const used0 = this.keywordsUsedBySite.get(site.id) ?? 0;
+      const budget = Math.min(this.config.searchKeywordsPerSite, keywords.length);
+      for (let i = used0; i < budget; i++) {
+        const kw = keywords[i];
+        if (!kw) break;
+        const tplUrl = tpl ? this.cleanUrl(tpl(kw)) : null;
+        if (tplUrl && tried.has(tplUrl)) continue; // 该词的结果页已看过 → 换词
+        this.keywordsUsedBySite.set(site.id, i + 1);
+        const { behavior, rand } = behaviorFor(site.type);
+        try {
+          const fill = (await withTimeout(wc.executeJavaScript(buildSearchFillScript(kw, behavior, rand)), 8000)) as
+            | { ok: boolean; reason?: string }
+            | null;
+          if (fill?.ok) {
+            emitEvent({ phase: 'navigate', level: 'info', message: `「${site.name}」已用人类路径搜索「${kw}」（逐字输入）` });
+            await this.nap(2500 + Math.floor(Math.random() * 2000)); // 等结果页渲染
+            const actualClean = this.cleanUrl(wc.getURL() || '');
+            if (actualClean) {
               return { url: wc.getURL() || null, navigated: true };
             }
-          } catch { /* 填词失败 → URL 兜底 */ }
-        }
-        if (tpl) {
-          const url = tpl(kw);
-          tried.add(url);
+            continue; // 填充后拿不到 URL → 换下一个词
+          }
+        } catch { /* 填词失败 → URL 兜底 */ }
+        if (tplUrl) {
           emitEvent({ phase: 'navigate', level: 'info', message: `「${site.name}」按 ICP 关键词构造搜索页「${kw}」` });
-          return { url, navigated: false };
+          return { url: tpl(kw), navigated: false };
         }
       }
     }
@@ -715,12 +744,20 @@ class CruiseEngine {
     try { return new URL(url).origin; } catch { return ''; }
   }
 
+  /** URL 归一（回环判定基线）：去 hash、去尾斜杠——fill 后的实际 URL 与模板构造 URL 同页不同串时判等 */
+  private cleanUrl(url: string): string {
+    try {
+      const u = new URL(url);
+      return `${u.origin}${u.pathname.replace(/\/+$/, '')}${u.search}`;
+    } catch { return url.split('#')[0]; }
+  }
+
   /** 登录墙柔性路由（T-08-033/034：publicPaths → 换站 → 全墙收尾） */
   private async rerouteOnWall(site: B2bSite): Promise<void> {
     this.state = 'rerouting';
     const decision = routeOnLoginWall(this.asLoginRef(site), { triedUrls: this.siteTried(site.id) });
     if (decision.kind === 'publicPaths') {
-      for (const u of decision.urls) this.siteTried(site.id).add(u);
+      for (const u of decision.urls) this.siteTried(site.id).add(this.cleanUrl(u));
       logRerouted(this.sessionId ?? '', site.id, site.homepage, decision.urls[0], 'wall→publicPaths');
       emitEvent({ phase: 'error', level: 'warn', message: wallEventMessage(site, decision) });
       this.stats.reroutes += 1;
