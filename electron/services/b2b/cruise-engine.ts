@@ -418,7 +418,13 @@ class CruiseEngine {
           continue;
         }
         logSiteEnter(this.sessionId ?? '', site.id, site.homepage);
-        await this.navigateWc(wc, site.homepage, site);
+        const entered = await this.navigateWc(wc, site.homepage, site);
+        if (!entered) {
+          // 站点首页加载/渲染失败：不在灰页停留，直接换下一站
+          emitEvent({ phase: 'error', level: 'warn', message: `「${site.name}」页面加载异常，跳过该站` });
+          await this.nextSite('load-failed');
+          continue;
+        }
 
         const probe = await this.probePage(wc);
         if (probe.risk) {
@@ -459,7 +465,24 @@ class CruiseEngine {
             forceNavigate = false;
             this.state = 'entering';
             if (!skipNextNavigate) {
-              await this.navigateWc(wc, nextUrl, site);
+              const ok = await this.navigateWc(wc, nextUrl, site);
+              if (!ok) {
+                // 该页加载/渲染失败：计入零收益并重新挑选（快速跳过灰页）
+                this.zeroGainStreak += 2;
+                if (this.zeroGainStreak >= 3) {
+                  emitEvent({ phase: 'done', level: 'warn', message: `「${site.name}」页面连续加载异常，换下一站` });
+                  break;
+                }
+                const again = await this.pickNextUrl(wc, site, null);
+                if (again.navigated) { nextUrl = wc.getURL() || null; skipNextNavigate = true; }
+                else { nextUrl = again.url; }
+                if (!nextUrl) {
+                  emitEvent({ phase: 'done', level: 'info', message: `「${site.name}」这一站看完了，换下一站` });
+                  break;
+                }
+                forceNavigate = true;
+                continue;
+              }
             }
             const p2 = await this.probePage(wc);
             if (p2.risk) {
@@ -598,13 +621,15 @@ class CruiseEngine {
     }
   }
 
-  private async navigateWc(wc: EngineWc, url: string, _site: B2bSite): Promise<void> {
+  /** 导航并等渲染完成；返回 false = 加载/渲染失败（调用方快速计入零收益，不在灰页停留） */
+  private async navigateWc(wc: EngineWc, url: string, _site: B2bSite): Promise<boolean> {
     try {
       await wc.loadURL(url);
-    } catch { /* 导航失败按当前页继续（零收益防护会兜底换站） */ }
+    } catch { return false; }
     await this.waitRendered(wc);
     // 渲染完成后的短拟人静默（节奏永远慢于真人）
     await this.nap(600 + Math.floor(Math.random() * 800));
+    return true;
   }
 
   private async probePage(wc: EngineWc): Promise<{ risk: boolean; url?: string; text?: string; hasModal?: boolean }> {
@@ -706,7 +731,7 @@ class CruiseEngine {
     const icp = b2bIcpGet();
     const keywords = (icp?.keywords ?? []).filter(Boolean);
     const candidates = links
-      .filter((l) => !tried.has(this.cleanUrl(l.href)) && l.href.startsWith(this.originOf(site.homepage)))
+      .filter((l) => !tried.has(this.cleanUrl(l.href)) && this.sameSite(l.href, site.homepage))
       .map((l) => {
         let s = 0;
         if (keywords.some((k) => k && (l.label.includes(k) || (l.context ?? '').includes(k)))) s += 3;
@@ -758,6 +783,15 @@ class CruiseEngine {
 
   private originOf(url: string): string {
     try { return new URL(url).origin; } catch { return ''; }
+  }
+
+  /** 同站判定（跨子域互通）：s.1688.com 与 www.1688.com 属同一站 */
+  private sameSite(a: string, b: string): boolean {
+    try {
+      const h1 = new URL(a).hostname;
+      const h2 = new URL(b).hostname;
+      return h1 === h2 || h1.endsWith('.' + h2) || h2.endsWith('.' + h1);
+    } catch { return false; }
   }
 
   /** URL 归一（回环判定基线）：去 hash、去尾斜杠——fill 后的实际 URL 与模板构造 URL 同页不同串时判等 */
