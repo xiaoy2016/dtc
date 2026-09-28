@@ -465,6 +465,16 @@ class CruiseEngine {
           continue;
         }
         this.loadFailStreak = 0;
+        // 落地在登录页（站点把入口页 302 到登录）→ 直接换站（天眼查等强制登录站）
+        const landed = wc.getURL() || '';
+        if (/\/login(\?|$)|\/signin|passport\./i.test(landed)) {
+          this.stats.loginWalls += 1;
+          logLoginWall(this.sessionId ?? '', site.id, landed, 'logged-out', 'entry-redirect');
+          reportWallHit(site.id);
+          emitEvent({ phase: 'error', level: 'warn', message: `「${site.name}」入口跳转登录页（未登录），换下一站——登录后可看完整内容` });
+          await this.nextSite('login-redirect');
+          continue;
+        }
 
         const probe = await this.probePage(wc);
         if (probe.risk) {
@@ -525,6 +535,14 @@ class CruiseEngine {
               }
             }
             const p2 = await this.probePage(wc);
+            // 页中导航落地登录页（详情页 302 到 /login，如天眼查公司页）→ 记登录墙换站
+            const p2Url = wc.getURL() || '';
+            if (/\/login(\?|$)|\/signin|passport\./i.test(p2Url)) {
+              this.stats.loginWalls += 1;
+              logLoginWall(this.sessionId ?? '', site.id, p2Url, 'logged-out', 'mid-site-redirect');
+              reportWallHit(site.id);
+              break;
+            }
             if (p2.risk) {
               this.stats.cooldowns += 1;
               logCooldown(this.sessionId ?? '', site.id, p2.url ?? nextUrl, 'risk-page');
