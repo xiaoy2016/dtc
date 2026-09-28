@@ -409,6 +409,8 @@ export interface B2bApi {
   pushToCrm(minScore: number): Promise<{ pushed: number }>;
   /** ⑥ 单条入表（精确推送指定企业，不受阈值影响） */
   pushOne(id: string): Promise<{ pushed: number }>;
+  /** 重置工作流：清空 ICP/网站池/浏览日志/线索池等全部工作流数据（用户决策 2026-09-28） */
+  resetWorkflow(): Promise<{ cleared: string[] }>;
 }
 
 /* ---------------- B2B V3：自主浏览引擎（网站池 / 浏览日志 / 巡航会话） ----------------

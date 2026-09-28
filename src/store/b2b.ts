@@ -514,6 +514,27 @@ export const useB2bStore = create<B2bState>()((set, get) => ({
   startSession: async (config) => {
     if (get().sessionBusy) return;
     const embed = useEmbedBrowser.getState();
+    // 引擎驱动的是右侧可见页面（红线：全程前台可见）——启动前把浏览器列就绪：
+    // 托管占位中先解除；列未开先打开；列内无页面时打开网站池第一个启用站点（左侧指令 → 右侧渲染）
+    if (embed.hosted) embed.endHosted();
+    if (!embed.open) embed.toggleBrowser();
+    let wcId = embed.webContentsId;
+    if (!wcId) {
+      if (!embed.url) {
+        const site = get().sites.find((s) => s.enabled);
+        if (site) embed.openUrl(site.homepage, site.name);
+      }
+      // 等 webview dom-ready 注册 webContentsId（最多 ~7.5s）
+      for (let i = 0; i < 50; i++) {
+        await new Promise((r) => setTimeout(r, 150));
+        const id = useEmbedBrowser.getState().webContentsId;
+        if (id) { wcId = id; break; }
+      }
+    }
+    if (!wcId) {
+      toast.error('浏览器列未就绪：请确认右侧浏览器列已打开并加载出页面后再开始');
+      return;
+    }
     const st = useSettingsStore.getState().settings;
     set({ sessionBusy: true, cruiseEvents: [] });
     try {
@@ -528,7 +549,7 @@ export const useB2bStore = create<B2bState>()((set, get) => ({
       };
       const info = await bridge.b2bSession.start({
         config: full,
-        ...(embed.webContentsId ? { webContentsId: embed.webContentsId } : {}),
+        webContentsId: wcId,
         ...(st.apiKeyConfigured && st.model
           ? { ai: { provider: st.provider, model: st.model, baseUrl: st.baseUrl || undefined } }
           : {}),

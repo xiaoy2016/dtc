@@ -174,6 +174,9 @@ const fallback: BridgeApi = {
     pushOne: async () => {
       throw new Error('浏览器模式不支持 B 端获客流水线，请使用桌面端');
     },
+    resetWorkflow: async () => {
+      throw new Error('浏览器模式不支持 B 端获客流水线，请使用桌面端');
+    },
   },
   // B2B V3：浏览器模式降级（查询空集合，写入类抛错——与 b2b 同策略，不造假数据）
   b2bSites: {

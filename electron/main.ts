@@ -74,6 +74,7 @@ import {
   followupListDue,
   followupComplete,
   followupRemove,
+  b2bResetWorkflow,
 } from './services/sqlite';
 import { evidenceAttach, evidenceList, evidenceRemove } from './services/mining/evidence';
 import * as miningService from './services/mining';
@@ -512,6 +513,7 @@ function registerIpc() {
   ipcMain.handle('b2b:companyIgnore', guard((_e: any, id: string) => b2bService.b2bCompanyIgnore(id)));
   ipcMain.handle('b2b:pushToCrm', guard((_e: any, minScore: number) => b2bService.b2bPushToCrm(minScore)));
   ipcMain.handle('b2b:pushOne', guard((_e: any, id: string) => b2bService.b2bPushOne(id)));
+  ipcMain.handle('b2b:resetWorkflow', guard(() => b2bResetWorkflow()));
 
   /* ---------- B2B V3：网站池 / 浏览日志 / 巡航会话（WP-01 骨架，WP-02/03/08 逐个实装） ---------- */
   ipcMain.handle('b2b:sites.list', guard(() => b2bV3.sitesList()));

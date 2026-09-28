@@ -77,6 +77,7 @@ const bridge: BridgeApi = {
     companyIgnore: (id) => ipcRenderer.invoke('b2b:companyIgnore', id),
     pushToCrm: (minScore) => ipcRenderer.invoke('b2b:pushToCrm', minScore),
     pushOne: (id) => ipcRenderer.invoke('b2b:pushOne', id),
+    resetWorkflow: () => ipcRenderer.invoke('b2b:resetWorkflow'),
   },
   // B2B V3：网站池 / 浏览日志 / 巡航会话（WP-01 契约先行，主进程 WP-02/03/08 逐个实装）
   b2bSites: {

@@ -3261,6 +3261,34 @@ export function b2bCompanyGetById(id: string): B2bCompanyRow | undefined {
   return row ? mapCompanyRow(row) : undefined;
 }
 
+/** 重置 B 端获客工作流（用户决策 2026-09-28）：清空全部工作流数据，幂等可重复执行 */
+export function b2bResetWorkflow(): { cleared: string[] } {
+  const d = getDb();
+  const tables = [
+    'b2b_companies',
+    'b2b_browse_logs',
+    'b2b_browse_sessions',
+    'b2b_page_digests',
+    'b2b_sites',
+    'b2b_sources',
+    'b2b_icp',
+    'b2b_meta',
+  ];
+  const cleared: string[] = [];
+  const tx = d.transaction(() => {
+    for (const t of tables) {
+      try {
+        d.prepare(`DELETE FROM ${t}`).run();
+        cleared.push(t);
+      } catch {
+        // 表不存在（旧库未迁移到该模块）——跳过
+      }
+    }
+  });
+  tx();
+  return { cleared };
+}
+
 /** 批量更新企业状态（事务原子操作，配合 leadBatchInsert 使用） */
 export function b2bCompanySetStatusBatch(ids: string[], status: B2bCompanyRow['status']): void {
   if (ids.length === 0) return;
