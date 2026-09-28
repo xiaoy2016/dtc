@@ -3,7 +3,7 @@
  *
  * 用 <webview> 把第三方页面嵌进获客执行台右侧固定列：
  *   - 自由浏览：地址栏输入网址直接浏览平台页面
- *   - 快捷入口：抖音/小红书/快手/知乎/贴吧一键直达；重启后自动恢复上次页面
+ *   - 左侧指令渲染：数据源/网站池选定后引擎驱动此列渲染浏览（B2B-V3）；重启后自动恢复上次页面
  *   - 打开原帖：LeadCard 等入口调 openUrl() 导航到原帖
  *   - 托管执行：主进程挖掘/互动自动化的 WebContentsView 按本列区域挂载（不弹独立窗口），
  *     面板负责布局并把区域坐标回报给主进程（embedHost.setBounds）
@@ -42,18 +42,6 @@ const CLEAN_UA = /Windows/.test(navigator.userAgent) ? UA_WIN : UA_MAC;
 
 const ICON_BTN =
   'flex items-center justify-center h-7 w-7 rounded hover:bg-slate-100 text-slate-500 hover:text-slate-700 transition-colors';
-
-/**
- * 渠道快捷入口（与挖掘采集器支持的平台一一对应）：
- * 点击直达平台首页，省去每次手动输入网址；「开始挖掘」只认这五个平台的内容页。
- */
-const QUICK_LINKS: Array<{ label: string; url: string }> = [
-  { label: '抖音', url: 'https://www.douyin.com/' },
-  { label: '小红书', url: 'https://www.xiaohongshu.com/' },
-  { label: '快手', url: 'https://www.kuaishou.com/' },
-  { label: '知乎', url: 'https://www.zhihu.com/' },
-  { label: '贴吧', url: 'https://tieba.baidu.com/' },
-];
 
 /** 记住上次浏览的页面：重启后自动恢复，免重复输入 */
 const LAST_URL_KEY = 'embed-browser-last-url';
@@ -419,36 +407,6 @@ export default function EmbedBrowser() {
           <X size={14} />
         </button>
       </div>
-      {/* 渠道快捷入口：一键直达平台，省去手动输入网址 */}
-      {!hosted && (
-        <div className="flex items-center gap-1.5 px-3 py-1.5 border-b border-slate-100 bg-white flex-wrap">
-          <span className="text-[10px] text-slate-400 shrink-0">快捷入口：</span>
-          {QUICK_LINKS.map((l) => (
-            <button
-              key={l.url}
-              onClick={() => {
-                if (useEmbedBrowser.getState().url === l.url) {
-                  // 同址重复点击 = 强制重载（重挂元素，覆盖上次加载失败的场景）
-                  lastLoaded.current = null;
-                  setViewKey((k) => k + 1);
-                  return;
-                }
-                useEmbedBrowser.getState().openUrl(l.url, l.label);
-              }}
-              title={l.url}
-              className={cn(
-                'px-2 py-0.5 rounded-full text-[11px] border transition-all',
-                curUrl.startsWith(l.url)
-                  ? 'bg-slate-800 text-white border-slate-800'
-                  : 'bg-white text-slate-500 border-slate-200 hover:border-slate-400'
-              )}
-            >
-              {l.label}
-            </button>
-          ))}
-        </div>
-      )}
-
       {/* 页面区：托管模式 = 执行现场占位（原生视图按此区域挂载）；否则 = webview / 空态 */}
       <div ref={bodyRef} className="relative h-[calc(100vh-190px)] min-h-[420px] bg-white">
         {hosted ? (
@@ -468,7 +426,7 @@ export default function EmbedBrowser() {
         ) : (
           <div className="h-full w-full flex flex-col items-center justify-center gap-2 bg-slate-50/60 text-slate-300">
             <MonitorPlay size={40} />
-            <span className="text-xs">点上方快捷入口或输入网址浏览平台页面，也可点线索卡片「打开原帖」</span>
+            <span className="text-xs">在左侧选定数据源/站点后，引擎驱动此列渲染并浏览分析；也可点线索卡片「打开原帖」</span>
           </div>
         )}
         {loading && <div className="absolute inset-x-0 top-0 h-0.5 bg-blue-500 animate-pulse" />}
