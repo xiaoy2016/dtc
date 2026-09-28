@@ -164,6 +164,18 @@ const DEFAULT_CONFIG: Required<B2bCruiseConfig> = {
 const RISK_TEXT_RE = /(安全验证|拖动滑块|访问过于频繁|验证码|异常流量)/;
 const RISK_URL_RE = /(captcha|verify|security-check|wappass)/i;
 
+/** 站点路径经验（自愈记忆）：走不通的路径记下来，下次会话直接绕开 */
+interface SitePathKnowledge {
+  /** 该站有效的搜索方式：fill=页内填充 url=网址直达 */
+  searchMode?: 'fill' | 'url';
+  /** 已证实无结果的关键词（结果页 0 条） */
+  deadKeywords?: string[];
+  /** 评论展开是否有效 */
+  commentsOk?: boolean;
+  updatedAt?: string;
+}
+const pathKeyOf = (siteId: string) => `cruise_path_${siteId}`;
+
 export interface EngineStartInput {
   config?: B2bCruiseConfig;
   siteIds?: string[];
@@ -198,6 +210,10 @@ class CruiseEngine {
   private pendingDetails: string[] = [];
   /** 当前页链接快照（pickNextUrl 开头提取，collectItems 消费） */
   private pendingLinksCache: Array<{ label: string; href: string; context?: string }> | null = null;
+  /** 路径自愈：当前站的路径经验 + 失败计数 */
+  private pathK: SitePathKnowledge = {};
+  private currentKw: string | null = null;
+  private fillFailStreak = 0;
   private stats = { pages: 0, digests: 0, leads: 0, loginWalls: 0, reroutes: 0, cooldowns: 0, skippedBudget: 0, emptyPages: 0 };
   private startedAt = 0;
   private siteStartedAt = 0;
@@ -412,6 +428,13 @@ class CruiseEngine {
         this.sitePages = 0;
         this.zeroGainStreak = 0;
         this.state = 'entering';
+        // 路径自愈：载入该站的历史经验（上次走不通的路径这次直接绕开）
+        try {
+          const raw = b2bMetaGet(pathKeyOf(site.id));
+          this.pathK = raw ? (JSON.parse(raw) as SitePathKnowledge) : {};
+        } catch { this.pathK = {}; }
+        this.currentKw = null;
+        this.fillFailStreak = 0;
         bumpDaily(site.id);
 
         // ===== entering（登录探测 + 风控探测，柔性路由 R3）=====
@@ -774,7 +797,13 @@ class CruiseEngine {
     if (isResults) {
       const first = collectItems();
       if (first) return { url: first, navigated: false };
-      // 结果页无可看 item → 搜下一个词（落到底部搜索逻辑）
+      // 路径自愈：该关键词无结果 → 记入死词（下次会话直接跳过），换下一个词
+      if (this.currentKw) {
+        const dead = new Set(this.pathK.deadKeywords ?? []);
+        dead.add(this.currentKw);
+        this.pathK.deadKeywords = [...dead];
+        emitEvent({ phase: 'navigate', level: 'warn', message: `「${site.name}」搜索「${this.currentKw}」无结果，换关键词（已记住）` });
+      }
     }
 
     // ③ 搜索优先：按 ICP 关键词逐词搜索（人类路径 → URL 构造兜底）
@@ -785,24 +814,36 @@ class CruiseEngine {
       for (let i = used0; i < budget; i++) {
         const kw = keywords[i];
         if (!kw) break;
+        // 路径自愈：已证实无结果的词直接跳过（不占预算）
+        if (this.pathK.deadKeywords?.includes(kw)) continue;
+        this.currentKw = kw;
         const tplUrl = tpl ? this.cleanUrl(tpl(kw)) : null;
         if (tplUrl && tried.has(tplUrl)) continue; // 该词的结果页已看过 → 换词
         this.keywordsUsedBySite.set(site.id, i + 1);
-        const { behavior, rand } = behaviorFor(site.type);
-        try {
-          const fill = (await withTimeout(wc.executeJavaScript(buildSearchFillScript(kw, behavior, rand)), 8000)) as
-            | { ok: boolean; reason?: string }
-            | null;
-          if (fill?.ok) {
-            emitEvent({ phase: 'navigate', level: 'info', message: `「${site.name}」搜索「${kw}」（逐字输入）` });
-            await this.waitRendered(wc, 8000); // 等结果页渲染完成再解析
-            await this.nap(800 + Math.floor(Math.random() * 800));
-            if (this.cleanUrl(wc.getURL() || '')) {
-              return { url: wc.getURL() || null, navigated: true };
+        // 路径自愈：fill 连续失败 2 次的站改用网址直达（经验记住，下次直接 URL）
+        if (this.pathK.searchMode !== 'url') {
+          const { behavior, rand } = behaviorFor(site.type);
+          try {
+            const fill = (await withTimeout(wc.executeJavaScript(buildSearchFillScript(kw, behavior, rand)), 8000)) as
+              | { ok: boolean; reason?: string }
+              | null;
+            if (fill?.ok) {
+              this.fillFailStreak = 0;
+              emitEvent({ phase: 'navigate', level: 'info', message: `「${site.name}」搜索「${kw}」（逐字输入）` });
+              await this.waitRendered(wc, 8000); // 等结果页渲染完成再解析
+              await this.nap(800 + Math.floor(Math.random() * 800));
+              if (this.cleanUrl(wc.getURL() || '')) {
+                return { url: wc.getURL() || null, navigated: true };
+              }
+              continue;
             }
-            continue;
+          } catch { /* 填词失败 → 计数降级 */ }
+          this.fillFailStreak += 1;
+          if (this.fillFailStreak >= 2) {
+            this.pathK.searchMode = 'url';
+            emitEvent({ phase: 'navigate', level: 'warn', message: `「${site.name}」搜索框填充不可用，本站改用网址直达（已记住）` });
           }
-        } catch { /* 填词失败 → URL 兜底 */ }
+        }
         if (tplUrl) {
           emitEvent({ phase: 'navigate', level: 'info', message: `「${site.name}」搜索「${kw}」` });
           return { url: tpl(kw), navigated: false };
@@ -871,8 +912,18 @@ class CruiseEngine {
     await this.nextSite(decision.kind === 'nextSite' ? 'wall→nextSite' : 'finish');
   }
 
+  /** 路径经验持久化（换站时落库，下次会话消费） */
+  private persistPathKnowledge(): void {
+    const site = this.queue[this.siteCursor];
+    if (!site) return;
+    try {
+      b2bMetaSet(pathKeyOf(site.id), JSON.stringify({ ...this.pathK, updatedAt: new Date().toISOString() }));
+    } catch { /* 经验写入失败不影响浏览 */ }
+  }
+
   /** 换站（T-08-008/009）：游标推进 + 全墙判定 */
   private async nextSite(reason: string): Promise<void> {
+    this.persistPathKnowledge();
     this.siteCursor += 1;
     this.pendingDetails = []; // 换站清详情队列（路径只在本站内）
     this.persistRuntime();
