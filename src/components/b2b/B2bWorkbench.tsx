@@ -151,7 +151,7 @@ export default function B2bWorkbench() {
         </button>
       )}
       {browserOpen && (
-        <div className="w-full lg:w-[44%] xl:w-[46%] shrink-0 lg:sticky lg:top-2 min-w-0">
+        <div className="w-full lg:w-2/3 shrink-0 lg:sticky lg:top-2 min-w-0">
           <EmbedBrowser />
         </div>
       )}
