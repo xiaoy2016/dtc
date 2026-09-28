@@ -472,8 +472,9 @@ class CruiseEngine {
         }
         this.loadFailStreak = 0;
         // 落地在登录页（站点把入口页 302 到登录）→ 直接换站（天眼查等强制登录站）
+        // 覆盖两种形态：path 型 /login?x 与域名型 login.taobao.com（1688 搜索的登录链）
         const landed = wc.getURL() || '';
-        if (/\/login(\?|$)|\/signin|passport\./i.test(landed)) {
+        if (/\/login(\?|$|\/)|\/signin|passport\.|(^|\/\/|\.)(login|signin|sso)\.[a-z0-9-]+\./i.test(landed)) {
           this.stats.loginWalls += 1;
           logLoginWall(this.sessionId ?? '', site.id, landed, 'logged-out', 'entry-redirect');
           reportWallHit(site.id);

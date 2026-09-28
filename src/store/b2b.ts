@@ -532,6 +532,8 @@ export const useB2bStore = create<B2bState>()((set, get) => ({
     if (firstSite && embed.url !== firstSite.homepage) {
       embed.openUrl(firstSite.homepage, firstSite.name);
     }
+    // 导航权移交引擎：onReady 补导航跳过（防与 loadURL 竞争）；会话结束/暂停时交还
+    embed.setEngineDriven(true);
     let wcId = embed.webContentsId;
     if (!wcId) {
       // 等 webview dom-ready 注册 webContentsId（最多 ~7.5s）
@@ -615,6 +617,7 @@ export const useB2bStore = create<B2bState>()((set, get) => ({
         set({ sessionInfo: info });
         // 浏览完成 → 直接进入下一步看成果（用户决策 2026-09-28）：有线索跳 ⑤ 线索池，无线索跳 ④ 浏览日志
         if (info.status === 'finished' || info.status === 'stopped') {
+          useEmbedBrowser.getState().setEngineDriven(false); // 导航权交还用户
           void get().loadCompanies().then(() => {
             const hasLeads = get().companies.length > 0;
             set({ step: hasLeads ? 'companies' : 'logs' });
@@ -624,6 +627,7 @@ export const useB2bStore = create<B2bState>()((set, get) => ({
     }
     // 暂停 → 直接进入下一步看成果（用户决策 2026-09-28）
     if (ev.phase === 'done' && typeof ev.message === 'string' && ev.message.includes('巡航已暂停')) {
+      useEmbedBrowser.getState().setEngineDriven(false); // 导航权交还用户
       set({ step: 'logs' });
     }
   },

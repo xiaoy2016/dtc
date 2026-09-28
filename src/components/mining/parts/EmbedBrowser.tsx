@@ -138,6 +138,17 @@ export default function EmbedBrowser() {
       // 就绪前堆积的地址变化：立即补导航（如挂载后立刻点了「打开原帖」）。
       // 同源视为已满足：目标站常 302（douyin.com→/jingxuan 等），若按原始目标
       // 强制回导航，元素重挂后页面会被反复弹回首页——正是"网页不断跳"的来源
+      // 引擎直驱期间（engineDriven）跳过补导航：store.url 是旧指令，补回去会与引擎
+      // loadURL 竞争（重定向链 -3 刷屏，如 1688→login.taobao.com）——导航权归引擎
+      if (useEmbedBrowser.getState().engineDriven) {
+        const curNow = safeGetURL(w);
+        if (curNow) {
+          lastLoaded.current = curNow;
+          setCurUrl(curNow);
+          useEmbedBrowser.getState().syncUrl(curNow);
+        }
+        return;
+      }
       const pending = useEmbedBrowser.getState().url;
       if (pending && pending !== lastLoaded.current) {
         let sameOrigin = false;

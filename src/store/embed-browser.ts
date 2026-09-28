@@ -15,6 +15,9 @@ interface EmbedBrowserState {
   open: boolean;
   /** 导航目标（webview src 挂载源）；null = 显示占位提示。仅用户主动导航/托管对齐时更新 */
   url: string | null;
+  /** 引擎直驱中（B2B 自主浏览）：导航权归引擎，onReady 补导航跳过（防导航竞争） */
+  engineDriven: boolean;
+  setEngineDriven: (v: boolean) => void;
   /** webview 实际所在页（did-navigate 回传）。与 url 分离：重定向不再回写 src 造成重载死循环 */
   pageUrl: string | null;
   /** 当前 webview 的 webContentsId（B 端巡航据此原地驱动这个页面，不重载） */
@@ -45,6 +48,8 @@ export const useEmbedBrowser = create<EmbedBrowserState>((set, get) => ({
   url: null,
   pageUrl: null,
   webContentsId: null,
+  engineDriven: false,
+  setEngineDriven: (v) => set({ engineDriven: v }),
   setWebContentsId: (id) => set({ webContentsId: id }),
   title: '浏览器',
   hosted: false,
