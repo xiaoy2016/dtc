@@ -38,6 +38,7 @@ function makeWc(scripts: Record<string, SiteScript>): EngineWc {
     isDestroyed: () => false,
     async loadURL(target: string) { url = target; },
     async executeJavaScript(code: string) {
+      if (code.trim() === 'document.readyState') return 'complete'; // 引擎 waitRendered 轮询
       const s = current();
       if (code.includes(LOGIN_KEY)) return s.probe ?? { url, text: '正常页面内容', hasModal: false };
       if (code.includes(TEXT_KEY)) return {
@@ -205,6 +206,7 @@ describe('引擎全链（mock webContents）', () => {
       isDestroyed: () => false,
       async loadURL(u: string) { cur = u; },
       async executeJavaScript(code: string) {
+        if (code.trim() === 'document.readyState') return 'complete';
         if (code.includes('hasModal')) return { url: cur, text: '正常页面', hasModal: false };
         if (code.includes('headings')) {
           return { url: cur, title: `结果${++n}`, headings: [], lists: [], comments: [], blocks: [`结果页新卡片${n}：华信精密加工`], scrollY: 1, innerHeight: 2 };

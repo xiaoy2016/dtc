@@ -23,7 +23,6 @@ import PipelineStepBar from './PipelineStepBar';
 import IcpCard from './IcpCard';
 import SitesCard from './SitesCard';
 import SourcesCard from './SourcesCard';
-import ManualTuneCard from './ManualTuneCard';
 import CruiseCard from './CruiseCard';
 import BrowseLogPanel from './BrowseLogPanel';
 import CompaniesCard from './CompaniesCard';
@@ -111,7 +110,6 @@ export default function B2bWorkbench() {
         {step === 'companies' && <CompaniesCard />}
         {/* V2 兼容路由（步骤条不再展示，直达链接仍可用） */}
         {step === 'sources' && <SourcesCard />}
-        {step === 'manual' && <ManualTuneCard />}
 
         {/* 底部翻页导航：上一步 / 当前步说明 / 下一步 */}
         <div className="flex items-center gap-2 bg-white border border-slate-200 rounded-xl px-3 py-2 shadow-sm">

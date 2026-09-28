@@ -585,11 +585,26 @@ class CruiseEngine {
 
   /* ---------- 导航与探测 ---------- */
 
+  /** 等渲染完成（浏览节奏调整）：页面没渲染完不解析——readyState 轮询，超时兜底放行 */
+  private async waitRendered(wc: EngineWc, timeoutMs = 12_000): Promise<void> {
+    const end = Date.now() + timeoutMs;
+    while (Date.now() < end) {
+      if (this.stopRequested || this.paused) return;
+      try {
+        const rs = (await withTimeout(wc.executeJavaScript('document.readyState'), 2000)) as unknown;
+        if (rs === 'complete') return;
+      } catch { /* 页面跳转中，继续等 */ }
+      await new Promise((r) => setTimeout(r, 200));
+    }
+  }
+
   private async navigateWc(wc: EngineWc, url: string, _site: B2bSite): Promise<void> {
     try {
       await wc.loadURL(url);
     } catch { /* 导航失败按当前页继续（零收益防护会兜底换站） */ }
-    await this.nap(1500 + Math.floor(Math.random() * 1500));
+    await this.waitRendered(wc);
+    // 渲染完成后的短拟人静默（节奏永远慢于真人）
+    await this.nap(600 + Math.floor(Math.random() * 800));
   }
 
   private async probePage(wc: EngineWc): Promise<{ risk: boolean; url?: string; text?: string; hasModal?: boolean }> {
@@ -723,7 +738,8 @@ class CruiseEngine {
             | null;
           if (fill?.ok) {
             emitEvent({ phase: 'navigate', level: 'info', message: `「${site.name}」已用人类路径搜索「${kw}」（逐字输入）` });
-            await this.nap(2500 + Math.floor(Math.random() * 2000)); // 等结果页渲染
+            await this.waitRendered(wc, 8000); // 等结果页渲染完成再解析
+            await this.nap(800 + Math.floor(Math.random() * 800));
             const actualClean = this.cleanUrl(wc.getURL() || '');
             if (actualClean) {
               return { url: wc.getURL() || null, navigated: true };
