@@ -566,6 +566,22 @@ export interface PageDigest {
   createdAt: string;
 }
 
+/** 线索候选（T-16-006）：DetailExtractor 从 digest 结构化抽取的素材，每条必须带证据 */
+export interface LeadCandidate {
+  /** 公司名（正则抽取；空 = 待 AI 补全） */
+  company: string;
+  /** 电话/微信/邮箱等联系方式 */
+  contacts: string[];
+  region: string;
+  /** 采购/招聘/中标等信号词 */
+  signals: string[];
+  /** 证据原文（digest 命中段落，线索可溯源的凭据） */
+  evidence: string;
+  url: string;
+  /** 同页命中次数（越多越可信） */
+  hits: number;
+}
+
 /** AI 三段式摘要（R7：看到什么 / 发现什么 / 总结什么） */
 export interface AiPageSummary {
   summaryId: string;

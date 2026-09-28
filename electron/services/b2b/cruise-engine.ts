@@ -32,6 +32,7 @@ import {
 } from '../b2b-login';
 import { buildPageDigest } from './reader/digest-builder';
 import { addDigestToPool, type DigestPool } from './reader/pool';
+import { extractLeads } from './lead-extractor';
 import { buildCompanyRows } from '../b2b';
 import {
   b2bIcpGet,
@@ -54,6 +55,8 @@ import {
   updateSessionRuntime,
   getSession,
   listSessions,
+  saveDigest,
+  attachSummary,
 } from '../browse-logger';
 import {
   summarizeBatch,
@@ -591,6 +594,7 @@ class CruiseEngine {
               const r = await summarizeBatch(this.aiCfg, [digest]);
               const s = r.results[0]?.summary;
               if (s) {
+                try { attachSummary(digest.digestId, s as unknown as Record<string, unknown>); } catch { /* 摘要挂载失败不影响浏览 */ }
                 this.pageSummaries.push(s);
                 relevance = s.relevance;
                 emitEvent({ phase: 'ai', level: s.relevance === 'noise' ? 'info' : 'success', message: `「${site.name}」${s.saw}｜${s.summary}` });
@@ -737,6 +741,18 @@ class CruiseEngine {
       keywords,
       siteKey: siteKeyOf(pageUrl),
     });
+    // T-16-001：digest 落库（日志详情/线索溯源的数据底座）——用落库 id 回填，保证日志引用一致
+    try {
+      digest.digestId = saveDigest({
+        url: digest.url,
+        title: digest.title,
+        headings: digest.headings,
+        blocks: digest.blocks,
+        entities: digest.entities,
+        keywordsHit: digest.keywordsHit,
+        relevancePre: digest.relevancePre,
+      });
+    } catch { /* 落库失败不影响浏览 */ }
     const added = addDigestToPool(this.pool, digest);
     this.sessionDigests.push(digest);
     if (this.sessionDigests.length > 60) this.sessionDigests.shift();
@@ -754,12 +770,22 @@ class CruiseEngine {
     const relevance: 'relevant' | 'partial' | 'noise' =
       aiRelevance ?? (digest.relevancePre >= 70 ? 'relevant' : digest.relevancePre >= 40 ? 'partial' : 'noise');
     if (relevance === 'noise') return; // T-07-005：放弃入库但摘要留日志
-    const entries = digest.blocks.slice(0, 20).map((b) => ({
-      title: b,
-      url: digest.url,
-      company: (digest.entities?.companies ?? [])[0] ?? '',
-      region: (digest.entities?.regions ?? [])[0] ?? '',
-    }));
+    // T-16-008：结构化抽取优先（公司名/联系方式/信号 + 证据）；无候选退回旧通道（blocks 前 20 段）
+    const leads = extractLeads({ url: digest.url, title: digest.title, blocks: digest.blocks });
+    const entries = leads.length > 0
+      ? leads.map((c) => ({
+          title: [c.company && `【${c.company}】`, c.contacts.join(' '), c.signals.join('·'), c.evidence]
+            .filter(Boolean).join(' ').slice(0, 200),
+          url: c.url,
+          company: c.company,
+          region: c.region,
+        }))
+      : digest.blocks.slice(0, 20).map((b) => ({
+          title: b,
+          url: digest.url,
+          company: (digest.entities?.companies ?? [])[0] ?? '',
+          region: (digest.entities?.regions ?? [])[0] ?? '',
+        }));
     const src = { type: site.type, url: site.homepage };
     const { rows } = buildCompanyRows(entries, src, icp, {
       mediaSoftFilter: site.type === 'media',
