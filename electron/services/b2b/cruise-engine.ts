@@ -216,6 +216,9 @@ class CruiseEngine {
   private fillFailStreak = 0;
   /** 连续无结果关键词计数（搜索被拦截/无内容的快速换站信号） */
   private deadKeywordStreak = 0;
+  /** 连续导航失败计数（≥3 站 = 浏览器列异常，暂停而非烧完队列） */
+  private loadFailStreak = 0;
+  private lastNavError = '';
   private stats = { pages: 0, digests: 0, leads: 0, loginWalls: 0, reroutes: 0, cooldowns: 0, skippedBudget: 0, emptyPages: 0 };
   private startedAt = 0;
   private siteStartedAt = 0;
@@ -453,10 +456,18 @@ class CruiseEngine {
         const entered = await this.navigateWc(wc, site.homepage, site);
         if (!entered) {
           // 站点首页加载/渲染失败：不在灰页停留，直接换下一站
-          emitEvent({ phase: 'error', level: 'warn', message: `「${site.name}」页面加载异常，跳过该站` });
+          this.loadFailStreak += 1;
+          if (this.loadFailStreak >= 3) {
+            // 连续 3 站导航失败 = 浏览器列异常（webview 销毁/导航冲突），暂停而非烧完队列
+            emitEvent({ phase: 'error', level: 'error', message: `连续 3 站导航失败（${this.lastNavError}），已自动暂停——请确认右侧浏览器列正常后点「恢复」` });
+            this.pause();
+            return;
+          }
+          emitEvent({ phase: 'error', level: 'warn', message: `「${site.name}」页面加载异常（${this.lastNavError.slice(0, 60)}），跳过该站` });
           await this.nextSite('load-failed');
           continue;
         }
+        this.loadFailStreak = 0;
 
         const probe = await this.probePage(wc);
         if (probe.risk) {
@@ -657,7 +668,11 @@ class CruiseEngine {
   private async navigateWc(wc: EngineWc, url: string, _site: B2bSite): Promise<boolean> {
     try {
       await wc.loadURL(url);
-    } catch { return false; }
+    } catch (e) {
+      // 不吞错误：导航失败的原因必须可见（防高速空转跳站无诊断线索）
+      this.lastNavError = (e as Error)?.message?.slice(0, 100) ?? 'unknown';
+      return false;
+    }
     await this.waitRendered(wc);
     // 渲染完成后的短拟人静默（节奏永远慢于真人）
     await this.nap(600 + Math.floor(Math.random() * 800));
