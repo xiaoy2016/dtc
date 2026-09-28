@@ -27,6 +27,8 @@ interface EmbedBrowserState {
   openUrl: (url: string, title?: string) => void;
   /** webview 实际导航后同步当前地址（只写 pageUrl，供「开始挖掘」读取当前页） */
   syncUrl: (url: string) => void;
+  /** 引擎直驱 guest 导航后：store.url 跟随实际页（防组件重挂时 src 弹回旧页，用户决策 2026-09-28） */
+  adoptUrl: (url: string) => void;
   openHosted: (title?: string) => void;
   /** 托管结束（执行中止/完成），回到自由浏览态 */
   endHosted: () => void;
@@ -57,6 +59,11 @@ export const useEmbedBrowser = create<EmbedBrowserState>((set, get) => ({
     // 只写 pageUrl（实际所在页）：绝不能回写 url —— url 驱动 webview 的 src 属性，
     // 重定向（douyin→/jingxuan、kuaishou→/new-reco）会造成 src 回写 → 强制重载 → 再重定向的死循环
     set({ pageUrl: url });
+  },
+  adoptUrl: (url) => {
+    // 引擎直驱场景专用：guest 已真实落地该页，让 store.url 跟随（防组件重挂时 src 弹回旧页）。
+    // 与 syncUrl 的区别：同时更新 url 与 pageUrl；src 同值不会触发重载（effect 有 lastLoaded 守卫）。
+    set({ url, pageUrl: url });
   },
   openHosted: (title) => {
     set({ open: true, hosted: true, title: title?.trim() || '获客执行现场' });

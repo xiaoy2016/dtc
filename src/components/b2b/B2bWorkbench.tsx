@@ -59,7 +59,12 @@ export default function B2bWorkbench() {
 
   // 顺序铁律：当前步完成后「下一步」才可点
   const sitesLoadedV3 = useB2bStore((s) => s.sitesLoadedV3);
-  const flags = computeB2bStepFlags({ icp, selectedSourceId, manualConfirmed, lastSummary, companies, sitesLoadedV3 }, pageUrl);
+  const loginConfirmedIds = useB2bStore((s) => s.loginConfirmedIds);
+  const allSites = useB2bStore((s) => s.sites);
+  const enabledSitesAllLoginConfirmed =
+    allSites.filter((s) => s.enabled).length > 0 &&
+    allSites.filter((s) => s.enabled).every((s) => loginConfirmedIds.includes(s.id));
+  const flags = computeB2bStepFlags({ icp, selectedSourceId, manualConfirmed, lastSummary, companies, sitesLoadedV3, enabledSitesAllLoginConfirmed }, pageUrl);
   const canAdvance = flags[step];
 
   // 防呆：当前步被锁定（前置状态缺失，如被清空）时回落到首个未完成步

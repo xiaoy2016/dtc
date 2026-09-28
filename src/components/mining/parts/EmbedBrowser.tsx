@@ -163,6 +163,8 @@ export default function EmbedBrowser() {
       setCurUrl(u);
       // 同步到 store：总控「开始挖掘」读取当前页作为采集目标
       useEmbedBrowser.getState().syncUrl(u);
+      // 引擎直驱导航后 store.url 跟随实际页（防组件重挂时 src 弹回旧页，如"跳回1688"）
+      useEmbedBrowser.getState().adoptUrl(u);
     };
     const onTitle = () => {
       try {

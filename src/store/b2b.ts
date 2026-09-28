@@ -89,13 +89,15 @@ export function computeB2bStepFlags(
     lastSummary: B2bCollectSummary | null;
     companies: B2bCompany[];
     sitesLoadedV3: boolean;
+    enabledSitesAllLoginConfirmed: boolean;
   },
   pageUrl: string | null
 ): Record<B2bStepKey, boolean> {
   return {
     icp: Boolean(b2b.icp),
     sites: Boolean(b2b.sitesLoadedV3),
-    cruise: Boolean(b2b.sitesLoadedV3),
+    // ③ 门禁（用户决策 2026-09-28）：站点池全部启用站点完成登录确认才可进入自主浏览
+    cruise: Boolean(b2b.sitesLoadedV3) && b2b.enabledSitesAllLoginConfirmed,
     logs: true,
     companies: b2b.companies.length > 0,
     // V2 兼容键（步骤条不展示）
@@ -227,6 +229,10 @@ interface B2bState {
   setIncludePartial: (v: boolean) => void;
   /** 重置工作流：清空全部工作流数据并重建干净站点池（用户决策 2026-09-28） */
   resetWorkflow: () => Promise<void>;
+  /** 登录统一管理（用户决策 2026-09-28）：已确认登录的站点 id（会话内） */
+  loginConfirmedIds: string[];
+  /** 确认某站已完成登录（② 步逐站登录，全部确认才解锁 ③） */
+  confirmSiteLogin: (id: string) => void;
   /** V3 巡航会话（WP-12 T-12-044）：引擎控制台状态与事件流 */
   sessionInfo: B2bCruiseSession | null;
   cruiseEvents: B2bCruiseEvent[];
@@ -267,6 +273,7 @@ export const useB2bStore = create<B2bState>()((set, get) => ({
   minScore: 3,
   pushing: false,
   includePartial: false,
+  loginConfirmedIds: [],
   sessionInfo: null,
   cruiseEvents: [],
   sessionBusy: false,
@@ -783,6 +790,12 @@ export const useB2bStore = create<B2bState>()((set, get) => ({
     void get().loadCompanies();
   },
 
+  /** 登录统一管理：逐站确认（② 全部确认 → ③ 解锁） */
+  confirmSiteLogin: (id) => {
+    if (!id) return;
+    set((s) => ({ loginConfirmedIds: s.loginConfirmedIds.includes(id) ? s.loginConfirmedIds : [...s.loginConfirmedIds, id] }));
+  },
+
   /** 重置工作流：清库 + 渲染层状态复位 + 重建干净默认站点池 */
   resetWorkflow: async () => {
     try {
@@ -804,6 +817,7 @@ export const useB2bStore = create<B2bState>()((set, get) => ({
         selectedSiteId: null,
         sites: [],
         sitesLoadedV3: false,
+        loginConfirmedIds: [],
         manualConfirmed: false,
         cruising: false,
       });

@@ -834,9 +834,12 @@ class CruiseEngine {
         dead.add(this.currentKw);
         this.pathK.deadKeywords = [...dead];
         this.deadKeywordStreak += 1;
-        // 搜索是标准路径第一环——无结果即搜索通道不可用（未登录拦截/无内容），立即换下一站（用户决策 2026-09-28）
-        emitEvent({ phase: 'navigate', level: 'warn', message: `「${site.name}」搜索「${this.currentKw}」无结果（可能需要登录），跳过浏览下一站（已记住）` });
-        return { url: null, navigated: false };
+        // 未登录也可能只是词不匹配：首词无结果换词再试，连续 2 词无结果才换站（用户决策 2026-09-28）
+        emitEvent({ phase: 'navigate', level: 'warn', message: `「${site.name}」搜索「${this.currentKw}」无结果，换关键词（已记住）` });
+        if (this.deadKeywordStreak >= 2) {
+          emitEvent({ phase: 'navigate', level: 'warn', message: `「${site.name}」搜索连续无结果，换下一站` });
+          return { url: null, navigated: false };
+        }
       }
     }
 

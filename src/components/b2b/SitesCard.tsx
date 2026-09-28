@@ -7,6 +7,7 @@
 import { useEffect, useState } from 'react';
 import { Globe, Save, ShieldCheck, ShieldAlert, ShieldQuestion } from 'lucide-react';
 import { B2B_SOURCE_TYPE_LABELS, useB2bStore } from '@/store/b2b';
+import { useEmbedBrowser } from '@/store/embed-browser';
 import { cn } from '@/lib/utils';
 import type { B2bLoginPolicy, B2bSite } from '../../../electron/shared/contract';
 import { CardHeader, CARD, EmptyState } from './shared';
@@ -21,6 +22,7 @@ export default function SitesCard() {
   const {
     sites, sitesLoadedV3, selectedSiteId, selectSite,
     saveSite, removeSite, toggleSite, loadSites,
+    loginConfirmedIds, confirmSiteLogin,
   } = useB2bStore();
   const [editing, setEditing] = useState<B2bSite | null>(null);
 
@@ -39,12 +41,15 @@ export default function SitesCard() {
     });
   };
 
+  const enabledSites = sites.filter((s) => s.enabled);
+  const allLoginConfirmed = enabledSites.length > 0 && enabledSites.every((s) => loginConfirmedIds.includes(s.id));
+
   return (
     <div className={CARD}>
       <CardHeader
         step="②"
         title="网站池"
-        desc="自主浏览的目标站点：登录墙会自动换免登录页面或换下一站，绝不卡死"
+        desc="逐站完成登录确认后，才能进入 ③ 自主浏览"
         accent="blue"
         actions={
           <button
@@ -55,6 +60,60 @@ export default function SitesCard() {
           </button>
         }
       />
+
+      {/* 登录统一管理：逐站登录确认（用户决策 2026-09-28——全部确认才解锁 ③） */}
+      {sitesLoadedV3 && enabledSites.length > 0 && (
+        <div className="flex flex-col gap-1.5 border border-blue-100 bg-blue-50/40 rounded-lg p-3">
+          <div className="flex items-center gap-2 flex-wrap">
+            <span className="text-xs font-semibold text-blue-700 shrink-0">登录状态管理</span>
+            <span className="text-[10px] text-blue-400 truncate min-w-0">
+              未登录的站也能看公开内容，但登录后可看的更全——逐站确认后进入 ③
+            </span>
+            <div className="flex-1" />
+            <span className={cn(
+              'text-[10px] px-1.5 py-0.5 rounded border shrink-0',
+              allLoginConfirmed ? 'bg-emerald-50 text-emerald-600 border-emerald-200' : 'bg-amber-50 text-amber-600 border-amber-200',
+            )}>
+              {allLoginConfirmed ? '已全部确认，可进入 ③' : `已确认 ${enabledSites.filter((s) => loginConfirmedIds.includes(s.id)).length}/${enabledSites.length}`}
+            </span>
+          </div>
+          <div className="flex flex-col gap-1">
+            {enabledSites.map((s) => {
+              const confirmed = loginConfirmedIds.includes(s.id);
+              return (
+                <div key={s.id} className="flex items-center gap-2 text-[11px] min-w-0 bg-white rounded-lg px-2.5 py-1.5">
+                  <span className={cn(
+                    'w-1.5 h-1.5 rounded-full shrink-0',
+                    confirmed ? 'bg-emerald-500' : 'bg-slate-300',
+                  )} />
+                  <span className="font-medium text-slate-700 truncate min-w-0" title={s.name}>{s.name}</span>
+                  <div className="flex-1" />
+                  {!confirmed && (
+                    <button
+                      onClick={() => useEmbedBrowser.getState().openUrl(s.homepage, s.name)}
+                      className="text-[10px] px-2 py-0.5 rounded border border-blue-200 text-blue-600 hover:bg-blue-50 shrink-0"
+                    >
+                      去登录
+                    </button>
+                  )}
+                  <button
+                    onClick={() => confirmSiteLogin(s.id)}
+                    disabled={confirmed}
+                    className={cn(
+                      'text-[10px] px-2 py-0.5 rounded border shrink-0',
+                      confirmed
+                        ? 'bg-emerald-50 text-emerald-600 border-emerald-200 cursor-default'
+                        : 'text-slate-500 border-slate-200 hover:bg-slate-50',
+                    )}
+                  >
+                    {confirmed ? '已确认登录' : '我已登录，确认'}
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       {sitesLoadedV3 && sites.length === 0 && (
         <EmptyState icon={Globe} title="网站池为空" desc="点「添加站点」或重启应用自动补默认站点池" />
