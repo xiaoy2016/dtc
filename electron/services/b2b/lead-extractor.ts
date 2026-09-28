@@ -4,7 +4,7 @@
  * 公司名候选用"后缀词表+上下文窗口"；信号词识别；地区词表。
  * 输出 LeadCandidate[]，每条必带 evidence（原文证据），无证据不入库。
  */
-import type { LeadCandidate } from '../../../shared/contract';
+import type { LeadCandidate } from '../../shared/contract';
 
 const PHONE_RE = /1[3-9]\d{9}|0\d{2,3}-?\d{7,8}/g;
 const WECHAT_RE = /(?:微信|加微|加V|VX|vx|V信)[:：\s]*([A-Za-z][A-Za-z0-9_-]{5,19}|\d{6,15})/g;
