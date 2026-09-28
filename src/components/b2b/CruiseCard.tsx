@@ -9,7 +9,7 @@ import { Pause, Play, Radar, RotateCcw, Square } from 'lucide-react';
 import { useB2bStore } from '@/store/b2b';
 import { useEmbedBrowser } from '@/store/embed-browser';
 import { cn } from '@/lib/utils';
-import { CardHeader, CARD, EmptyState, StatCell } from './shared';
+import { CardHeader, CARD, StatCell } from './shared';
 
 /** 事件 level → 色调与圆点 */
 const EVENT_LEVEL: Record<string, { dot: string; text: string }> = {
@@ -27,19 +27,6 @@ export default function CruiseCard() {
   const pageUrl = useEmbedBrowser((s) => s.pageUrl);
   const sessionRunning = sessionInfo?.status === 'running';
   const sessionPaused = sessionInfo?.status === 'paused';
-
-  if (!pageUrl) {
-    return (
-      <div className={CARD}>
-        <CardHeader step="④" title="自主浏览" desc="引擎代替人在网站池里慢慢看" accent="sky" />
-        <EmptyState
-          icon={Radar}
-          title="浏览器列还没打开"
-          desc="点右下角「打开浏览器列」，引擎将驱动它按网站池逐站浏览"
-        />
-      </div>
-    );
-  }
 
   return (
     <div className={CARD}>
@@ -113,14 +100,16 @@ export default function CruiseCard() {
           </div>
         )}
 
-        {/* 当前浏览页（引擎驱动的就是右侧浏览器列这一页） */}
-        {pageUrl && (
-          <div className="flex items-center gap-2 text-xs bg-white rounded-lg px-3 py-2 min-w-0 border border-violet-100">
-            <Radar size={13} className={cn('shrink-0', sessionRunning ? 'text-violet-500 animate-pulse' : 'text-slate-400')} />
-            <span className="text-slate-500 shrink-0">当前页：</span>
+        {/* 当前浏览页（引擎驱动的就是右侧浏览器列这一页）；未浏览时给引导 */}
+        <div className="flex items-center gap-2 text-xs bg-white rounded-lg px-3 py-2 min-w-0 border border-violet-100">
+          <Radar size={13} className={cn('shrink-0', sessionRunning ? 'text-violet-500 animate-pulse' : 'text-slate-400')} />
+          <span className="text-slate-500 shrink-0">当前页：</span>
+          {pageUrl ? (
             <span className="truncate min-w-0 text-slate-700" title={pageUrl}>{pageUrl}</span>
-          </div>
-        )}
+          ) : (
+            <span className="truncate min-w-0 text-slate-400">还没开始——点「开始自主浏览」后引擎在此逐站打开网站池页面；也可先回 ② 选定站点预览</span>
+          )}
+        </div>
 
         {/* 实时事件流 */}
         {cruiseEvents.length > 0 && (
