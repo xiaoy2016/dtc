@@ -231,12 +231,13 @@ class CruiseEngine {
   /** 测试钩子：每站完成后回调（暂停/停止确定性测试） */
   private afterSiteHook: ((siteIdx: number, engine: CruiseEngine) => Promise<void>) | null = null;
 
-  /** 统一可中断等待 */
+  /** 统一可中断等待（暂停/停止都立即醒） */
   private async nap(ms: number): Promise<void> {
     const real = this.testSleepMs ?? ms;
     const end = Date.now() + real;
     while (Date.now() < end) {
       if (this.stopRequested) return;
+      if (this.paused) return;
       // eslint-disable-next-line no-await-in-loop
       await new Promise((r) => setTimeout(r, Math.min(100, end - Date.now())));
     }
@@ -274,6 +275,11 @@ class CruiseEngine {
     if (this.state !== 'idle' && this.state !== 'closing') {
       throw new Error('巡航会话已在进行中，请先停止当前会话');
     }
+    // 重启残留防御：引擎 idle 但库里挂着 running 会话（如卡死后重启）→ 标记 stopped，避免新会话被拒
+    try {
+      const stale = listSessions(3).find((s) => s.status === 'running' || s.status === 'paused');
+      if (stale) setSessionStatus(stale.id, 'stopped');
+    } catch { /* 清理失败不阻塞启动 */ }
     this.stopRequested = false;
     this.paused = false;
     this.pool = new Map();
@@ -729,7 +735,9 @@ class CruiseEngine {
       try {
         const out = (await withTimeout(wc.executeJavaScript(script), 4000)) as { videoPause?: boolean; longMs?: number } | null;
         if (videoPause || out?.videoPause) {
-          await this.nap(out?.longMs ?? behavior.longPauseMinMs);
+          // 视频长停顿钳制 15s（T-09-006 设计是"看一会就走"——页面视频实际时长可能长达数分钟，
+          // 不钳制会让引擎在 1688/抖音瀑布流上"看视频"卡几分钟，表现为卡死）
+          await this.nap(Math.min(out?.longMs ?? behavior.longPauseMinMs, 15_000));
         } else {
           await this.nap(lognormalPause(rand, behavior.pauseMuMs, behavior.pauseSigmaMs));
         }
