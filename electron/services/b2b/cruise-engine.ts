@@ -458,15 +458,9 @@ class CruiseEngine {
         logSiteEnter(this.sessionId ?? '', site.id, site.homepage);
         const entered = await this.navigateWc(wc, site.homepage, site);
         if (!entered) {
-          // 站点首页加载/渲染失败：不在灰页停留，直接换下一站
+          // 站点首页加载/渲染失败：播报原因 + 跳过该站，继续往下跑（用户决策 2026-09-28：不暂停）
           this.loadFailStreak += 1;
-          if (this.loadFailStreak >= 3) {
-            // 连续 3 站导航失败 = 浏览器列异常（webview 销毁/导航冲突），暂停而非烧完队列
-            emitEvent({ phase: 'error', level: 'error', message: `连续 3 站导航失败（${this.lastNavError}），已自动暂停——请确认右侧浏览器列正常后点「恢复」` });
-            this.pause();
-            return;
-          }
-          emitEvent({ phase: 'error', level: 'warn', message: `「${site.name}」页面加载异常（${this.lastNavError.slice(0, 60)}），跳过该站` });
+          emitEvent({ phase: 'error', level: 'warn', message: `「${site.name}」页面加载异常（${this.lastNavError.slice(0, 60)}），跳过该站继续下一站` });
           await this.nextSite('load-failed');
           continue;
         }
