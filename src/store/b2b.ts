@@ -225,6 +225,8 @@ interface B2bState {
   /** V3 弱关联（T-07-030）：partial 低置信线索显示开关 */
   includePartial: boolean;
   setIncludePartial: (v: boolean) => void;
+  /** 重置工作流：清空全部工作流数据并重建干净站点池（用户决策 2026-09-28） */
+  resetWorkflow: () => Promise<void>;
   /** V3 巡航会话（WP-12 T-12-044）：引擎控制台状态与事件流 */
   sessionInfo: B2bCruiseSession | null;
   cruiseEvents: B2bCruiseEvent[];
@@ -778,6 +780,38 @@ export const useB2bStore = create<B2bState>()((set, get) => ({
   setIncludePartial: (v) => {
     set({ includePartial: v });
     void get().loadCompanies();
+  },
+
+  /** 重置工作流：清库 + 渲染层状态复位 + 重建干净默认站点池 */
+  resetWorkflow: async () => {
+    try {
+      await bridge.b2b.resetWorkflow();
+      set({
+        step: 'icp',
+        icp: null,
+        sources: [],
+        selectedSourceId: null,
+        companies: [],
+        companiesLoaded: false,
+        lastSummary: null,
+        progress: null,
+        progressText: '',
+        logFilters: {},
+        selectedLogDetail: null,
+        sessionInfo: null,
+        cruiseEvents: [],
+        selectedSiteId: null,
+        sites: [],
+        sitesLoadedV3: false,
+        manualConfirmed: false,
+        cruising: false,
+      });
+      await bridge.b2bSites.ensureDefaults();
+      await get().loadSites();
+      toast.success('工作流已重置：画像/网站池/浏览日志/线索池已清空，站点池已重建');
+    } catch (e) {
+      toast.error((e as Error).message || '重置失败');
+    }
   },
 
   setMinScore: async (score) => {

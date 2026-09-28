@@ -699,6 +699,11 @@ class CruiseEngine {
       } catch { /* 取文失败下一轮再试 */ }
     }
     if (!lastRaw || !Array.isArray(lastRaw.blocks) || lastRaw.blocks.length === 0) return null;
+    // 防串页：实际 URL 与目标页不同站（loadURL 后 DOM 残留/慢加载）→ 丢弃本次读取
+    const actualNow = wc.getURL() || '';
+    if (pageUrl && !this.sameSite(actualNow, pageUrl)) {
+      return null;
+    }
     const digest = buildPageDigest({
       url: pageUrl,
       title: lastRaw.title,

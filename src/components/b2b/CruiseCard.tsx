@@ -22,7 +22,7 @@ const EVENT_LEVEL: Record<string, { dot: string; text: string }> = {
 export default function CruiseCard() {
   const {
     sessionInfo, cruiseEvents, sessionBusy, startSession, pauseSession, resumeSession, stopSession,
-    sites,
+    sites, resetWorkflow,
   } = useB2bStore();
   const pageUrl = useEmbedBrowser((s) => s.pageUrl);
   const sessionRunning = sessionInfo?.status === 'running';
@@ -124,6 +124,20 @@ export default function CruiseCard() {
         )}
         {sites.filter((s) => s.enabled).length === 0 && (
           <div className="text-[11px] text-amber-600">网站池为空或全部停用——回 ② 网站池启用站点后再开始。</div>
+        )}
+
+        {/* 重置工作流：清空全部工作流数据并重建干净站点池 */}
+        {!sessionRunning && !sessionPaused && (
+          <button
+            onClick={() => {
+              if (window.confirm('确定重置工作流？将清空 ICP 画像、网站池、浏览日志、线索池，并重建默认站点池。')) {
+                void resetWorkflow();
+              }
+            }}
+            className="self-start text-[10px] text-rose-400 hover:text-rose-600 hover:underline"
+          >
+            重置工作流（清空全部数据）
+          </button>
         )}
       </div>
     </div>
