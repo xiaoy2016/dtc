@@ -90,6 +90,63 @@ export default function CompaniesCard() {
               />
             ))}
           </div>
+          {companies.length > 0 && (
+            <details className="mt-2">
+              <summary className="text-[11px] text-slate-400 cursor-pointer hover:text-slate-600 select-none">
+                表格视图（线索明细）
+              </summary>
+              <div className="overflow-x-auto mt-2 border border-slate-200 rounded-lg">
+                <table className="w-full text-[11px]">
+                  <thead>
+                    <tr className="bg-slate-50 text-slate-500 text-left">
+                      <th className="px-2 py-1.5 font-medium">公司</th>
+                      <th className="px-2 py-1.5 font-medium">地区</th>
+                      <th className="px-2 py-1.5 font-medium">来源</th>
+                      <th className="px-2 py-1.5 font-medium">信号</th>
+                      <th className="px-2 py-1.5 font-medium">评分</th>
+                      <th className="px-2 py-1.5 font-medium">相关性</th>
+                      <th className="px-2 py-1.5 font-medium">状态</th>
+                      <th className="px-2 py-1.5 font-medium">发现时间</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {companies.map((c) => (
+                      <tr key={c.id} className="border-t border-slate-100 hover:bg-slate-50/60">
+                        <td className="px-2 py-1.5 font-medium text-slate-800 max-w-52 truncate" title={c.name}>{c.name}</td>
+                        <td className="px-2 py-1.5 text-slate-600">{c.region || '—'}</td>
+                        <td className="px-2 py-1.5 text-slate-500">{B2B_SOURCE_TYPE_LABELS[c.source] ?? c.source}</td>
+                        <td className="px-2 py-1.5 text-slate-600 max-w-40 truncate" title={c.signals.join('、')}>
+                          {c.signals.length > 0 ? c.signals.join('、') : '—'}
+                        </td>
+                        <td className="px-2 py-1.5">
+                          <span className={cn(
+                            'px-1.5 py-0.5 rounded font-medium',
+                            c.score >= 8 ? 'bg-rose-50 text-rose-600' : c.score >= 6 ? 'bg-amber-50 text-amber-600' : 'bg-slate-100 text-slate-500',
+                          )}>{c.score}</span>
+                        </td>
+                        <td className="px-2 py-1.5">
+                          {c.relevance ? (
+                            <span className={cn(
+                              'px-1.5 py-0.5 rounded border',
+                              c.relevance === 'relevant' ? 'bg-emerald-50 text-emerald-600 border-emerald-200' :
+                              c.relevance === 'partial' ? 'bg-amber-50 text-amber-600 border-amber-200' :
+                              'bg-slate-100 text-slate-400 border-slate-200',
+                            )}>{c.relevance}{typeof c.relevanceScore === 'number' ? ` ${c.relevanceScore}` : ''}</span>
+                          ) : '—'}
+                        </td>
+                        <td className="px-2 py-1.5">
+                          <span className={cn(
+                            c.status === 'Imported' ? 'text-blue-600' : c.status === 'Ignored' ? 'text-slate-400' : 'text-slate-700',
+                          )}>{c.status === 'Imported' ? '已入CRM' : c.status === 'Ignored' ? '已忽略' : '待处理'}</span>
+                        </td>
+                        <td className="px-2 py-1.5 text-slate-400 whitespace-nowrap">{(c.firstSeenAt || '').slice(0, 16).replace('T', ' ')}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </details>
+          )}
         </>
       )}
     </div>

@@ -610,7 +610,21 @@ export const useB2bStore = create<B2bState>()((set, get) => ({
     }
     if (ev.phase === 'done' && typeof ev.message === 'string' && (ev.message.includes('巡航开始') || ev.message.includes('巡航结束'))) {
       // 开始/结束事件：刷新会话快照（自然结束时同步最终状态+结论统计，防 UI 冻结在"浏览中"）
-      void bridge.b2bSession.status().then((info) => { if (info) set({ sessionInfo: info }); }).catch(() => {});
+      void bridge.b2bSession.status().then((info) => {
+        if (!info) return;
+        set({ sessionInfo: info });
+        // 浏览完成 → 直接进入下一步看成果（用户决策 2026-09-28）：有线索跳 ⑤ 线索池，无线索跳 ④ 浏览日志
+        if (info.status === 'finished' || info.status === 'stopped') {
+          void get().loadCompanies().then(() => {
+            const hasLeads = get().companies.length > 0;
+            set({ step: hasLeads ? 'companies' : 'logs' });
+          });
+        }
+      }).catch(() => {});
+    }
+    // 暂停 → 直接进入下一步看成果（用户决策 2026-09-28）
+    if (ev.phase === 'done' && typeof ev.message === 'string' && ev.message.includes('巡航已暂停')) {
+      set({ step: 'logs' });
     }
   },
 
