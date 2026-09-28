@@ -43,9 +43,6 @@ const CLEAN_UA = /Windows/.test(navigator.userAgent) ? UA_WIN : UA_MAC;
 const ICON_BTN =
   'flex items-center justify-center h-7 w-7 rounded hover:bg-slate-100 text-slate-500 hover:text-slate-700 transition-colors';
 
-/** 记住上次浏览的页面：重启后自动恢复，免重复输入 */
-const LAST_URL_KEY = 'embed-browser-last-url';
-
 /** 地址栏输入补全协议：无 scheme 时默认按 https 处理 */
 function normalizeUrl(raw: string): string | null {
   const t = raw.trim();
@@ -90,21 +87,6 @@ export default function EmbedBrowser() {
   /** webview 是否已挂载（决定页面区渲染与事件监听绑定时机） */
   const hasWebview = !hosted && Boolean(url);
 
-  // 挂载时恢复上次浏览的页面（无手动地址时），免每次重新输入
-  useEffect(() => {
-    if (url) return;
-    try {
-      const saved = localStorage.getItem(LAST_URL_KEY);
-      if (saved && (saved.startsWith('https://') || saved.startsWith('http://'))) {
-        useEmbedBrowser.getState().openUrl(saved, '浏览器');
-      }
-    } catch {
-      // 本地存储不可用时保持空态占位
-    }
-    // 仅挂载时执行一次
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
   // store 指向新地址 → 让 webview 导航过去（元素首次挂载的加载由 src 属性完成）
   useEffect(() => {
     const w = webRef.current;
@@ -138,13 +120,6 @@ export default function EmbedBrowser() {
       return;
     }
     readyRef.current = false;
-    const remember = (u: string) => {
-      try {
-        localStorage.setItem(LAST_URL_KEY, u);
-      } catch {
-        // 存储失败不影响浏览
-      }
-    };
     const onReady = () => {
       readyRef.current = true;
       // 注册客页 webContentsId：B 端自动巡航据此原地驱动这个页面（不重载）
@@ -159,7 +134,6 @@ export default function EmbedBrowser() {
         setCurUrl(cur);
         // 同步到 store：总控「开始挖掘」读取当前页作为采集目标
         useEmbedBrowser.getState().syncUrl(cur);
-        remember(cur);
       }
       // 就绪前堆积的地址变化：立即补导航（如挂载后立刻点了「打开原帖」）。
       // 同源视为已满足：目标站常 302（douyin.com→/jingxuan 等），若按原始目标
@@ -189,7 +163,6 @@ export default function EmbedBrowser() {
       setCurUrl(u);
       // 同步到 store：总控「开始挖掘」读取当前页作为采集目标
       useEmbedBrowser.getState().syncUrl(u);
-      remember(u);
     };
     const onTitle = () => {
       try {
@@ -306,11 +279,6 @@ export default function EmbedBrowser() {
       lastLoaded.current = u;
       setCurUrl(u);
       useEmbedBrowser.getState().syncUrl(u);
-      try {
-        localStorage.setItem(LAST_URL_KEY, u);
-      } catch {
-        // 存储失败不影响浏览
-      }
     });
     return off;
   }, []);
