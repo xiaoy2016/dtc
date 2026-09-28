@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { app, BrowserWindow, dialog, ipcMain, Menu, shell, Notification } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, Menu, session, shell, Notification } from 'electron';
 import fsp from 'node:fs/promises';
 import type {
   LLMRequest,
@@ -162,6 +162,15 @@ function createWindow() {
 }
 
 app.whenReady().then(() => {
+  // 代理容错：系统代理配置了但代理软件未运行 → 浏览相关会话降级直连（防 ERR_PROXY_CONNECTION_FAILED 白屏）
+  void (async () => {
+    const { applyProxyFallback } = await import('./services/proxy-fallback');
+    for (const p of [session.defaultSession, session.fromPartition('persist:embed-browser')]) {
+      const r = await applyProxyFallback(p);
+      if (r === 'direct') console.log('[proxy] 系统代理不可达，已降级直连');
+    }
+  })();
+
   // OP-26 账号登录态定时巡检：Cookie 消失自动降级 expired + 系统通知
   channelService.onSessionAlert((title, body) => {
     try {

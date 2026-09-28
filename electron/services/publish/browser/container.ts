@@ -204,6 +204,8 @@ export function getOrCreateContainer(
 
   const ses = session.fromPartition(partition, { cache: true });
   ses.setUserAgent(CLEAN_UA);
+  // 代理容错：代理软件未运行时该会话降级直连（渲染层 webview 与本容器共用 partition）
+  void import('../../proxy-fallback').then(({ applyProxyFallback }) => applyProxyFallback(ses));
 
   /* ---------- 内嵌模式：WebContentsView 挂主窗口，不创建独立窗口 ---------- */
   if (opts.embedded) {
