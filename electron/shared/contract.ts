@@ -545,6 +545,8 @@ export interface B2bCruiseConfig {
   aiSummaryMode?: 'off' | 'local' | 'ai';
   /** 每站搜索关键词轮换预算（默认 3） */
   searchKeywordsPerSite?: number;
+  /** 标准浏览路径：每个关键词的结果页看几个详情（内容+评论），默认 3 */
+  detailsPerKeyword?: number;
 }
 
 /** 页面摘要（R5「看到什么记什么」）：Reader 全量产出，无前置 ICP 过滤 */

@@ -158,6 +158,7 @@ const DEFAULT_CONFIG: Required<B2bCruiseConfig> = {
   allowSearchFill: true,
   aiSummaryMode: 'ai',
   searchKeywordsPerSite: 3,
+  detailsPerKeyword: 3,
 };
 
 const RISK_TEXT_RE = /(安全验证|拖动滑块|访问过于频繁|验证码|异常流量)/;
@@ -193,6 +194,10 @@ class CruiseEngine {
   private pageSummaries: AiPageSummary[] = [];
   private triedUrls = new Map<string, Set<string>>();
   private keywordsUsedBySite = new Map<string, number>();
+  /** 标准浏览路径：结果页收集的详情队列（搜索→结果→详情×N→下一个词） */
+  private pendingDetails: string[] = [];
+  /** 当前页链接快照（pickNextUrl 开头提取，collectItems 消费） */
+  private pendingLinksCache: Array<{ label: string; href: string; context?: string }> | null = null;
   private stats = { pages: 0, digests: 0, leads: 0, loginWalls: 0, reroutes: 0, cooldowns: 0, skippedBudget: 0, emptyPages: 0 };
   private startedAt = 0;
   private siteStartedAt = 0;
@@ -252,6 +257,7 @@ class CruiseEngine {
     this.pageSummaries = [];
     this.triedUrls = new Map();
     this.keywordsUsedBySite = new Map();
+    this.pendingDetails = [];
     this.stats = { pages: 0, digests: 0, leads: 0, loginWalls: 0, reroutes: 0, cooldowns: 0, skippedBudget: 0, emptyPages: 0 };
     this.siteCursor = 0;
     this.zeroGainStreak = 0;
@@ -264,6 +270,7 @@ class CruiseEngine {
     this.config.perSitePages = Math.max(1, Math.min(20, this.config.perSitePages));
     this.config.perSiteMinutes = Math.max(1, Math.min(60, this.config.perSiteMinutes));
     this.config.globalMinutes = Math.max(1, Math.min(180, this.config.globalMinutes));
+    this.config.detailsPerKeyword = Math.max(1, Math.min(10, this.config.detailsPerKeyword));
 
     const wc = this.getWc();
     if (!wc) {
@@ -726,26 +733,51 @@ class CruiseEngine {
     try {
       const raw = (await withTimeout(wc.executeJavaScript(GUEST_LINKS_SCRIPT_V2), 5000)) as typeof links | null;
       if (Array.isArray(raw)) links.push(...raw);
+      this.pendingLinksCache = links; // 供 collectItems 消费（当前页链接快照）
     } catch { /* 链接提取失败走搜索兜底 */ }
     const tried = this.siteTried(site.id);
     const icp = b2bIcpGet();
     const keywords = (icp?.keywords ?? []).filter(Boolean);
-    const candidates = links
-      .filter((l) => !tried.has(this.cleanUrl(l.href)) && this.sameSite(l.href, site.homepage))
-      .map((l) => {
-        let s = 0;
-        if (keywords.some((k) => k && (l.label.includes(k) || (l.context ?? '').includes(k)))) s += 3;
-        if (/(招聘|采购|招标|供应|招商|供应商|经销商|案例|产品)/.test(l.label)) s += 1;
-        return { href: l.href, s };
-      })
-      .filter((x) => x.s > 0)
-      .sort((a, b) => b.s - a.s);
-    if (candidates.length > 0) {
-      // 注意：此处不登记 tried——URL 统一由页循环读页前登记（否则回环检查会误判）
-      return { url: candidates[0].href, navigated: false };
+    const curUrl = wc.getURL() || '';
+    const isResults = /[?&](wd|q|key|keywords|query)=|\/search(\/|\?|$)/i.test(curUrl);
+
+    // ① 详情队列优先：结果页已收集的 items 逐个进详情（内容 + 评论）
+    if (this.pendingDetails.length > 0) {
+      return { url: this.pendingDetails.shift()!, navigated: false };
     }
-    // 搜索：遍历关键词预算，结果页已看过的词直接换下一个（防同页回环）；
-    // 优先人类路径（页内打字提交，T-09-033），失败才 URL 构造（T-08-039）
+
+    /** 结果页/当前页收集 items 入队（详情路径素材），返回第一个详情 URL */
+    const collectItems = (): string | null => {
+      const links: Array<{ label: string; href: string; context?: string }> = [];
+      try {
+        // links 已由调用方传入则复用，否则提取
+        links.push(...(this.pendingLinksCache ?? []));
+      } catch { /* ignore */ }
+      const items = links
+        .filter((l) => !tried.has(this.cleanUrl(l.href)) && this.sameSite(l.href, site.homepage))
+        .map((l) => {
+          let s = 0;
+          if (keywords.some((k) => k && (l.label.includes(k) || (l.context ?? '').includes(k)))) s += 3;
+          if (/(招聘|采购|招标|供应|招商|供应商|经销商|案例|产品|详情|内容|帖子|视频)/.test(l.label)) s += 2;
+          return { href: l.href, s };
+        })
+        .sort((a, b) => b.s - a.s)
+        .slice(0, Math.max(1, this.config.detailsPerKeyword));
+      if (items.length === 0) return null;
+      // 注意：此处不登记 tried——URL 统一由页循环读页前登记（提前登记会让回环检查误判）
+      this.pendingDetails = items.slice(1).map((it) => it.href);
+      emitEvent({ phase: 'navigate', level: 'info', message: `「${site.name}」找到 ${items.length} 条候选，逐条查看详情` });
+      return items[0].href;
+    };
+
+    // ② 结果页语境：先收 items 进详情队列
+    if (isResults) {
+      const first = collectItems();
+      if (first) return { url: first, navigated: false };
+      // 结果页无可看 item → 搜下一个词（落到底部搜索逻辑）
+    }
+
+    // ③ 搜索优先：按 ICP 关键词逐词搜索（人类路径 → URL 构造兜底）
     if (this.config.allowSearchFill && keywords.length > 0) {
       const tpl = SEARCH_TEMPLATES[siteKeyOf(site.homepage)];
       const used0 = this.keywordsUsedBySite.get(site.id) ?? 0;
@@ -762,22 +794,28 @@ class CruiseEngine {
             | { ok: boolean; reason?: string }
             | null;
           if (fill?.ok) {
-            emitEvent({ phase: 'navigate', level: 'info', message: `「${site.name}」已用人类路径搜索「${kw}」（逐字输入）` });
+            emitEvent({ phase: 'navigate', level: 'info', message: `「${site.name}」搜索「${kw}」（逐字输入）` });
             await this.waitRendered(wc, 8000); // 等结果页渲染完成再解析
             await this.nap(800 + Math.floor(Math.random() * 800));
-            const actualClean = this.cleanUrl(wc.getURL() || '');
-            if (actualClean) {
+            if (this.cleanUrl(wc.getURL() || '')) {
               return { url: wc.getURL() || null, navigated: true };
             }
-            continue; // 填充后拿不到 URL → 换下一个词
+            continue;
           }
         } catch { /* 填词失败 → URL 兜底 */ }
         if (tplUrl) {
-          emitEvent({ phase: 'navigate', level: 'info', message: `「${site.name}」按 ICP 关键词构造搜索页「${kw}」` });
+          emitEvent({ phase: 'navigate', level: 'info', message: `「${site.name}」搜索「${kw}」` });
           return { url: tpl(kw), navigated: false };
         }
       }
     }
+
+    // ④ 首页兜底：搜索不可用（无模板/预算尽）时按当前页 items 深浏览
+    if (!isResults) {
+      const first = collectItems();
+      if (first) return { url: first, navigated: false };
+    }
+
     return { url: null, navigated: false };
   }
 
@@ -836,6 +874,7 @@ class CruiseEngine {
   /** 换站（T-08-008/009）：游标推进 + 全墙判定 */
   private async nextSite(reason: string): Promise<void> {
     this.siteCursor += 1;
+    this.pendingDetails = []; // 换站清详情队列（路径只在本站内）
     this.persistRuntime();
     if (reason.startsWith('wall') || reason === 'risk') {
       if (!hasNextSite(this.queue.slice(this.siteCursor))) {
