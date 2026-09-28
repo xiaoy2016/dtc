@@ -237,6 +237,10 @@ export function routeOnLoginWall(
   if (isInCooldown(site.id)) {
     return { kind: 'nextSite', reason: `site-cooldown(${Math.round(cooldownRemainingMs(site.id) / 60000)}min)` };
   }
+  // required 站：登录后才有浏览价值——未登录直接换下一站（用户决策 2026-09-28：不试公共页不硬闯）
+  if (site.loginPolicy === 'required') {
+    return { kind: 'nextSite', reason: 'required-not-logged-in' };
+  }
   const candidates = (site.publicPaths || [])
     .map((p) => p.url)
     .filter((u) => sameSite(site.homepage, u) && !tried.has(u))
