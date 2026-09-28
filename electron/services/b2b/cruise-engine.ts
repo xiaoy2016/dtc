@@ -669,9 +669,15 @@ class CruiseEngine {
     try {
       await wc.loadURL(url);
     } catch (e) {
-      // 不吞错误：导航失败的原因必须可见（防高速空转跳站无诊断线索）
-      this.lastNavError = (e as Error)?.message?.slice(0, 100) ?? 'unknown';
-      return false;
+      // webview 重挂竞争窗口：500ms 后重试一次
+      await new Promise((r) => setTimeout(r, 500));
+      try {
+        await wc.loadURL(url);
+      } catch (e2) {
+        // 不吞错误：导航失败的原因必须可见（防高速空转跳站无诊断线索）
+        this.lastNavError = (e2 as Error)?.message?.slice(0, 100) ?? 'unknown';
+        return false;
+      }
     }
     await this.waitRendered(wc);
     // 渲染完成后的短拟人静默（节奏永远慢于真人）
