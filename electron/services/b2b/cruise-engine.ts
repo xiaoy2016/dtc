@@ -214,6 +214,8 @@ class CruiseEngine {
   private pathK: SitePathKnowledge = {};
   private currentKw: string | null = null;
   private fillFailStreak = 0;
+  /** 连续无结果关键词计数（搜索被拦截/无内容的快速换站信号） */
+  private deadKeywordStreak = 0;
   private stats = { pages: 0, digests: 0, leads: 0, loginWalls: 0, reroutes: 0, cooldowns: 0, skippedBudget: 0, emptyPages: 0 };
   private startedAt = 0;
   private siteStartedAt = 0;
@@ -801,13 +803,22 @@ class CruiseEngine {
     // ② 结果页语境：先收 items 进详情队列
     if (isResults) {
       const first = collectItems();
-      if (first) return { url: first, navigated: false };
+      if (first) {
+        this.deadKeywordStreak = 0;
+        return { url: first, navigated: false };
+      }
       // 路径自愈：该关键词无结果 → 记入死词（下次会话直接跳过），换下一个词
       if (this.currentKw) {
         const dead = new Set(this.pathK.deadKeywords ?? []);
         dead.add(this.currentKw);
         this.pathK.deadKeywords = [...dead];
+        this.deadKeywordStreak += 1;
         emitEvent({ phase: 'navigate', level: 'warn', message: `「${site.name}」搜索「${this.currentKw}」无结果，换关键词（已记住）` });
+        // 连续 2 词无结果：搜索通道整体不可用（未登录拦截/无内容），快速换站不再耗词
+        if (this.deadKeywordStreak >= 2) {
+          emitEvent({ phase: 'navigate', level: 'warn', message: `「${site.name}」搜索连续无结果（可能需要登录），换下一站` });
+          return { url: null, navigated: false };
+        }
       }
     }
 
@@ -929,6 +940,7 @@ class CruiseEngine {
   /** 换站（T-08-008/009）：游标推进 + 全墙判定 */
   private async nextSite(reason: string): Promise<void> {
     this.persistPathKnowledge();
+    this.deadKeywordStreak = 0;
     this.siteCursor += 1;
     this.pendingDetails = []; // 换站清详情队列（路径只在本站内）
     this.persistRuntime();
