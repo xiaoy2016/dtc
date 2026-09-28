@@ -605,13 +605,12 @@ export const useB2bStore = create<B2bState>()((set, get) => ({
     // 事件流保留最近 100 条；done 事件触发数据刷新（线索池/日志）
     set((s) => ({ cruiseEvents: [ev, ...s.cruiseEvents].slice(0, 100) }));
     if (ev.phase === 'done') {
-      set((s) => (s.sessionInfo ? { sessionInfo: { ...s.sessionInfo, status: s.sessionInfo.status } } : {}));
       void get().loadCompanies();
       void get().loadLogs();
     }
-    if (ev.phase === 'done' && typeof ev.message === 'string' && ev.message.includes('巡航开始')) {
-      // 开始事件：刷新会话快照
-      void bridge.b2bSession.status().then((info) => { if (info) set({ sessionInfo: info }); });
+    if (ev.phase === 'done' && typeof ev.message === 'string' && (ev.message.includes('巡航开始') || ev.message.includes('巡航结束'))) {
+      // 开始/结束事件：刷新会话快照（自然结束时同步最终状态+结论统计，防 UI 冻结在"浏览中"）
+      void bridge.b2bSession.status().then((info) => { if (info) set({ sessionInfo: info }); }).catch(() => {});
     }
   },
 

@@ -100,6 +100,21 @@ export default function CruiseCard() {
           </div>
         )}
 
+        {/* 会话结论（结束/停止后常驻展示，用户决策 2026-09-28：跑完要有结论） */}
+        {sessionInfo && (sessionInfo.status === 'finished' || sessionInfo.status === 'stopped') && (
+          <div className="text-[11px] leading-5 bg-slate-50 rounded-lg px-3 py-2 text-slate-600">
+            <div className="font-medium text-slate-700 mb-0.5">
+              会话结论：共浏览 {sessionInfo.stats?.pages ?? 0} 页，沉淀 {sessionInfo.stats?.digests ?? 0} 段摘要，入库 {sessionInfo.stats?.leads ?? 0} 条线索
+              {sessionInfo.stats?.loginWalls ? `，${sessionInfo.stats.loginWalls} 站遇登录墙` : ''}
+              {sessionInfo.stats?.cooldowns ? `，${sessionInfo.stats.cooldowns} 次风控冷却` : ''}。
+            </div>
+            <div className="text-slate-400">
+              完整浏览内容在 ④ 浏览日志逐页回看（含每页摘要与证据）；线索在 ⑤ 线索池（带联系方式与信号）。
+              登录过的站越多，下一轮看得越深。
+            </div>
+          </div>
+        )}
+
         {/* 当前浏览页（引擎驱动的就是右侧浏览器列这一页）；未浏览时给引导 */}
         <div className="flex items-center gap-2 text-xs bg-white rounded-lg px-3 py-2 min-w-0 border border-violet-100">
           <Radar size={13} className={cn('shrink-0', sessionRunning ? 'text-violet-500 animate-pulse' : 'text-slate-400')} />
