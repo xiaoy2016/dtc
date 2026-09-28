@@ -603,7 +603,8 @@ class CruiseEngine {
           let relevance: 'relevant' | 'partial' | 'noise' | undefined;
           if (digest) {
             if (this.aiCfg) {
-              const r = await summarizeBatch(this.aiCfg, [digest]);
+              // AI 摘要加 60s 超时：防 LLM 网络挂起卡死整个浏览循环
+              const r = await withTimeout(summarizeBatch(this.aiCfg, [digest]), 60_000).catch(() => ({ results: [] }));
               const s = r.results[0]?.summary;
               if (s) {
                 try { attachSummary(digest.digestId, s as unknown as Record<string, unknown>); } catch { /* 摘要挂载失败不影响浏览 */ }
@@ -683,7 +684,8 @@ class CruiseEngine {
   /** 导航并等渲染完成；返回 false = 加载/渲染失败（调用方快速计入零收益，不在灰页停留） */
   private async navigateWc(wc: EngineWc, url: string, _site: B2bSite): Promise<boolean> {
     try {
-      await wc.loadURL(url);
+      // loadURL 本身无超时——对不响应的站点会无限挂起（卡死引擎），20s 强制超时
+      await withTimeout(wc.loadURL(url), 20_000);
     } catch (e) {
       // webview 重挂竞争窗口：500ms 后重试一次
       await new Promise((r) => setTimeout(r, 500));
