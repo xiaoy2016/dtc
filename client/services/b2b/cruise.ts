@@ -7,6 +7,7 @@ import { webContents, type WebContents } from 'electron';
 import { classifyLogin, LOGIN_PROBE_SCRIPT, type LoginSiteRef, type LoginProbe } from '../b2b-login';
 import { summarizePage, summarizeBatch, summarizeSessionOverview } from './ai-summarizer';
 import { chat } from '../llm';
+import { BOUNDARY_RULE, untrustedBlock } from '../../shared/untrusted';
 import { secureRead } from '../secure-store';
 import { SECURE_KEY } from '../../shared/secure-keys';
 import {
@@ -237,6 +238,22 @@ function icpBrief(icp: B2bIcpRow): string {
   ].join('\n');
 }
 
+/** 线索提取 prompt（T-E10-002）：system 追加数据边界条款，摘要池（网页内容转述）
+ *  以 untrustedBlock 包裹（ADR-0009）。导出供单测断言分层格式。 */
+export function buildLeadExtractPrompt(icp: B2bIcpRow, digest: string): ChatMessage[] {
+  return [
+    {
+      role: 'system',
+      content:
+        '你是 B2B 获客线索分析引擎。输入是自主浏览时的网页内容摘要（全量记录、未按 ICP 预过滤，请按 ICP 相关性自行甄别，无关内容直接忽略）。请整理出「有用企业线索」：公司名必须具体（个人昵称/自媒体人名不是企业，isCompany=false 直接丢弃），evidence 摘自摘要原文。只输出一个 JSON 对象，格式：{"leads":[{"company":"公司名","evidence":"支撑线索的原文片段(≤80字)","region":"区域或空","url":"来源页或空","signal":"bid|recruit|finance|new|none","isCompany":true,"confidence":0.9}]}。没有线索输出 {"leads":[]}，不要输出任何其他文字。' + BOUNDARY_RULE,
+    },
+    {
+      role: 'user',
+      content: `ICP 画像：\n${icpBrief(icp)}\n\nICP 相关摘要（编号 | 来源页 | 内容）：\n${untrustedBlock('摘要转述', digest) || '（空）'}`,
+    },
+  ];
+}
+
 /**
  * AI 终局整理：ICP 相关摘要池 → 有用线索（结构化）。
  * 全程唯一的 AI 调用点；无 Key / 调用失败返回 null（调用方回落 DOM 选择器提取）。
@@ -246,17 +263,7 @@ async function aiExtractLeads(
   icp: B2bIcpRow,
   digest: string
 ): Promise<AiLead[] | null> {
-  const messages: ChatMessage[] = [
-    {
-      role: 'system',
-      content:
-        '你是 B2B 获客线索分析引擎。输入是自主浏览时的网页内容摘要（全量记录、未按 ICP 预过滤，请按 ICP 相关性自行甄别，无关内容直接忽略）。请整理出「有用企业线索」：公司名必须具体（个人昵称/自媒体人名不是企业，isCompany=false 直接丢弃），evidence 摘自摘要原文。只输出一个 JSON 对象，格式：{"leads":[{"company":"公司名","evidence":"支撑线索的原文片段(≤80字)","region":"区域或空","url":"来源页或空","signal":"bid|recruit|finance|new|none","isCompany":true,"confidence":0.9}]}。没有线索输出 {"leads":[]}，不要输出任何其他文字。',
-    },
-    {
-      role: 'user',
-      content: `ICP 画像：\n${icpBrief(icp)}\n\nICP 相关摘要（编号 | 来源页 | 内容）：\n${digest}`,
-    },
-  ];
+  const messages = buildLeadExtractPrompt(icp, digest);
   const obj = await aiChatJson(aiCfg, messages);
   if (!obj || !Array.isArray(obj.leads)) return null;
   return obj.leads as AiLead[];

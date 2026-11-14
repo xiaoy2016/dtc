@@ -14,6 +14,7 @@ import path from 'node:path';
 import fs from 'node:fs';
 import { app } from 'electron';
 import type { AiPageSummary, ChatMessage, LLMProviderId, PageDigest } from '../../shared/contract';
+import { BOUNDARY_RULE, untrustedBlock } from '../../shared/untrusted';
 
 const uid = (prefix: string) =>
   `${prefix}_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
@@ -112,20 +113,30 @@ const SYSTEM_PROMPT = `你是"自主浏览获客助手"的页面理解引擎。�
 另输出 relevance（relevant|partial|noise）、relevanceScore（0-100）、confidence（0-1）。
 全部用中文。只输出一个 JSON 对象，格式：
 {"summaries":[{"digestId":"...","saw":"...","found":[],"summary":"...","relevance":"relevant","relevanceScore":80,"confidence":0.9}]}
-不要输出任何其他文字。`;
+不要输出任何其他文字。${BOUNDARY_RULE}`;
 
+/** digest 文本块：外部内容字段（标题/结构/实体/正文）一律 untrustedBlock 包裹（T-E10-002，
+ *  ADR-0009）；sanitizeDigestText 黑名单保留为包裹前辅助层。digestId/URL/ICP 命中为
+ *  本地生成的可信元数据，不包裹。 */
 function digestBlock(d: PageDigest): string {
-  const blocks = (d.blocks ?? []).slice(0, 12).map(sanitizeDigestText).join(' / ');
   const ents = d.entities ?? { companies: [], regions: [], dates: [], amounts: [] };
+  const title = untrustedBlock('网页正文', sanitizeDigestText(d.title ?? ''));
+  const headings = (d.headings ?? []).slice(0, 6).map(sanitizeDigestText).join(' | ');
+  const entities = [
+    `公司[${(ents.companies ?? []).slice(0, 6).map(sanitizeDigestText).join('、') || '—'}]`,
+    `区域[${(ents.regions ?? []).slice(0, 4).map(sanitizeDigestText).join('、') || '—'}]`,
+    `金额[${(ents.amounts ?? []).slice(0, 3).map(sanitizeDigestText).join('、') || '—'}]`,
+  ].join(' ');
+  const blocks = (d.blocks ?? []).slice(0, 12).map(sanitizeDigestText).join(' / ');
   return [
     `digestId: ${d.digestId}`,
     `URL: ${d.url}`,
-    `标题: ${sanitizeDigestText(d.title ?? '')}`,
-    `标题结构: ${(d.headings ?? []).slice(0, 6).join(' | ') || '—'}`,
-    `实体: 公司[${(ents.companies ?? []).slice(0, 6).join('、') || '—'}] 区域[${(ents.regions ?? []).slice(0, 4).join('、') || '—'}] 金额[${(ents.amounts ?? []).slice(0, 3).join('、') || '—'}]`,
+    title ? `标题: ${title}` : null,
+    headings ? `标题结构: ${untrustedBlock('网页正文', headings)}` : null,
+    `实体: ${untrustedBlock('网页正文', entities)}`,
     `ICP关键词命中: ${(d.keywordsHit ?? []).join('、') || '—'}`,
-    `内容: ${blocks.slice(0, 1400) || '—'}`,
-  ].join('\n');
+    `内容: ${untrustedBlock('网页正文', blocks.slice(0, 1400)) || '—'}`,
+  ].filter((l): l is string => l !== null).join('\n');
 }
 
 export function buildSummaryPrompt(digests: PageDigest[]): ChatMessage[] {

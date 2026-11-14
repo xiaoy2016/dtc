@@ -13,6 +13,7 @@ import type {
   LeadQualityDimensionKey,
 } from '../../client/shared/contract';
 import type { ChatMessage } from '../../client/shared/contract';
+import { BOUNDARY_RULE, untrustedBlock } from '../../client/shared/untrusted';
 import { chatText } from './llm';
 import { extractJson } from '@/lib/utils';
 
@@ -235,7 +236,7 @@ const AI_SYSTEM_PROMPT = `你是 B2B 线索质量评估员。依据给定的线�
 - 只输出一个 JSON 对象，不要输出任何其他文字或代码块标记
 - 不编造证据与事实；无法判断就注明，不许虚构
 - 结构：{"total": 0-100 整数, "dimensions": [{"key": "…", "score": 0-100 整数, "signals": ["…"], "deductions": ["…"]}]}
-- dimensions 必须恰好覆盖六个 key 各一条：subject/relevance/signal/contact/freshness/evidence`;
+- dimensions 必须恰好覆盖六个 key 各一条：subject/relevance/signal/contact/freshness/evidence${BOUNDARY_RULE}`;
 
 const trimText = (v: unknown, max: number) =>
   typeof v === 'string' ? v.trim().slice(0, max) : '';
@@ -244,11 +245,13 @@ const cleanArr = (v: unknown, max = 8) =>
     ? v.map((x) => trimText(x, 200)).filter(Boolean).slice(0, max)
     : [];
 
-function buildAiUserContent(
+/** AI 评分 user content（T-E10-002）：线索候选（页面抽取产物）与页面摘要上下文
+ *  均为不可信内容，分别以 untrustedBlock 包裹（ADR-0009）。导出供单测断言分层格式。 */
+export function buildAiUserContent(
   input: { candidate: LeadCandidate; observedAt?: string; context?: AiQualityContext }
 ): string {
   const c = input.candidate;
-  const lines = [
+  const candidateLines = [
     `公司名：${trimText(c.company, 120) || '（无）'}`,
     `联系方式：${c.contacts.length ? c.contacts.map((x) => trimText(x, 80)).join('；') : '（无）'}`,
     `地区：${trimText(c.region, 60) || '（无）'}`,
@@ -256,14 +259,20 @@ function buildAiUserContent(
     `证据原文：${trimText(c.evidence, 600) || '（无）'}`,
     `来源 URL：${trimText(c.url, 300) || '（无）'}`,
     `采集时间：${trimText(input.observedAt, 40) || '（无法判断）'}`,
-  ];
+  ].join('\n');
   const ctx = input.context;
+  const ctxLines: string[] = [];
   if (ctx) {
-    if (ctx.saw) lines.push(`页面摘要（看到什么）：${trimText(ctx.saw, 200)}`);
-    if (ctx.found?.length) lines.push(`页面发现：${ctx.found.slice(0, 6).map((x) => trimText(x, 120)).join('；')}`);
-    if (ctx.summary) lines.push(`页面小结：${trimText(ctx.summary, 300)}`);
+    if (ctx.saw) ctxLines.push(`页面摘要（看到什么）：${trimText(ctx.saw, 200)}`);
+    if (ctx.found?.length) ctxLines.push(`页面发现：${ctx.found.slice(0, 6).map((x) => trimText(x, 120)).join('；')}`);
+    if (ctx.summary) ctxLines.push(`页面小结：${trimText(ctx.summary, 300)}`);
   }
-  return `请评估以下线索候选并按结构输出 JSON：\n${lines.join('\n')}`;
+  const parts = [
+    '请评估以下线索候选并按结构输出 JSON：',
+    untrustedBlock('线索候选', candidateLines),
+  ];
+  if (ctxLines.length) parts.push(untrustedBlock('摘要转述', ctxLines.join('\n')));
+  return parts.filter(Boolean).join('\n');
 }
 
 export interface AiQualityContext {
