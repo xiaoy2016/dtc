@@ -447,14 +447,125 @@ export function b2bSessionSetStatus(id: string, status: B2bSessionRow['status'])
     .run(status, status === 'running' || status === 'paused' ? null : new Date().toISOString(), id);
 }
 
-export function b2bSessionUpdateRuntime(id: string, patch: { currentSiteId?: string; stats?: Record<string, number>; siteQueue?: string[] }): void {
+export function b2bSessionUpdateRuntime(id: string, patch: { currentSiteId?: string; stats?: Record<string, number>; siteQueue?: string[]; stageCursor?: string; runSeq?: number }): void {
   const sets: string[] = [];
   const params: Record<string, unknown> = { id };
   if (patch.currentSiteId !== undefined) { sets.push('current_site_id = @currentSiteId'); params.currentSiteId = patch.currentSiteId; }
   if (patch.stats !== undefined) { sets.push('stats = @stats'); params.stats = JSON.stringify(patch.stats); }
   if (patch.siteQueue !== undefined) { sets.push('site_queue = @siteQueue'); params.siteQueue = JSON.stringify(patch.siteQueue); }
+  if (patch.stageCursor !== undefined) { sets.push('stage_cursor = @stageCursor'); params.stageCursor = patch.stageCursor; }
+  if (patch.runSeq !== undefined) { sets.push('run_seq = @runSeq'); params.runSeq = patch.runSeq; }
   if (sets.length === 0) return;
   getDb().prepare(`UPDATE b2b_browse_sessions SET ${sets.join(', ')} WHERE id = @id`).run(params);
+}
+
+/* ---------- FR-F4 页级检查点 CRUD（T-F4-002，ADR-0011） ---------- */
+
+export type B2bCkptStage =
+  | 'keyword-search' | 'result-page' | 'detail-page' | 'digest-saved' | 'leads-ingested';
+export type B2bCkptStatus = 'done' | 'incomplete' | 'failed';
+
+export interface B2bCkptRow {
+  id: string;
+  sessionId: string;
+  siteId: string;
+  stage: B2bCkptStage;
+  url: string;
+  urlHash: string;
+  payload: Record<string, unknown>;
+  status: B2bCkptStatus;
+  attempts: number;
+  lastError: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+interface B2bCkptDbRow {
+  id: string; session_id: string; site_id: string; stage: string; url: string; url_hash: string;
+  payload: string; status: string; attempts: number; last_error: string;
+  created_at: string; updated_at: string;
+}
+
+function mapCkptRow(r: B2bCkptDbRow): B2bCkptRow {
+  let payload: Record<string, unknown> = {};
+  try { payload = r.payload ? JSON.parse(r.payload) as Record<string, unknown> : {}; } catch { /* 畸形置空 */ }
+  return {
+    id: r.id, sessionId: r.session_id, siteId: r.site_id,
+    stage: r.stage as B2bCkptStage, url: r.url, urlHash: r.url_hash,
+    payload, status: r.status as B2bCkptStatus, attempts: r.attempts, lastError: r.last_error,
+    createdAt: r.created_at, updatedAt: r.updated_at,
+  };
+}
+
+const ckptUid = () =>
+  `ck_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
+
+/** 阶段节点 UPSERT：唯一键 (session_id, stage, url_hash)，重跑同节点覆盖不追加 */
+export function b2bCkptUpsert(row: {
+  sessionId: string; siteId?: string; stage: B2bCkptStage; url: string;
+  payload?: Record<string, unknown>; status: B2bCkptStatus;
+  lastError?: string; bumpAttempts?: boolean;
+}): void {
+  const now = new Date().toISOString();
+  // url_hash 与 b2b_page_digests 同源（fnv1a 去 hash 后），核对幂等用
+  let urlHash = '';
+  try {
+    let h = 0x811c9dc5;
+    const key = row.url.split('#')[0];
+    for (let i = 0; i < key.length; i++) {
+      h ^= key.charCodeAt(i);
+      h = Math.imul(h, 0x01000193);
+    }
+    urlHash = (h >>> 0).toString(16).padStart(8, '0');
+  } catch { /* url 异常时 hash 置空 */ }
+  getDb()
+    .prepare(
+      `INSERT INTO b2b_cruise_checkpoints
+         (id, session_id, site_id, stage, url, url_hash, payload, status, attempts, last_error, created_at, updated_at)
+       VALUES
+         (@id, @sessionId, @siteId, @stage, @url, @urlHash, @payload, @status, @attempts, @lastError, @now, @now)
+       ON CONFLICT(session_id, stage, url_hash) DO UPDATE SET
+         site_id = excluded.site_id,
+         url = excluded.url,
+         payload = excluded.payload,
+         status = excluded.status,
+         attempts = attempts + excluded.attempts,
+         last_error = excluded.last_error,
+         updated_at = excluded.updated_at`
+    )
+    .run({
+      id: ckptUid(),
+      sessionId: row.sessionId,
+      siteId: row.siteId ?? '',
+      stage: row.stage,
+      url: row.url,
+      urlHash,
+      payload: JSON.stringify(row.payload ?? {}),
+      status: row.status,
+      attempts: row.bumpAttempts ? 1 : 0,
+      lastError: row.lastError ?? '',
+      now,
+    });
+}
+
+/** 按会话查全部节点（阶段四态查询入口：done/incomplete/failed + 无行 = 待执行） */
+export function b2bCkptListBySession(sessionId: string): B2bCkptRow[] {
+  const rows = getDb()
+    .prepare('SELECT * FROM b2b_cruise_checkpoints WHERE session_id = ? ORDER BY updated_at ASC')
+    .all(sessionId) as B2bCkptDbRow[];
+  return rows.map(mapCkptRow);
+}
+
+/** 节点状态置位（恢复决策 restart-incomplete / terminate 用） */
+export function b2bCkptSetStatus(sessionId: string, statuses: B2bCkptStatus[], to: B2bCkptStatus): number {
+  const placeholders = statuses.map(() => '?').join(', ');
+  const r = getDb()
+    .prepare(
+      `UPDATE b2b_cruise_checkpoints SET status = ?, updated_at = ?
+       WHERE session_id = ? AND status IN (${placeholders})`
+    )
+    .run(to, new Date().toISOString(), sessionId, ...statuses);
+  return r.changes;
 }
 
 /* ---------- V3 页面摘要 CRUD（T-03-029..031/032/033） ---------- */

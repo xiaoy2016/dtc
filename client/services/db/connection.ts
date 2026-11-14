@@ -294,9 +294,30 @@ function initSchema() {
       current_site_id TEXT,
       started_at      TEXT NOT NULL,
       ended_at        TEXT,
-      stats           TEXT NOT NULL DEFAULT '{}'
+      stats           TEXT NOT NULL DEFAULT '{}',
+      stage_cursor    TEXT,
+      run_seq         INTEGER NOT NULL DEFAULT 0
     );
     CREATE INDEX IF NOT EXISTS idx_b2b_sessions_started ON b2b_browse_sessions(started_at);
+
+    -- FR-F4 页级检查点（T-F4-002，ADR-0011）：一行 = 一个阶段节点（session+stage+url 唯一，UPSERT 覆盖）
+    CREATE TABLE IF NOT EXISTS b2b_cruise_checkpoints (
+      id          TEXT PRIMARY KEY,
+      session_id  TEXT NOT NULL,
+      site_id     TEXT NOT NULL DEFAULT '',
+      stage       TEXT NOT NULL CHECK (stage IN
+        ('keyword-search','result-page','detail-page','digest-saved','leads-ingested')),
+      url         TEXT NOT NULL DEFAULT '',
+      url_hash    TEXT NOT NULL DEFAULT '',
+      payload     TEXT NOT NULL DEFAULT '{}',
+      status      TEXT NOT NULL CHECK (status IN ('done','incomplete','failed')),
+      attempts    INTEGER NOT NULL DEFAULT 0,
+      last_error  TEXT NOT NULL DEFAULT '',
+      created_at  TEXT NOT NULL,
+      updated_at  TEXT NOT NULL
+    );
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_b2b_ckpt_unique  ON b2b_cruise_checkpoints(session_id, stage, url_hash);
+    CREATE INDEX IF NOT EXISTS idx_b2b_ckpt_session ON b2b_cruise_checkpoints(session_id, status);
 
     -- V3 浏览日志（T-03-001，R4 一等公民）：一行 = 引擎一次可审计动作
     CREATE TABLE IF NOT EXISTS b2b_browse_logs (
@@ -448,6 +469,11 @@ function initSchema() {
   if (!cols.includes('channel_account_id')) {
     d.exec('ALTER TABLE schedule_items ADD COLUMN channel_account_id TEXT');
   }
+
+  // 存量库迁移：b2b_browse_sessions 补 FR-F4 检查点两列（T-F4-002，ADR-0011）
+  const sessCols = (d.prepare('PRAGMA table_info(b2b_browse_sessions)').all() as Array<{ name: string }>).map((c) => c.name);
+  if (!sessCols.includes('stage_cursor')) d.exec('ALTER TABLE b2b_browse_sessions ADD COLUMN stage_cursor TEXT');
+  if (!sessCols.includes('run_seq')) d.exec('ALTER TABLE b2b_browse_sessions ADD COLUMN run_seq INTEGER NOT NULL DEFAULT 0');
 
   // 存量库迁移：tickets 补新增的平铺字段（2026-09 第二阶段加）
   const tcols = (d.prepare('PRAGMA table_info(tickets)').all() as { name: string }[]).map(

@@ -137,7 +137,7 @@ export function listSessions(limit?: number): B2bSessionRow[] {
   return b2bSessionList(limit);
 }
 
-export function updateSessionRuntime(id: string, patch: { currentSiteId?: string; stats?: Record<string, number>; siteQueue?: string[] }): void {
+export function updateSessionRuntime(id: string, patch: { currentSiteId?: string; stats?: Record<string, number>; siteQueue?: string[]; stageCursor?: string; runSeq?: number }): void {
   try { b2bSessionUpdateRuntime(id, patch); } catch (e) { console.warn('[browse-logger] 会话运行时更新失败:', (e as Error).message); }
 }
 

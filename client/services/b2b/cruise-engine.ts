@@ -39,8 +39,12 @@ import {
   b2bCompanyUpsertBatch,
   b2bMetaGet,
   b2bMetaSet,
+  b2bCkptUpsert,
   type B2bIcpRow,
+  type B2bCkptStage,
+  type B2bCkptStatus,
 } from '../sqlite';
+import { redactLog } from '../../shared/untrusted';
 import {
   logSessionStart,
   logSessionEnd,
@@ -203,6 +207,8 @@ class CruiseEngine {
   wcProvider: WcProvider = defaultWcProvider;
 
   private sessionId: string | null = null;
+  /** 第几次运行（崩溃次数可观测，T-F4-002） */
+  private runSeq = 0;
   private queue: B2bSite[] = [];
   private siteCursor = 0;
   private config: Required<B2bCruiseConfig> = { ...DEFAULT_CONFIG };
@@ -223,6 +229,8 @@ class CruiseEngine {
   /** 路径自愈：当前站的路径经验 + 失败计数 */
   private pathK: SitePathKnowledge = {};
   private currentKw: string | null = null;
+  /** 最近一次搜索的检查点定位 URL（死词 failed 标记需命中同一行，T-F4-002） */
+  private lastSearchUrl: string | null = null;
   private fillFailStreak = 0;
   /** 连续无结果关键词计数（搜索被拦截/无内容的快速换站信号） */
   private deadKeywordStreak = 0;
@@ -273,7 +281,32 @@ class CruiseEngine {
       siteQueue: this.queue.map((s) => s.id),
       currentSiteId: this.queue[this.siteCursor]?.id,
       stats: this.stats,
+      stageCursor: this.state,
+      runSeq: this.runSeq,
     });
+  }
+
+  /** 页级检查点写入（T-F4-002，ADR-0011）：阶段边界同步写，失败不阻塞浏览 */
+  private markCkpt(
+    stage: B2bCkptStage,
+    url: string,
+    status: B2bCkptStatus,
+    payload?: Record<string, unknown>,
+    lastError?: string
+  ): void {
+    if (!this.sessionId) return;
+    try {
+      b2bCkptUpsert({
+        sessionId: this.sessionId,
+        siteId: this.queue[this.siteCursor]?.id ?? '',
+        stage,
+        url,
+        payload,
+        status,
+        lastError: lastError ? redactLog(lastError) : undefined,
+        bumpAttempts: status === 'failed',
+      });
+    } catch { /* 检查点写失败不影响浏览（对齐 browse-logger 铁律） */ }
   }
 
   /* ---------- 生命周期 ---------- */
@@ -295,6 +328,7 @@ class CruiseEngine {
     this.triedUrls = new Map();
     this.keywordsUsedBySite = new Map();
     this.pendingDetails = [];
+    this.lastSearchUrl = null;
     this.stats = { pages: 0, digests: 0, leads: 0, loginWalls: 0, reroutes: 0, cooldowns: 0, skippedBudget: 0, emptyPages: 0 };
     this.siteCursor = 0;
     this.zeroGainStreak = 0;
@@ -347,8 +381,10 @@ class CruiseEngine {
     });
     if (!session) throw new Error('会话创建失败');
     this.sessionId = session.id;
+    this.runSeq = 1;
     this.startedAt = Date.now();
     this.lastSummaryText = null;
+    this.persistRuntime();
     emitEvent({ phase: 'done', level: 'info', message: `巡航开始：${this.queue.length} 站${skipped > 0 ? `（${skipped} 站因冷却/频次跳过）` : ''}` });
 
     // 异步主循环（start 立即返回会话快照；进度经事件推送）
@@ -535,6 +571,7 @@ class CruiseEngine {
               const ok = await this.navigateWc(wc, nextUrl, site);
               if (!ok) {
                 // 该页加载/渲染失败：计入零收益并重新挑选（快速跳过灰页）
+                this.markCkpt('detail-page', nextUrl, 'failed', undefined, this.lastNavError || 'navigate failed');
                 this.zeroGainStreak += 2;
                 if (this.zeroGainStreak >= 3) {
                   emitEvent({ phase: 'done', level: 'warn', message: `「${site.name}」页面连续加载异常，换下一站` });
@@ -599,6 +636,8 @@ class CruiseEngine {
             continue;
           }
           this.siteTried(site.id).add(actualClean);
+          // 检查点：详情页阶段开始（T-F4-002）——读取完成后翻 done，空页/失败翻 failed
+          this.markCkpt('detail-page', nextUrl, 'incomplete');
           const pageLogId = logPageLoaded(this.sessionId ?? '', site.id, nextUrl, '');
           const before = this.pool.size;
 
@@ -637,6 +676,9 @@ class CruiseEngine {
           if (digest) {
             this.state = 'linking';
             this.ingestPage(digest, site, relevance);
+            this.markCkpt('detail-page', nextUrl, 'done');
+          } else {
+            this.markCkpt('detail-page', nextUrl, 'failed', undefined, 'empty-page');
           }
 
           // ===== linking（挑下一页：同源链接 → 人类路径搜索 → URL 兜底）=====
@@ -775,6 +817,8 @@ class CruiseEngine {
       siteKey: siteKeyOf(pageUrl),
     });
     // T-16-001：digest 落库（日志详情/线索溯源的数据底座）——用落库 id 回填，保证日志引用一致
+    // 检查点：digest-saved 阶段（T-F4-002）——必须先于 leads-ingested 的 done（ADR-0012 顺序）
+    this.markCkpt('digest-saved', pageUrl, 'incomplete');
     try {
       digest.digestId = saveDigest({
         url: digest.url,
@@ -785,7 +829,10 @@ class CruiseEngine {
         keywordsHit: digest.keywordsHit,
         relevancePre: digest.relevancePre,
       });
-    } catch { /* 落库失败不影响浏览 */ }
+      this.markCkpt('digest-saved', pageUrl, 'done', { digestId: digest.digestId });
+    } catch (e) {
+      this.markCkpt('digest-saved', pageUrl, 'failed', undefined, (e as Error)?.message ?? 'saveDigest failed');
+    }
     const added = addDigestToPool(this.pool, digest);
     this.sessionDigests.push(digest);
     if (this.sessionDigests.length > 60) this.sessionDigests.shift();
@@ -802,7 +849,10 @@ class CruiseEngine {
     if (!icp) return;
     const relevance: 'relevant' | 'partial' | 'noise' =
       aiRelevance ?? (digest.relevancePre >= 70 ? 'relevant' : digest.relevancePre >= 40 ? 'partial' : 'noise');
-    if (relevance === 'noise') return; // T-07-005：放弃入库但摘要留日志
+    if (relevance === 'noise') {
+      this.markCkpt('leads-ingested', digest.url, 'done', { skipped: 'noise' });
+      return; // T-07-005：放弃入库但摘要留日志
+    }
     // T-16-008：结构化抽取优先（公司名/联系方式/信号 + 证据）；无候选退回旧通道（blocks 前 20 段）
     const leads = extractLeads({ url: digest.url, title: digest.title, blocks: digest.blocks });
     const entries = leads.length > 0
@@ -825,14 +875,22 @@ class CruiseEngine {
       relevance,
       relevanceScore: aiRelevance ? undefined : digest.relevancePre,
     });
-    if (rows.length === 0) return;
+    if (rows.length === 0) {
+      this.markCkpt('leads-ingested', digest.url, 'done', { skipped: 'no-rows' });
+      return;
+    }
+    this.markCkpt('leads-ingested', digest.url, 'incomplete', { relevance });
     try {
       const { created } = b2bCompanyUpsertBatch(rows);
+      this.markCkpt('leads-ingested', digest.url, 'done', { created, relevance });
       this.stats.leads += created;
       if (created > 0) {
         emitEvent({ phase: 'ai', level: 'success', message: `「${site.name}」新增 ${created} 条线索（${relevance}）` });
       }
-    } catch { /* 入库失败不阻断浏览 */ }
+    } catch (e) {
+      this.markCkpt('leads-ingested', digest.url, 'failed', undefined, (e as Error)?.message ?? 'upsert failed');
+      /* 入库失败不阻断浏览 */
+    }
   }
 
   /** 下一页：同源链接（ICP 打分）→ 人类路径搜索填词（T-09-033）→ URL 构造兜底 */
@@ -885,10 +943,13 @@ class CruiseEngine {
       const first = collectItems();
       if (first) {
         this.deadKeywordStreak = 0;
+        // 检查点：结果页候选收集完成（T-F4-002）
+        this.markCkpt('result-page', curUrl, 'done', { details: this.pendingDetails.length });
         return { url: first, navigated: false };
       }
       // 路径自愈：该关键词无结果 → 记入死词（下次会话直接跳过），换下一个词
       if (this.currentKw) {
+        this.markCkpt('keyword-search', this.lastSearchUrl ?? `search://${site.id}/${this.currentKw}`, 'failed', { keyword: this.currentKw }, 'no-results');
         const dead = new Set(this.pathK.deadKeywords ?? []);
         dead.add(this.currentKw);
         this.pathK.deadKeywords = [...dead];
@@ -916,6 +977,10 @@ class CruiseEngine {
         const tplUrl = tpl ? this.cleanUrl(tpl(kw)) : null;
         if (tplUrl && tried.has(tplUrl)) continue; // 该词的结果页已看过 → 换词
         this.keywordsUsedBySite.set(site.id, i + 1);
+        // 检查点：搜索词阶段开始（T-F4-002）——fill/URL 直达成功翻 done，结果 0 条翻 failed（死词）
+        const searchUrl = tplUrl ?? `search://${site.id}/${kw}`;
+        this.lastSearchUrl = searchUrl;
+        this.markCkpt('keyword-search', searchUrl, 'incomplete', { keyword: kw });
         // 路径自愈：fill 连续失败 2 次的站改用网址直达（经验记住，下次直接 URL）
         if (this.pathK.searchMode !== 'url') {
           const { behavior, rand } = behaviorFor(site.type);
@@ -925,6 +990,7 @@ class CruiseEngine {
               | null;
             if (fill?.ok) {
               this.fillFailStreak = 0;
+              this.markCkpt('keyword-search', searchUrl, 'done', { keyword: kw, mode: 'fill' });
               emitEvent({ phase: 'navigate', level: 'info', message: `「${site.name}」搜索「${kw}」（逐字输入）` });
               await this.waitRendered(wc, 8000); // 等结果页渲染完成再解析
               await this.nap(800 + Math.floor(Math.random() * 800));
@@ -942,6 +1008,7 @@ class CruiseEngine {
         }
         if (tplUrl) {
           emitEvent({ phase: 'navigate', level: 'info', message: `「${site.name}」搜索「${kw}」` });
+          this.markCkpt('keyword-search', tplUrl, 'done', { keyword: kw, mode: 'url' });
           return { url: tpl(kw), navigated: false };
         }
       }
@@ -1023,6 +1090,7 @@ class CruiseEngine {
     this.deadKeywordStreak = 0;
     this.siteCursor += 1;
     this.pendingDetails = []; // 换站清详情队列（路径只在本站内）
+    this.lastSearchUrl = null; // 换站清搜索定位（检查点按站隔离）
     this.persistRuntime();
     if (reason.startsWith('wall') || reason === 'risk') {
       if (!hasNextSite(this.queue.slice(this.siteCursor))) {
