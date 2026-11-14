@@ -170,7 +170,7 @@
         <tr><td class="k">① 需求收集</td><td><a href="需求/1-规划.html">1-规划</a>（第一部分 版本规划 / 第二部分 技术现状盘点）</td></tr>
         <tr><td class="k">② PRD 修订</td><td><a href="需求/3-PRD.html">3-PRD.html</a>（FR/NFR/§11 验收矩阵，口径唯一来源）</td></tr>
         <tr><td class="k">③ 开放问题决议</td><td>同上（PRD §9 决议清单，决议落档才开工）</td></tr>
-        <tr><td class="k">④ 设计定稿</td><td><a href="需求/4-Agent设计.html">4-Agent设计</a> / <a href="需求/5-线索质量设计.html">5-线索质量设计</a> / <a href="需求/6-线索去重.html">6-线索去重</a>（先设计后开工，五件套 + T 拆解）</td></tr>
+        <tr><td class="k">④ 设计定稿</td><td><a href="需求/4-Agent设计.html">4-Agent设计</a> / <a href="需求/5-线索质量设计.html">5-线索质量设计</a> / <a href="需求/6-线索去重.html">6-线索去重</a> / <a href="需求/7-注入防护.html">7-注入防护</a>（先设计后开工，五件套 + T 拆解）</td></tr>
         <tr><td class="k">⑤ 任务拆解</td><td><a href="需求/2-清单.html">2-清单</a>（T1…Tn）</td></tr>
         <tr><td class="k">⑥ 开发实现</td><td>本文五大规范；过程与缺陷记入本文 <a href="#ops-log">运行态执行日志</a></td></tr>
         <tr><td class="k">⑦ 验证收口</td><td>本文硬门槛表；测试口径 <a href="测试/获客执行台.html">测试规划 3.0</a>；回归用例 <code>test/</code>（vitest）</td></tr>
@@ -196,6 +196,7 @@
 │   ├── 4-Agent设计.html          设计结论（N-主题设计，序号顺延）
 │   ├── 5-线索质量设计.html        线索质量 FR-E8 设计（ADR-0005/0006 + T-E8 拆解）
 │   ├── 6-线索去重.html           线索去重合并 FR-E9 设计（ADR-0007/0008 + T-E9 拆解）
+│   ├── 7-注入防护.html           注入防护 FR-E10 设计（ADR-0009/0010 + T-E10 拆解）
 └── 测试/                              阶段⑦产物（平铺）
     └── 获客执行台.html     现行测试口径</code></pre>
       <div class="note"><b>三条铁律：</b>① 唯一入口文件——任何开发动作从本页进入，不跳过工作流；② 其他文档都是服务工作流的——一阶段一文档，不在流程外维护第二份「事实」；③ 过程可追溯——每条需求走完「需求 → 任务 → 设计 → 开发 → 验证 → 收口」六环（TRACE 章），缺陷与决策当天记入运行态日志，提交前不留未记录项。</div>
@@ -582,10 +583,10 @@ type BrowserCtlResult&lt;T&gt; =
     <div class="v4-head"><span class="n">L-1</span><h2>当前断点（每次收工必写）</h2><span class="f">resume here</span></div>
     <div class="v4-body">
       <table><tbody>
-        <tr><td class="k">最近 closed</td><td>T-E9-006 合并撤销与复核 UI（undoMerge 按 merge_log 回放：指针按 ids 精确回迁/字段还原/质量标签恢复/dupe 回 pending；leadDupeResolve 处置 + lead:merge/lead:undoMerge/lead:dupeResolve IPC；DupeReviewPanel 复核队列 UI；4 单测）——FR-E9 全链路收口</td></tr>
+        <tr><td class="k">最近 closed</td><td>T-DOC-012 FR-E10 注入防护设计出稿（7-注入防护.html：信任边界盘点三 AI 面 / untrustedBlock 分层传递 ADR-0009 / validateAiOutput 输出白名单 ADR-0010 / 写操作隔离 / PII 脱敏 / 注入样本五类，T-E10-002~005 拆解）</td></tr>
         <tr><td class="k">hold 挂起</td><td>T-E8-006 golden set 校准——等真机产出数据（≥100 条人工标注样本后评审固化权重，PRD 决议 #6）；用户拍板：暂缓。FR-E9 L5 相似度阈值校准并入同批样本</td></tr>
         <tr><td class="k">doing 中断</td><td>无</td></tr>
-        <tr><td class="k">下一步动作</td><td><b>FR-E10 注入防护设计</b>（T-E10-001，Prompt/内容注入防护设计出稿，设计文档 docs/需求/7-注入防护.html）。FR-E9 已全量落地：T-E9-001 设计（92b68b2）/ T-E9-002 标准化（1dce190）/ T-E9-003 数据模型（7e2c971）/ T-E9-004 匹配引擎（925c959）/ T-E9-005 入库网关（2f77b02）/ T-E9-006 合并撤销+复核 UI。后续：FR-F4 断点恢复 → W5 剩余项</td></tr>
+        <tr><td class="k">下一步动作</td><td><b>T-E10-002 untrustedBlock 分层传递改造</b>：三个 AI 面（ai-summarizer/cruise.aiExtractLeads/aiEvaluateQuality）SYSTEM_PROMPT 边界条款 + 包裹接入（设计见 <a href="需求/7-注入防护.html">7-注入防护</a>）。FR-E9 已全量落地（T-E9-001~006，92b68b2→42f0c4d）。后续：T-E10-003 输出白名单 → T-E10-004 脱敏 → T-E10-005 注入回归 → FR-F4 断点恢复 → W5 剩余项</td></tr>
         <tr><td class="k">复现环境</td><td>分支 <code>main</code> · <code>npm run dev</code>（vite:5199）· typecheck 零错误 · 283 用例全绿</td></tr>
         <tr><td class="k">收工时间</td><td>2026-11-14</td></tr>
       </tbody></table>
@@ -601,7 +602,8 @@ type BrowserCtlResult&lt;T&gt; =
     <div class="v4-body">
       <div class="note"><b>任务拆到原子粒度：一次提交可完成、一次门槛可验证、可独立回滚。</b>close 时回填六环链接（需求 FR / 设计 / 提交 / 用例），交付凭证以此表为准。追加式：写错不删行，追加更正行（LOG-NNN）。</div>
       <table><tbody>
-        <tr><td class="k">T-E9-006</td><td><span class="pass">CLOSED</span> 开发　合并撤销与复核 UI：undoMerge 按 merge_log 回放（relationMoves 增 ids 精确回迁 + fieldSources 补写字段还原为空 + 被并记录恢复原质量标签 slaveQualityLabel 列 + dupe 回 pending，重复撤销拒绝）；leadDupeResolve（merge = 按候选建档软合并 / dismiss = 误报）；IPC lead:merge/lead:undoMerge/lead:dupeResolve；DupeReviewPanel 复核队列（琥珀面板，L 级徽章 + 确认合并/误报忽略）+ 新建线索命中网关 toast 提示　·　需求：W4（FR-E9.2）　·　设计：<a href="需求/6-线索去重.html">6-线索去重</a>（ADR-0007）　·　验证：4 单测 / 283 用例全绿 / typecheck 零错误　·　2026-11-14</td></tr>
+        <tr><td class="k">T-DOC-012</td><td><span class="pass">CLOSED</span> 设计　FR-E10 注入防护设计出稿（信任边界盘点：摘要面黑名单辅助、cruise 提取面零消毒+裸断言为最大缺口 / ADR-0009 包裹标记+边界规则替代双模型隔离 / ADR-0010 主进程统一输出白名单校验 / 写操作隔离断言 / PII 遮蔽与 redactLog / 注入样本五类×断言面 / T-E10-002~005 拆解）　·　需求：W5（FR-E10/E10.1/E10.2）　·　产出：<a href="需求/7-注入防护.html">7-注入防护</a>　·　2026-11-14</td></tr>
+        <tr><td class="k">T-E9-006</td><td><span class="pass">CLOSED</span> 开发　合并撤销与复核 UI：undoMerge 按 merge_log 回放（relationMoves 增 ids 精确回迁 + fieldSources 补写字段还原为空 + 被并记录恢复原质量标签 slaveQualityLabel 列 + dupe 回 pending，重复撤销拒绝）；leadDupeResolve（merge = 按候选建档软合并 / dismiss = 误报）；IPC lead:merge/lead:undoMerge/lead:dupeResolve；DupeReviewPanel 复核队列（琥珀面板，L 级徽章 + 确认合并/误报忽略）+ 新建线索命中网关 toast 提示　·　需求：W4（FR-E9.2）　·　设计：<a href="需求/6-线索去重.html">6-线索去重</a>（ADR-0007）　·　提交：42f0c4d　·　验证：4 单测 / 283 用例全绿 / typecheck 零错误　·　2026-11-14</td></tr>
         <tr><td class="k">T-E9-005</td><td><span class="pass">CLOSED</span> 开发　入库去重网关：leadDedupGate 三分流（insert/queued/auto-merged）+ mergeLeadPair 软合并事务（字段只补空 + fieldSources + 关系指针迁移 + 被并记录保留行置 duplicate）+ 三入库口接线（b2bPushToCrm/b2bPushOne 返回 deduped、commentLeadImportAtomic 命中暂挂 dedup:queued 留档、lead:upsert 更新路径不走去重）+ lead:dupeList IPC　·　需求：W4（FR-E9.1/E9.2）　·　设计：<a href="需求/6-线索去重.html">6-线索去重</a>（ADR-0007/0008）　·　提交：2f77b02　·　验证：8 集成用例 / 279 用例全绿 / typecheck 零错误　·　2026-11-14</td></tr>
         <tr><td class="k">T-E9-004</td><td><span class="pass">CLOSED</span> 开发　匹配引擎 leadDedupCheck（L1 信用代码/L2 域名/L3 联系方式/L4 名称+地区/L5 相似度 0.85 占位；L3+L4 同记录组合升级高置信 = 决议 #7 多信号一致；处置表 auto-merge/review 按 ADR-0008；多候选取最高级全落档；mergedInto 过滤双保险）　·　需求：W4（FR-E9.1，决议 #7）　·　设计：<a href="需求/6-线索去重.html">6-线索去重</a>　·　提交：925c959　·　验证：14 单测 / 271 用例全绿 / typecheck 零错误　·　2026-11-14</td></tr>
         <tr><td class="k">T-E9-003</td><td><span class="pass">CLOSED</span> 开发　数据模型：leads 加列（merged_into 软合并指针 / identity 身份键 JSON）+ lead_dupes（pending/merged/dismissed）+ merge_log（merge/undo 追加式，fieldSources/relationMoves 结构化）+ db/lead-dupes.ts CRUD + 合并行默认过滤　·　需求：W4（FR-E9/E9.1/E9.2）　·　设计：<a href="需求/6-线索去重.html">6-线索去重</a>（ADR-0007）　·　提交：7e2c971　·　验证：8 单测 / 257 用例全绿 / typecheck 零错误　·　2026-11-14</td></tr>
