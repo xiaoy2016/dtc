@@ -21,7 +21,7 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { app } from 'electron';
 import { getDb, getDbPath } from './connection';
-import { secureRead, secureSet } from '../secure-store';
+import { secureRead, secureSet, secureReadSync, secureSetSync } from '../secure-store';
 import { b2bMetaGet, b2bMetaSet } from './b2b-tables';
 
 const MAGIC = Buffer.from('ZKBAK1', 'utf8');
@@ -58,6 +58,20 @@ async function getMasterKey(): Promise<Buffer> {
     raw = crypto.randomBytes(32).toString('base64');
     await secureSet(KEY_SECURE_KEY, raw);
   }
+  return keyFromRaw(raw);
+}
+
+/** 同步版密钥读取（迁移前备份的同步链路用，ADR-0015） */
+function getMasterKeySync(): Buffer {
+  let raw = secureReadSync(KEY_SECURE_KEY);
+  if (!raw) {
+    raw = crypto.randomBytes(32).toString('base64');
+    secureSetSync(KEY_SECURE_KEY, raw);
+  }
+  return keyFromRaw(raw);
+}
+
+function keyFromRaw(raw: string): Buffer {
   const key = Buffer.from(raw, 'base64');
   if (key.length !== 32) throw new Error('备份主密钥长度异常，请清除后重新生成');
   return key;
@@ -184,6 +198,24 @@ function hasDataChangedSince(iso: string | undefined): boolean {
 
 // ---------- 备份 ----------
 
+/** 加密落盘 + 档位保留 + 水位记录（async/sync 两版共用） */
+function writeEncryptedBackup(
+  plain: Buffer,
+  kind: BackupKind,
+  now: Date,
+  key: Buffer
+): { file: string; bytes: number } {
+  const dir = backupDir();
+  fs.mkdirSync(dir, { recursive: true });
+  const enc = encryptBuffer(plain, key);
+  const file = path.join(dir, fileNameFor(kind, now));
+  fs.writeFileSync(file, enc);
+  pruneKind(kind);
+  const metaKey = kind === 'daily' ? META_DAILY : kind === 'weekly' ? META_WEEKLY : null;
+  if (metaKey) b2bMetaSet(metaKey, now.toISOString());
+  return { file, bytes: enc.length };
+}
+
 /**
  * 生成备份快照：db.backup（WAL 安全）→ 读出 → AES-256-GCM 加密落盘。
  * 同档同日重复备份覆盖旧档（文件名即幂等键）。
@@ -203,15 +235,31 @@ export async function createBackup(
   try {
     await getDb().backup(tmpPlain);
     const plain = await fsp.readFile(tmpPlain);
-    const enc = encryptBuffer(plain, key);
-    const file = path.join(dir, fileNameFor(kind, now));
-    await fsp.writeFile(file, enc);
-    pruneKind(kind);
-    const metaKey = kind === 'daily' ? META_DAILY : kind === 'weekly' ? META_WEEKLY : null;
-    if (metaKey) b2bMetaSet(metaKey, now.toISOString());
-    return { file, kind, bytes: enc.length, createdAt: now.toISOString() };
+    const { file, bytes } = writeEncryptedBackup(plain, kind, now, key);
+    return { file, kind, bytes, createdAt: now.toISOString() };
   } finally {
     await fsp.unlink(tmpPlain).catch(() => undefined);
+  }
+}
+
+/**
+ * 同步版备份（`VACUUM INTO` 一致性快照，WAL 安全）。
+ * 供 SQLite 迁移链路（同步、无法 await）使用——迁移前备份（ADR-0015）。
+ */
+export function createBackupSync(kind: BackupKind, opts?: { now?: Date }): BackupResult {
+  const now = opts?.now ?? new Date();
+  const dir = backupDir();
+  fs.mkdirSync(dir, { recursive: true });
+
+  const key = getMasterKeySync();
+  const tmpPlain = path.join(dir, `.tmp-${process.pid}-${crypto.randomBytes(4).toString('hex')}.db`);
+  try {
+    getDb().exec(`VACUUM INTO '${tmpPlain.replace(/'/g, "''")}'`);
+    const plain = fs.readFileSync(tmpPlain);
+    const { file, bytes } = writeEncryptedBackup(plain, kind, now, key);
+    return { file, kind, bytes, createdAt: now.toISOString() };
+  } finally {
+    try { fs.unlinkSync(tmpPlain); } catch { /* 忽略 */ }
   }
 }
 

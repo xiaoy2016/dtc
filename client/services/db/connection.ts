@@ -16,6 +16,14 @@ import fs from 'node:fs';
 import { app } from 'electron';
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const Database = require('better-sqlite3');
+import { runMigrations, registerMigration } from './migrations';
+
+// v1 baseline 注册（ADR-0015）：完整基线 schema 原样收编为第一条迁移
+registerMigration({
+  version: 1,
+  name: 'baseline-schema',
+  up: (d) => applyBaselineSchema(d),
+});
 
 // ---------- 单例数据库 ----------
 
@@ -34,15 +42,17 @@ export function getDb() {
   db.pragma('journal_mode = WAL');
   db.pragma('foreign_keys = ON');
 
-  initSchema();
+  // 版本化迁移（T-07-004，ADR-0015）：user_version 判定 + 缺失版本事务执行 + 迁移前备份
+  runMigrations(db);
   return db;
 }
 
-/** schema 版本：仅作记录与排障用（迁移判定走幂等的列探测，见 initSchema 末尾） */
-const SCHEMA_VERSION = 2;
-
-function initSchema() {
-  const d = db;
+/**
+ * 基线 schema（v1 baseline，ADR-0015 收编）：全量 CREATE TABLE IF NOT EXISTS +
+ * 幂等列探测 + 存量迁移事务 + CHECK 扩展表重建。
+ * 由 migrations.ts 的 v1 条目调用；此后的结构变更一律追加迁移条目，不再改本函数。
+ */
+export function applyBaselineSchema(d: any) {
 
   d.exec(`
     CREATE TABLE IF NOT EXISTS schedule_items (
@@ -812,9 +822,8 @@ function initSchema() {
     migrateContracts();
   }
 
-  // 记录 schema 版本：全部迁移均「按列 / 约束存在性探测」执行且幂等，
-  // 因此不按版本号跳过迁移 —— 存量库 user_version 为 0，按版本跳过会漏迁移
-  d.pragma(`user_version = ${SCHEMA_VERSION}`);
+  // 版本写回由 migrations.runMigrations 统一负责（T-07-004，ADR-0015）：
+  // baseline 执行完毕即写 user_version = 1，此后结构变更走迁移条目不再回改本函数
 }
 
 /** V3 WP-07 列迁移（幂等）：b2b_companies 增加 relevance / relevance_score / log_id（T-07-026/027/034） */

@@ -32,6 +32,7 @@ import {
   ticketLogList,
   ticketLogAdd,
   ticketLogClear,
+  getDb,
   getDbPath,
   leadList,
   leadGet,
@@ -173,6 +174,26 @@ function createWindow() {
 }
 
 app.whenReady().then(() => {
+  // 迁移 fail-closed（T-07-004，ADR-0015）：结构迁移失败 → 弹窗报错 + 退出，
+  // 禁止半迁移状态继续写库；备份文件位于 userData/backups/（pre-migrate 档可恢复）
+  try {
+    getDb();
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    try {
+      dialog.showMessageBoxSync({
+        type: 'error',
+        title: '数据库迁移失败',
+        message: '本地数据库结构升级失败，应用无法安全启动。',
+        detail: `${msg}\n\n恢复方法：用 userData/backups/ 下最新的 pre-migrate 备份通过「恢复备份」入口还原，或联系支持。`,
+        buttons: ['退出'],
+      });
+    } catch { /* 无头环境下忽略弹窗 */
+    }
+    app.exit(1);
+    return;
+  }
+
   // 代理容错：系统代理配置了但代理软件未运行 → 浏览相关会话降级直连（防 ERR_PROXY_CONNECTION_FAILED 白屏）
   void (async () => {
     const { applyProxyFallback } = await import('./services/proxy-fallback');

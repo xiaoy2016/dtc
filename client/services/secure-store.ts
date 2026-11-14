@@ -10,6 +10,7 @@
  */
 import { app, safeStorage } from 'electron';
 import fsp from 'node:fs/promises';
+import fs from 'node:fs';
 import path from 'node:path';
 
 const FILE_NAME = 'secure.json';
@@ -118,6 +119,32 @@ export function secureRemove(key: string): Promise<void> {
   });
 }
 
+/** 同步写入（原子：tmp + rename）。仅限同步链路；会绕过异步写队列，慎用。 */
+export function secureSetSync(key: string, value: string): void {
+  let all: Record<string, string> = {};
+  try {
+    const raw = fs.readFileSync(filePath(), 'utf-8');
+    const parsed: unknown = JSON.parse(raw);
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      all = parsed as Record<string, string>;
+    }
+  } catch {
+    /* 首次无文件 */
+  }
+  if (value) all[key] = encrypt(value);
+  else delete all[key];
+  const p = filePath();
+  fs.mkdirSync(path.dirname(p), { recursive: true });
+  const tmp = `${p}.${process.pid}.${Math.random().toString(36).slice(2, 8)}.tmp`;
+  try {
+    fs.writeFileSync(tmp, JSON.stringify(all, null, 2), 'utf-8');
+    fs.renameSync(tmp, p);
+  } catch (err) {
+    try { fs.unlinkSync(tmp); } catch { /* 忽略 */ }
+    throw err;
+  }
+}
+
 /**
  * 主进程内部读取明文。
  * 仅限主进程服务（如 llm 网关）调用，禁止作为 IPC 返回值外传渲染层。
@@ -126,4 +153,25 @@ export async function secureRead(key: string): Promise<string> {
   const stored = (await readAll())[key];
   if (!stored) return '';
   return decrypt(stored);
+}
+
+/**
+ * 主进程内部同步读取明文。
+ * 仅限无法异步的同步链路（如 SQLite 迁移前的备份加密，T-07-004/ADR-0015）；
+ * 其余场景一律用 secureRead，禁止作为 IPC 返回值外传渲染层。
+ */
+export function secureReadSync(key: string): string {
+  let raw: string;
+  try {
+    raw = fs.readFileSync(filePath(), 'utf-8');
+  } catch {
+    return '';
+  }
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return '';
+    return decrypt((parsed as Record<string, string>)[key] ?? '');
+  } catch {
+    return '';
+  }
 }
