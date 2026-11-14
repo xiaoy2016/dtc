@@ -168,7 +168,7 @@
         <tr><td class="k">① 需求收集</td><td><a href="需求/1-规划.html">1-规划</a>（第一部分 版本规划 / 第二部分 技术现状盘点）</td></tr>
         <tr><td class="k">② PRD 修订</td><td><a href="需求/3-PRD.html">3-PRD.html</a>（FR/NFR/§11 验收矩阵，口径唯一来源）</td></tr>
         <tr><td class="k">③ 开放问题决议</td><td>同上（PRD §9 决议清单，决议落档才开工）</td></tr>
-        <tr><td class="k">④ 设计定稿</td><td><a href="需求/4-Agent设计.html">4-Agent设计</a>（先设计后开工，五件套 + T 拆解）</td></tr>
+        <tr><td class="k">④ 设计定稿</td><td><a href="需求/4-Agent设计.html">4-Agent设计</a> / <a href="需求/5-线索质量设计.html">5-线索质量设计</a>（先设计后开工，五件套 + T 拆解）</td></tr>
         <tr><td class="k">⑤ 任务拆解</td><td><a href="需求/2-清单.html">2-清单</a>（T1…Tn）</td></tr>
         <tr><td class="k">⑥ 开发实现</td><td>本文五大规范；过程与缺陷记入本文 <a href="#ops-log">运行态执行日志</a></td></tr>
         <tr><td class="k">⑦ 验证收口</td><td>本文硬门槛表；测试口径 <a href="测试/获客执行台.html">测试规划 3.0</a>；回归用例 <code>test/</code>（vitest）</td></tr>
@@ -191,7 +191,8 @@
 │   ├── 1-规划.html         第一部分 版本规划 · 第二部分 技术现状盘点
 │   ├── 2-清单.html               唯一打勾事实源
 │   ├── 3-PRD.html      现行 PRD（升版改名）
-│   └── 4-Agent设计.html          设计结论（N-主题设计，序号顺延）
+│   ├── 4-Agent设计.html          设计结论（N-主题设计，序号顺延）
+│   ├── 5-线索质量设计.html        线索质量 FR-E8 设计（ADR-0005/0006 + T-E8 拆解）
 └── 测试/                              阶段⑦产物（平铺）
     └── 获客执行台.html     现行测试口径</code></pre>
       <div class="note"><b>三条铁律：</b>① 唯一入口文件——任何开发动作从本页进入，不跳过工作流；② 其他文档都是服务工作流的——一阶段一文档，不在流程外维护第二份「事实」；③ 过程可追溯——每条需求走完「需求 → 任务 → 设计 → 开发 → 验证 → 收口」六环（TRACE 章），缺陷与决策当天记入运行态日志，提交前不留未记录项。</div>
@@ -580,7 +581,7 @@ type BrowserCtlResult&lt;T&gt; =
       <table><tbody>
         <tr><td class="k">最近 closed</td><td>T-OPS-001（运营 Agent 对话闭环，对应清单 W1.2 / T4-T9，提交 36974ae）+ T-DOC-001（文档体系落地，s1~s10）——M3 里程碑收口</td></tr>
         <tr><td class="k">doing 中断</td><td>无</td></tr>
-        <tr><td class="k">下一步动作</td><td><b>M4 第一批（按优先级）</b>：① FR-E8 线索质量六维建模与标签（W4）→ ② FR-E9 标准化去重合并（W4）→ ③ FR-E10 提示词注入防护（W5）→ ④ FR-F4 巡航断点恢复（W6）。取首个未勾选 T 项，按 SPEC G 拆原子任务 open 后开工</td></tr>
+        <tr><td class="k">下一步动作</td><td><b>T-E8-001 设计已出稿</b>（<a href="需求/5-线索质量设计.html">5-线索质量设计</a>，ADR-0005/0006 + T-E8-001~006 拆解）→ 评审确认三点（标签五值 / 等权不自动排除 / golden set 取样方式）→ <b>T-E8-002 数据模型与迁移</b>。后续：FR-E9 去重 → FR-E10 注入防护 → FR-F4 断点恢复</td></tr>
         <tr><td class="k">复现环境</td><td>分支 <code>main</code> · <code>npm run dev</code>（vite:5199）· typecheck 零错误 · 214 用例全绿</td></tr>
         <tr><td class="k">收工时间</td><td>2026-11-14</td></tr>
       </tbody></table>
@@ -596,6 +597,7 @@ type BrowserCtlResult&lt;T&gt; =
     <div class="v4-body">
       <div class="note"><b>任务拆到原子粒度：一次提交可完成、一次门槛可验证、可独立回滚。</b>close 时回填六环链接（需求 FR / 设计 / 提交 / 用例），交付凭证以此表为准。追加式：写错不删行，追加更正行（LOG-NNN）。</div>
       <table><tbody>
+        <tr><td class="k">T-DOC-010</td><td><span class="pass">CLOSED</span> 设计　FR-E8 线索质量体系设计出稿（六维模型映射现有字段 / qualityLabel 与状态机正交 / 评分双轨留痕 / 复核不覆盖原则 / T-E8-002~006 拆解）　·　需求：W4（FR-E8/E8.1/E8.2）　·　产出：<a href="需求/5-线索质量设计.html">5-线索质量设计</a>　·　2026-11-14</td></tr>
         <tr><td class="k">T-OPS-001</td><td><span class="pass">CLOSED</span> 开发　运营 Agent 对话闭环（会话基建 11 态 + 13 只读工具防幻觉 + 10 写入工具确认卡 FR-A6 + 导航引用 + 40 单测 + 默认页收口）　·　需求：W1.2（FR-A1~A5）　·　设计：<a href="需求/4-Agent设计.html">4-Agent设计</a>　·　提交：36974ae　·　验证：typecheck 零错误 / 214 用例全绿　·　2026-11-14</td></tr>
         <tr><td class="k">T-DOC-001-s10</td><td><span class="pass">CLOSED</span> 交付　体系定稿（需求/测试 目录归一 + 背景合并）+ 入口并入工作流（ENTRY 章）　·　提交：2b08463 / 5755c3b　·　验证：链接复验 ✅　·　2026-11-14</td></tr>
         <tr><td class="k">T-DOC-001-s9</td><td><span class="pass">CLOSED</span> 交付　规范与运行态合并为唯一工作流文件 docs/工作流.html　·　提交：4810685　·　验证：链接复验 ✅　·　2026-11-14</td></tr>

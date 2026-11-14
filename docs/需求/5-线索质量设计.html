@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>线索质量设计 · FR-E8</title>
+<style>
+:root{--paper:#F7F8FA;--card:#FFFFFF;--ink:#14263D;--soft:#5C6978;--rule:#D9DFE6;--red:#D67A2F;--red-deep:#B4631F;}
+*{margin:0;padding:0;box-sizing:border-box;}
+body{background:var(--paper);color:var(--ink);font:15px/1.75 -apple-system,"PingFang SC","Microsoft YaHei",sans-serif;padding:32px 16px;}
+.page{max-width:900px;margin:0 auto;background:var(--card);border:1px solid var(--rule);padding:36px 44px;}
+.topline{border-top:3px solid var(--ink);border-bottom:1px solid var(--ink);padding:6px 0;display:flex;justify-content:space-between;font-size:11px;letter-spacing:2px;color:var(--soft);}
+h1{text-align:center;font-size:30px;margin:20px 0 4px;letter-spacing:1px;}
+.kicker{text-align:center;font-size:12px;letter-spacing:4px;color:var(--red-deep);font-weight:700;}
+.dateline{text-align:center;font-size:11px;color:var(--soft);border-bottom:2px solid var(--ink);padding:10px 0 14px;margin-bottom:26px;}
+.chap{display:flex;align-items:center;gap:10px;margin:34px 0 14px;}
+.chap::before{content:"";width:12px;height:12px;background:var(--red);}
+.chap span{font-size:19px;font-weight:800;}
+.chap::after{content:"";flex:1;height:1px;background:var(--rule);}
+h3{font-size:15px;margin:16px 0 8px;color:var(--red-deep);}
+p{margin:8px 0;}
+table{width:100%;border-collapse:collapse;margin:10px 0;font-size:13px;}
+th{background:var(--ink);color:#fff;padding:7px 9px;text-align:left;font-weight:600;}
+td{border-bottom:1px solid var(--rule);padding:7px 9px;vertical-align:top;}
+td.k{background:#EEF1F4;font-weight:600;white-space:nowrap;}
+.note{background:#FFF7EC;border-left:4px solid var(--red);padding:10px 14px;font-size:13px;margin:12px 0;}
+code{background:#EEF1F4;padding:1px 5px;font-size:12.5px;font-family:"SF Mono",Menlo,monospace;}
+footer{border-top:2px solid var(--ink);margin-top:34px;padding-top:12px;font-size:11px;color:var(--soft);display:flex;justify-content:space-between;}
+@media print{body{padding:0;background:#fff;}.page{border:none;}}
+</style>
+</head>
+<body>
+<div class="page">
+<div class="topline"><span>智客 DTC · 需求 05</span><span>W4 · FR-E8</span></div>
+<h1>线索质量体系设计</h1>
+<div class="kicker">六维评价 · 可解释评分 · 人工复核闭环</div>
+<div class="dateline">状态：设计稿待评审 ｜ 负责人：开发 ｜ 最后更新：2026-11-14 ｜ 需求口径：<a href="3-PRD.html">3-PRD §5.5</a>（FR-E8 / FR-E8.1 / FR-E8.2）</div>
+
+<div class="chap"><span>一 · 背景与边界</span></div>
+<p>B2B 线索当前的产量瓶颈已从「采不到」转为「采到但分不清好坏」。<a href="3-PRD.html">PRD §5.5</a> 定义了六维质量模型与两类能力（评分可解释、人工复核）。本设计只解决 <b>质量评价</b>；去重合并属 FR-E9（<a href="2-清单.html">W4</a> 另行设计），断点恢复属 FR-F4（W6）。</p>
+<div class="note"><b>硬约束（PRD 决议 #6）</b>：评分权重、分档阈值、有效线索定义，必须由 golden set（≥100 条人工标注样本）校准后评审配置，<b>不允许未经验证就写死权重</b>。本设计的规则引擎只内置「维度与信号定义」，权重走配置表。</div>
+
+<div class="chap"><span>二 · 六维质量模型</span></div>
+<table>
+<tr><th>维度</th><th>判定要点</th><th>数据来源（现有字段映射）</th></tr>
+<tr><td class="k">主体可信度</td><td>存在可核验企业主体；仅名称且无法核验不得标已验证</td><td>LeadCandidate 官网/信用代码字段；AI 意向分析结论</td></tr>
+<tr><td class="k">业务相关性</td><td>与用户配置的行业/产品/区域/客户类型匹配；不符入排除队列</td><td>渠道配置的目标行业参数（settings/channel store）</td></tr>
+<tr><td class="k">需求信号</td><td>采购/招标/扩产/招聘/项目启动等可解释信号；仅提企业名不算</td><td>digest 原文片段 + 信号类型 + 来源 + 时间</td></tr>
+<tr><td class="k">联系方式可信度</td><td>区分「文本出现 / 格式有效 / 已验证可用」三级；格式校验≠真实性</td><td>LeadRecord.phone、LeadCandidate 联系字段</td></tr>
+<tr><td class="k">时效性</td><td>publishedAt/observedAt 距今间隔；无法判断标 unknown 不虚构</td><td>采集元数据、digest 时间</td></tr>
+<tr><td class="k">证据完整度</td><td>缺原文片段/来源 URL/采集时间定位 → 不进正式线索表</td><td>LeadCandidate 证据链（evidence 字段）</td></tr>
+</table>
+<p>每个维度输出 <code>0~100 分 + 命中信号列表 + 扣分原因列表</code>；总分 = Σ(维度分 × 权重)，权重从配置表读（golden set 校准前全部等权占位并显式标注「未校准」）。</p>
+
+<div class="chap"><span>三 · 质量标签与状态机隔离</span></div>
+<p>质量标签 <code>qualityLabel</code> 为<b>独立字段</b>，取值 <code>pending / verified / excluded / duplicate / invalid-contact</code>（待验证/已验证/已排除/重复线索/无效联系方式）。<b>不替代</b>既有 <code>LeadStatus</code> 业务状态机——质量标签回答「这条线索可不可信」，业务状态回答「跟进到哪一步」，两者正交可组合。</p>
+
+<div class="chap"><span>四 · 评分可解释（FR-E8.1）</span></div>
+<p>新增 <code>LeadQualityAssessment</code> 结构（随评估写入并持久化）：</p>
+<table>
+<tr><td class="k">total</td><td>总分</td></tr>
+<tr><td class="k">dimensions[]</td><td>每维 {key, score, weight, signals[], deductions[]}</td></tr>
+<tr><td class="k">ruleVersion</td><td>规则集版本号（golden set 校准后升版）</td></tr>
+<tr><td class="k">judgeSource</td><td><code>rule</code>（规则引擎）或 <code>ai</code>（模型评分）——<b>双轨分别留痕，不混合写同字段</b></td></tr>
+<tr><td class="k">assessedAt / evidenceRefs</td><td>评估时间与证据引用，保证任一线索可回放「为何得分、为何进队列」</td></tr>
+</table>
+
+<div class="chap"><span>五 · 人工复核（FR-E8.2）</span></div>
+<table>
+<tr><th>动作</th><th>行为</th></tr>
+<tr><td class="k">标记 有效/无效/重复/待验证</td><td>写 <code>reviewHistory[]</code> 追加记录（动作/操作者/时间/备注），同时更新 qualityLabel</td></tr>
+<tr><td class="k">不覆盖原则</td><td>原始证据、AI 原始判定、历史评估记录一律只读保留；人工纠正仅新增，不回写旧记录</td></tr>
+<tr><td class="k">校准回路</td><td>复核结果计入质量统计（准确率/误杀率），供 golden set 迭代与规则版本升级依据</td></tr>
+</table>
+
+<div class="chap"><span>六 · 数据落地与架构决策</span></div>
+<table>
+<tr><td class="k">存储</td><td>LeadRecord 扩展 <code>quality</code> 字段（LabelAssessment + reviewHistory），SQLite 迁移脚本先行（<a href="../工作流.html">W7 迁移规范</a>）</td></tr>
+<tr><td class="k">规则引擎</td><td><code>frontend/services/lead-quality.ts</code>：纯函数 evaluate(candidate, config)，可单测；AI 评分走 llm.ts 同一入口，输出限定结构（FR-E10 数据边界）</td></tr>
+<tr><td class="k">ADR-0005</td><td>质量标签与业务状态机分离（正交字段）；备选「并入 LeadStatus 分支」被否——混用会导致跟进语义与质量语义互相污染</td></tr>
+<tr><td class="k">ADR-0006</td><td>权重配置表 + 规则版本号先行占位（等权 + 未校准标注），golden set 产出后评审固化；备选「直接写死经验权重」违反 PRD 决议 #6</td></tr>
+</table>
+
+<div class="chap"><span>七 · 任务拆解（原子段）</span></div>
+<table>
+<tr><th>T 项</th><th>内容</th><th>验收</th></tr>
+<tr><td class="k">T-E8-001</td><td>设计定稿（本文档）+ 2-清单/运行态登记</td><td>评审通过</td></tr>
+<tr><td class="k">T-E8-002</td><td>contract.ts LeadQualityAssessment/qualityLabel 类型 + SQLite 迁移脚本</td><td>typecheck 零错误，迁移可回放</td></tr>
+<tr><td class="k">T-E8-003</td><td>规则引擎 evaluate() 等权占位版 + 单测</td><td>六维打分/扣分可解释，用例覆盖</td></tr>
+<tr><td class="k">T-E8-004</td><td>AI 评分双轨留痕（限定结构输出 + 注入防护走 FR-E10 分层）</td><td>judgeSource 区分，注入样本不改写规则</td></tr>
+<tr><td class="k">T-E8-005</td><td>人工复核 UI + reviewHistory（不覆盖原则）</td><td>复核不覆盖原始证据的用例</td></tr>
+<tr><td class="k">T-E8-006</td><td>golden set 标注表（≥100 条：来源/日期/行业/规则版本/标注人）+ 校准评审</td><td>权重评审通过后升 ruleVersion</td></tr>
+</table>
+
+<div class="note"><b>评审确认点</b>：① 质量标签五值是否满足运营口径；② 等权占位期间评分只展示不参与自动排除（避免未校准权重自动淘汰线索）；③ T-E8-006 golden set 样本从现有 capture 历史数据抽取还是重新采集。</div>
+
+<footer><span>智客 DTC · 需求 05 · FR-E8 线索质量设计</span><span>统一入口 <a href="../工作流.html">docs/工作流.html（唯一入口）</a></span></footer>
+</div>
+</body>
+</html>
