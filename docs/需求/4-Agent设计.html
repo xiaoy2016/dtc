@@ -541,6 +541,13 @@
 <li>流式输出本期不做（整体返回）是否接受？</li>
 <li>OpsHeader 四步进度条保留位置（工具视图区顶部）是否认可？</li>
 </ol>
+<h2>架构决策（ADR，自 0002 起编）</h2>
+<table>
+<tr><th>编号</th><th>决策</th><th>理由与放弃的备选</th><th>状态</th></tr>
+<tr><td class="k">ADR-0002</td><td>Agent 用 JSON 指令协议（{reply, tool:{name,args}}）驱动工具循环，轮次上限 5</td><td>结构化解析可控、失败可校验；放弃自由文本解析与 function-calling（当时主进程通道不稳定性高）</td><td>已实施</td></tr>
+<tr><td class="k">ADR-0003</td><td>写操作确认分级 none/single/double + 实体版本指纹 + 幂等 operationId</td><td>安全落应用层而非 prompt（FR-A6）；双确认仅用于不可逆高风险写（删排期/批量）</td><td>已实施</td></tr>
+<tr><td class="k">ADR-0004</td><td>会话持久化 localStorage（dtc-dms:*，防抖 300ms），>20 轮摘要裁剪，审计同源</td><td>单机单用户场景够用，主进程备份策略（§8.7）接管长期留存；放弃 SQLite（避免迁移成本）</td><td>已实施</td></tr>
+</table>
 <footer>智客 DTC · 文档系统 · 统一入口 <a href="../工作流.html">docs/工作流.html（唯一入口）</a></footer>
 </div>
 </body>
