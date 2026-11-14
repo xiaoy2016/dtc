@@ -49,7 +49,7 @@
 <li><strong>按规范开发</strong>：架构 / 代码拆分 / IPC / 前端 / 文档五大规范都在工作流文档内，开发时对照执行</li>
 <li><strong>过程记录</strong>：开发中发现的缺陷、卡点、决策随手记入 <a href="开发追踪.html">开发追踪</a>，不留口头记忆</li>
 <li><strong>验证收口</strong>：硬门槛全绿（typecheck / npm test / dev 冒烟 / §11 对照）</li>
-<li><strong>提交勾选</strong>：勾选工作清单 T 项 → git 提交（<code>feat(模块): 主题（关联 FR）</code>）→ 追踪表补一行过程记录</li>
+<li><strong>提交收口</strong>：勾选工作清单 T 项 → git 提交（<code>feat(模块): 主题（关联 FR）</code>）→ 在<a href="开发追踪.html">开发追踪</a>补一行「需求→交付」记录。<strong>五环齐备（任务/设计/提交/用例/收口）才算交付</strong></li>
 </ol>
 <h2>工作流主干 × 文档地图</h2>
 <p>八阶段流水线的每个阶段，都有且只有一个支撑文档挂点：</p>
@@ -106,7 +106,7 @@
 <ol>
 <li><strong>唯一启动入口</strong>：任何开发动作从本页进入，不允许跳过工作流直接开工</li>
 <li><strong>其他文档都是服务工作流的</strong>：00/01/02/design/测试文档/技术现状各挂一个阶段，谁也不在流程外单独维护第二份「事实」</li>
-<li><strong>过程可追溯</strong>：缺陷与关键决策当天记入开发追踪表，提交前不留未记录项</li>
+<li><strong>过程可追溯</strong>：每条需求走完「需求 → 任务 → 设计 → 开发 → 验证 → 收口」六环（见 03 工作流「需求→交付全链路」），缺陷与关键决策当天记入开发追踪表，提交前不留未记录项</li>
 </ol>
 <footer>智客 DTC · 文档系统 · 统一入口 <a href="README.html">docs/README.html</a></footer>
 </div>
