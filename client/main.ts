@@ -564,6 +564,11 @@ function registerIpc() {
   ipcMain.handle('b2b:session.stop', guard(() => b2bV3.sessionStop()));
   ipcMain.handle('b2b:session.status', guard(() => b2bV3.sessionStatus()));
   ipcMain.handle('b2b:session.loginStates', guard(() => b2bV3.sessionLoginStates()));
+  // 恢复决策（T-F4-005，ADR-0014）：恢复是用户显式决策——决策卡三选项，引擎永不静默续跑
+  ipcMain.handle('b2b:cruiseRecoveryList', guard(() => b2bV3.recoveryList()));
+  ipcMain.handle('b2b:cruiseRecover', guard((_e: any, mode: string, webContentsId?: number) =>
+    b2bV3.recoveryDecide(mode as never, webContentsId)
+  ));
 
   // V3 巡航事件通道（T-08-065）：引擎 → 渲染层 b2b:cruise-event
   setCruiseEventSender((ev) => {

@@ -637,6 +637,44 @@ export interface B2bSessionApi {
   loginStates(): Promise<Array<{ siteId: string; state: B2bLoginState; checkedAt: string }>>;
 }
 
+/* ---------- B2B V3：巡航恢复决策（T-F4-005，ADR-0014） ---------- */
+
+/**
+ * 恢复决策模式：恢复是用户的显式决策，不是引擎的隐式行为（引擎永不静默续跑）。
+ *  - continue：按核对算法只续未完成/失败节点，已完成的页与线索不会重复
+ *  - restart-incomplete：incomplete/failed 节点置回待执行，从最近安全检查点重新进入
+ *  - terminate：会话置 stopped，检查点保留（可后续再决策），不清理数据
+ */
+export type B2bRecoveryMode = 'continue' | 'restart-incomplete' | 'terminate';
+
+/** 检查点节点分阶段四态统计（决策卡展示用） */
+export interface B2bRecoveryNodeStat {
+  stage: string;
+  done: number;
+  incomplete: number;
+  failed: number;
+}
+
+/** 恢复决策卡会话项（interrupted/paused 残留会话） */
+export interface B2bRecoveryItem {
+  session: B2bCruiseSession;
+  /** 各阶段节点状态统计 */
+  nodes: B2bRecoveryNodeStat[];
+  /** 未完成节点数（incomplete+failed）——「重跑未完成」影响说明的 N */
+  pendingCount: number;
+  /** 红线：true = 登录态/风控探测未通过（站点冷却中），「继续」选项不提供 */
+  continueBlocked: boolean;
+  /** 红线原因说明（continueBlocked 时展示） */
+  blockReason?: string;
+}
+
+export interface B2bRecoveryApi {
+  /** 列出可恢复会话（interrupted/paused 残留）+ 检查点节点统计 */
+  list(): Promise<B2bRecoveryItem[]>;
+  /** 执行恢复决策；terminate 返回 null */
+  decide(mode: B2bRecoveryMode, webContentsId?: number): Promise<B2bCruiseSession | null>;
+}
+
 export interface LlmApi {
   chat(request: LLMRequest): Promise<LLMResponse>;
   abort(signalId: string): Promise<void>;
@@ -1976,6 +2014,8 @@ export interface BridgeApi {
   readonly b2bBlog: B2bBlogApi;
   /** B2B V3：自主巡航会话 */
   readonly b2bSession: B2bSessionApi;
+  /** B2B V3：巡航恢复决策（ADR-0014：恢复是用户显式决策） */
+  readonly b2bCruiseRecovery: B2bRecoveryApi;
   readonly llm: LlmApi;
   readonly ocr: OcrApi;
   readonly ops: OpsApi;

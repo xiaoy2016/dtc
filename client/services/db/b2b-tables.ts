@@ -576,6 +576,16 @@ export function b2bCkptSetStatus(sessionId: string, statuses: B2bCkptStatus[], t
   return r.changes;
 }
 
+/** 未完成节点置回待执行（恢复决策 restart-incomplete，T-F4-005 ADR-0014）：
+ *  从检查点抹掉意向行 → 恢复核对（reconcile）视其为「未发生过」→ 重新进入时重读。
+ *  digest 可能重复生成（消费侧按 url_hash 取行不受影响）、线索按公司幂等不重复。 */
+export function b2bCkptRemoveIncomplete(sessionId: string): number {
+  const r = getDb()
+    .prepare(`DELETE FROM b2b_cruise_checkpoints WHERE session_id = ? AND status IN ('incomplete', 'failed')`)
+    .run(sessionId);
+  return r.changes;
+}
+
 /* ---------- V3 页面摘要 CRUD（T-03-029..031/032/033） ---------- */
 
 export interface B2bDigestRow {

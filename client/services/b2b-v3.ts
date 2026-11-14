@@ -15,8 +15,11 @@ import type {
   AiPageSummary,
   B2bBrowseLog,
   B2bBrowseLogQuery,
+  B2bCruiseConfig,
   B2bCruiseSession,
   B2bLoginState,
+  B2bRecoveryItem,
+  B2bRecoveryMode,
   B2bSite,
   PageDigest,
 } from '../shared/contract';
@@ -31,10 +34,13 @@ import {
   cruiseStart,
   cruisePause,
   cruiseResume,
+  cruiseRecover,
   cruiseStop,
   cruiseStatus,
   cruiseLoginStates,
 } from './b2b/cruise-engine';
+import { isInCooldown } from './b2b-login';
+import { b2bCkptListBySession } from './sqlite';
 import {
   queryLogs,
   getLogDetail,
@@ -173,6 +179,63 @@ export function sessionStatus(): B2bCruiseSession | null {
 
 export function sessionLoginStates(): Array<{ siteId: string; state: B2bLoginState; checkedAt: string }> {
   return cruiseLoginStates();
+}
+
+/* ---------- 巡航恢复决策（T-F4-005，ADR-0014：恢复是用户显式决策） ---------- */
+
+/** 可恢复会话清单（interrupted/paused 残留）+ 检查点节点统计 + 红线判定 */
+export function recoveryList(): B2bRecoveryItem[] {
+  return listSessions(10)
+    .filter((s) => s.status === 'interrupted' || s.status === 'paused')
+    .map((s) => {
+      const ckpts = b2bCkptListBySession(s.id);
+      const statMap = new Map<string, { done: number; incomplete: number; failed: number }>();
+      let pendingCount = 0;
+      for (const c of ckpts) {
+        const st = statMap.get(c.stage) ?? { done: 0, incomplete: 0, failed: 0 };
+        st[c.status] += 1;
+        statMap.set(c.stage, st);
+        if (c.status !== 'done') pendingCount += 1;
+      }
+      // 红线（ADR-0014）：队列站点仍在风控冷却（登录态探测未通过）→「继续」选项不提供
+      const cooling = s.siteQueue.filter((id) => isInCooldown(id));
+      const stats = s.stats ?? {};
+      return {
+        session: {
+          id: s.id,
+          status: s.status,
+          budgets: s.budgets as B2bCruiseConfig,
+          siteQueue: s.siteQueue,
+          currentSiteId: s.currentSiteId,
+          startedAt: s.startedAt,
+          endedAt: s.endedAt,
+          stats: {
+            pages: stats.pages ?? 0,
+            digests: stats.digests ?? 0,
+            leads: stats.leads ?? 0,
+            loginWalls: stats.loginWalls ?? 0,
+            reroutes: stats.reroutes ?? 0,
+            cooldowns: stats.cooldowns ?? 0,
+            skippedBudget: stats.skippedBudget ?? 0,
+            emptyPages: stats.emptyPages ?? 0,
+          },
+        },
+        nodes: [...statMap.entries()].map(([stage, st]) => ({ stage, ...st })),
+        pendingCount,
+        continueBlocked: cooling.length > 0,
+        ...(cooling.length > 0
+          ? { blockReason: `队列中 ${cooling.length} 个站点处于风控冷却（30 分钟），登录态探测未通过——可稍后重试或选择重跑/终止` }
+          : {}),
+      };
+    });
+}
+
+/** 执行恢复决策（terminate 返回 null）；webContentsId 传浏览器列当前 webview（跨重启后引擎原地驱动） */
+export function recoveryDecide(mode: B2bRecoveryMode, webContentsId?: number): Promise<B2bCruiseSession | null> {
+  if (!['continue', 'restart-incomplete', 'terminate'].includes(mode)) {
+    return Promise.reject(new Error(`未知恢复决策 mode：${String(mode)}`));
+  }
+  return cruiseRecover(mode, webContentsId);
 }
 
 /* ---------- 日志导出（T-03-041..044）：保存对话框 + 文件写入 ---------- */

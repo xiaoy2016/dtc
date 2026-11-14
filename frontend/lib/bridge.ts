@@ -216,6 +216,13 @@ const fallback: BridgeApi = {
     status: async () => null,
     loginStates: async () => [],
   },
+  // B2B V3 恢复决策：浏览器模式无引擎可恢复
+  b2bCruiseRecovery: {
+    list: async () => [],
+    decide: async () => {
+      throw new Error('浏览器模式不支持巡航恢复决策，请使用桌面端');
+    },
+  },
   llm: {
     chat: async () => {
       throw new Error(

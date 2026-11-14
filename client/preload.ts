@@ -103,6 +103,10 @@ const bridge: BridgeApi = {
     status: () => ipcRenderer.invoke('b2b:session.status'),
     loginStates: () => ipcRenderer.invoke('b2b:session.loginStates'),
   },
+  b2bCruiseRecovery: {
+    list: () => ipcRenderer.invoke('b2b:cruiseRecoveryList'),
+    decide: (mode, webContentsId) => ipcRenderer.invoke('b2b:cruiseRecover', mode, webContentsId),
+  },
   llm: {
     chat: (request) => ipcRenderer.invoke('llm:chat', request),
     abort: (signalId) => ipcRenderer.invoke('llm:abort', signalId),

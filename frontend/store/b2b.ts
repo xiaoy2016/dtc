@@ -23,6 +23,7 @@ import type {
   B2bLoginPolicy,
   B2bLoginState,
   B2bPublicPath,
+  B2bRecoveryMode,
   B2bRelevance,
   B2bSessionStats,
   B2bSessionStatus,
@@ -43,6 +44,7 @@ export type {
   B2bLoginPolicy,
   B2bLoginState,
   B2bPublicPath,
+  B2bRecoveryMode,
   B2bRelevance,
   B2bSessionStats,
   B2bSessionStatus,
@@ -241,6 +243,8 @@ interface B2bState {
   pauseSession: () => Promise<void>;
   resumeSession: () => Promise<void>;
   stopSession: () => Promise<void>;
+  /** 恢复决策卡（T-F4-005，ADR-0014）：三选项显式决策，跨重启后引擎原地驱动浏览器列 */
+  recoverSession: (mode: B2bRecoveryMode) => Promise<void>;
   pushCruiseEvent: (ev: B2bCruiseEvent) => void;
 }
 
@@ -599,6 +603,44 @@ export const useB2bStore = create<B2bState>()((set, get) => ({
       await get().loadLogs();
     } catch (e) {
       toast.error((e as Error).message || '停止失败');
+    }
+  },
+
+  // 恢复决策卡（T-F4-005，ADR-0014）：continue/restart-incomplete/terminate 显式决策。
+  // 跨重启后引擎需要浏览器列 webview 的 webContentsId 才能原地驱动（与 startSession 同款就绪等待）。
+  recoverSession: async (mode) => {
+    const embed = useEmbedBrowser.getState();
+    let wcId: number | undefined;
+    if (mode !== 'terminate') {
+      if (embed.hosted) embed.endHosted();
+      if (!embed.open) embed.toggleBrowser();
+      embed.setEngineDriven(true);
+      wcId = embed.webContentsId ?? undefined;
+      if (!wcId) {
+        for (let i = 0; i < 50; i++) {
+          await new Promise((r) => setTimeout(r, 150));
+          const id = useEmbedBrowser.getState().webContentsId;
+          if (id) { wcId = id; break; }
+        }
+      }
+      if (!wcId) {
+        toast.error('浏览器列未就绪：请确认右侧浏览器列已打开并加载出页面后再恢复');
+        return;
+      }
+    }
+    set({ sessionBusy: true });
+    try {
+      const info = await bridge.b2bCruiseRecovery.decide(mode, wcId);
+      set({ sessionInfo: info });
+      if (mode === 'terminate') {
+        toast.success('已终止会话：检查点与已产出数据保留');
+      } else {
+        toast.success(mode === 'continue' ? '已从检查点继续：只续未完成节点' : '已置回未完成节点：从最近安全检查点重新进入');
+      }
+    } catch (e) {
+      toast.error((e as Error).message || '恢复决策失败');
+    } finally {
+      set({ sessionBusy: false });
     }
   },
 

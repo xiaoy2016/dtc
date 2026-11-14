@@ -15,6 +15,7 @@ import type {
   B2bCruiseEvent,
   B2bCruiseSession,
   B2bLoginState,
+  B2bRecoveryMode,
   B2bSite,
   PageDigest,
 } from '../../shared/contract';
@@ -41,6 +42,7 @@ import {
   b2bMetaSet,
   b2bCkptUpsert,
   b2bCkptListBySession,
+  b2bCkptRemoveIncomplete,
   b2bDigestGetByUrlHash,
   type B2bIcpRow,
   type B2bCkptStage,
@@ -605,6 +607,33 @@ class CruiseEngine {
     this.stopRequested = true;
     this.paused = false;
     return this.status();
+  }
+
+  /**
+   * 恢复显式决策（T-F4-005，ADR-0014）：恢复是用户的显式决策，不是引擎的隐式行为。
+   *  - continue：按核对算法只续未完成/失败节点（resume 走 restoreFromDisk + reconcile）
+   *  - restart-incomplete：incomplete/failed 节点从检查点抹掉（置回待执行）→ 从最近安全检查点重新进入
+   *  - terminate：会话置 stopped，检查点保留（可后续再决策），不清理数据
+   * 红线：恢复执行重新进入站点时，登录态/验证码/风控一律按既有红线处理（暂停 + 播报，绝不硬闯）。
+   */
+  async recover(mode: B2bRecoveryMode, webContentsId?: number): Promise<B2bCruiseSession | null> {
+    const rows = listSessions(5);
+    const latest = rows.find((s) => s.status === 'interrupted') ?? rows.find((s) => s.status === 'paused');
+    if (!latest) throw new Error('没有可恢复的巡航会话');
+    if (webContentsId) this.currentWebContentsId = webContentsId;
+    if (mode === 'terminate') {
+      if (this.sessionId === latest.id && this.state !== 'idle') this.stop();
+      setSessionStatus(latest.id, 'stopped');
+      emitEvent({ phase: 'done', level: 'info', message: '恢复决策：终止会话——检查点与已产出数据保留，可后续再决策' });
+      return null;
+    }
+    if (mode === 'restart-incomplete') {
+      const removed = b2bCkptRemoveIncomplete(latest.id);
+      emitEvent({ phase: 'done', level: 'info', message: `恢复决策：重跑未完成——${removed} 个未完成节点已置回待执行，从最近安全检查点重新进入` });
+    }
+    // 跨重启：引擎内存里挂着上一个已结束的会话 → 清掉，让 resume 走 restoreFromDisk
+    if (this.sessionId && this.state === 'idle' && this.sessionId !== latest.id) this.sessionId = null;
+    return this.resume();
   }
 
   /** 测试专用：清空引擎内存态（不动 DB）——模拟「进程重启后 sessionId 丢失」的恢复单测入口 */
@@ -1333,6 +1362,11 @@ export function cruisePause(): B2bCruiseSession | null {
 
 export function cruiseResume(): B2bCruiseSession | null {
   return engine.resume();
+}
+
+/** 恢复显式决策（T-F4-005，ADR-0014）：continue / restart-incomplete / terminate */
+export function cruiseRecover(mode: B2bRecoveryMode, webContentsId?: number): Promise<B2bCruiseSession | null> {
+  return engine.recover(mode, webContentsId);
 }
 
 export function cruiseStop(): B2bCruiseSession | null {

@@ -4,12 +4,16 @@
  * V3 起只有一条浏览路径：引擎代替人在网站池里慢慢看——
  * 逐站浏览 → 拟人滚动 → 全量摘要 → AI 三段式（看到/发现/总结）→ 弱关联入库。
  * 人盯盘 / 半自动等 V2 模式已移除（用户决策 2026-09-28）。
+ * 恢复决策卡（T-F4-005，ADR-0014）：interrupted/paused 残留会话 → 三选项显式决策，引擎永不静默续跑。
  */
-import { Pause, Play, Radar, RotateCcw, Square } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { Pause, Play, Radar, RotateCcw, ShieldAlert, Square, XCircle } from 'lucide-react';
 import { useB2bStore } from '@/store/b2b';
 import { useEmbedBrowser } from '@/store/embed-browser';
+import { bridge } from '@/lib/bridge';
 import { cn } from '@/lib/utils';
 import { CardHeader, CARD, StatCell } from './shared';
+import type { B2bRecoveryItem, B2bRecoveryMode } from '../../../client/shared/contract';
 
 /** 事件 level → 色调与圆点 */
 const EVENT_LEVEL: Record<string, { dot: string; text: string }> = {
@@ -21,12 +25,34 @@ const EVENT_LEVEL: Record<string, { dot: string; text: string }> = {
 
 export default function CruiseCard() {
   const {
-    sessionInfo, cruiseEvents, sessionBusy, startSession, pauseSession, resumeSession, stopSession,
+    sessionInfo, cruiseEvents, sessionBusy, startSession, pauseSession, resumeSession, stopSession, recoverSession,
     sites, resetWorkflow,
   } = useB2bStore();
   const pageUrl = useEmbedBrowser((s) => s.pageUrl);
   const sessionRunning = sessionInfo?.status === 'running';
   const sessionPaused = sessionInfo?.status === 'paused';
+
+  // 恢复决策卡（ADR-0014）：启动时查可恢复会话，有 interrupted/paused 残留则渲染决策卡
+  const [recovery, setRecovery] = useState<B2bRecoveryItem | null>(null);
+  useEffect(() => {
+    let alive = true;
+    if (sessionRunning || sessionPaused) { setRecovery(null); return; }
+    void bridge.b2bCruiseRecovery.list().then((items) => {
+      if (alive) setRecovery(items.length > 0 ? items[0] : null);
+    }).catch(() => { /* 浏览器模式降级：无恢复卡 */ });
+    return () => { alive = false; };
+  }, [sessionRunning, sessionPaused]);
+
+  const handleDecision = async (mode: B2bRecoveryMode) => {
+    await recoverSession(mode);
+    // terminate 后重查清单（该项消失）；continue/restart 由 running 状态自动隐藏卡片
+    if (mode === 'terminate') {
+      try {
+        const items = await bridge.b2bCruiseRecovery.list();
+        setRecovery(items.length > 0 ? items[0] : null);
+      } catch { setRecovery(null); }
+    }
+  };
 
   return (
     <div className={CARD}>
@@ -36,6 +62,57 @@ export default function CruiseCard() {
         desc="网站池逐站浏览 → 拟人滚动 → 看到/发现/总结 → 弱关联入库"
         accent="sky"
       />
+
+      {/* 恢复决策卡（T-F4-005，ADR-0014）：恢复是用户显式决策，引擎永不静默续跑 */}
+      {recovery && !sessionRunning && !sessionPaused && (
+        <div className="flex flex-col gap-2 border border-amber-200 bg-amber-50/60 rounded-lg p-3">
+          <div className="flex items-center gap-2">
+            <ShieldAlert size={14} className="text-amber-600 shrink-0" />
+            <span className="text-xs font-semibold text-amber-700">
+              检测到未完成的浏览会话（{recovery.session.status === 'interrupted' ? '异常中断' : '已暂停'}残留）
+            </span>
+            <span className="text-[10px] text-amber-500 truncate">
+              已看 {recovery.session.stats?.pages ?? 0} 页 · {recovery.session.stats?.leads ?? 0} 条线索 · {recovery.pendingCount} 个未完成节点
+            </span>
+          </div>
+          {recovery.continueBlocked && (
+            <div className="text-[11px] text-rose-600 bg-rose-50 border border-rose-100 rounded px-2 py-1">
+              {recovery.blockReason}
+            </div>
+          )}
+          <div className="flex flex-col gap-1.5">
+            {!recovery.continueBlocked && (
+              <button
+                onClick={() => void handleDecision('continue')}
+                disabled={sessionBusy}
+                className="flex items-center gap-2 px-3 py-2 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700 disabled:opacity-40 text-left"
+              >
+                <Play size={12} className="shrink-0" />
+                <span><b>继续</b>——从检查点继续，已完成的页与线索不会重复</span>
+              </button>
+            )}
+            <button
+              onClick={() => void handleDecision('restart-incomplete')}
+              disabled={sessionBusy}
+              className="flex items-center gap-2 px-3 py-2 rounded-lg bg-amber-100 text-amber-700 border border-amber-300 text-xs font-medium hover:bg-amber-200 disabled:opacity-40 text-left"
+            >
+              <RotateCcw size={12} className="shrink-0" />
+              <span><b>重跑未完成阶段</b>——将重新浏览 {recovery.pendingCount} 个未完成页面：digest 可能重复生成（url_hash 拦截同页重复）、线索按公司幂等不重复</span>
+            </button>
+            <button
+              onClick={() => void handleDecision('terminate')}
+              disabled={sessionBusy}
+              className="flex items-center gap-2 px-3 py-2 rounded-lg bg-slate-100 text-slate-600 border border-slate-200 text-xs font-medium hover:bg-slate-200 disabled:opacity-40 text-left"
+            >
+              <XCircle size={12} className="shrink-0" />
+              <span><b>终止</b>——保留检查点与已产出数据（可后续再决策）</span>
+            </button>
+          </div>
+          <div className="text-[10px] text-amber-500">
+            红线：恢复后重新进入站点时，登录墙/验证码/风控页一律暂停并播报，绝不自动重试、绝不硬闯。
+          </div>
+        </div>
+      )}
 
       {/* V3 自主浏览控制台：唯一的浏览路径 */}
       <div className="flex flex-col gap-2 border border-violet-100 bg-violet-50/40 rounded-lg p-3">
