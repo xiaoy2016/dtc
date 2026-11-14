@@ -29,9 +29,9 @@ async function buildOcrTool() {
     console.warn('[postbuild] 非 macOS 平台，跳过 OCR 工具编译');
     return;
   }
-  const src = path.join(root, 'tools/ocr-macos.swift');
+  const src = path.join(root, 'scripts/ocr-macos.swift');
   if (!existsSync(src)) {
-    console.warn('[postbuild] 未找到 tools/ocr-macos.swift，跳过');
+    console.warn('[postbuild] 未找到 scripts/ocr-macos.swift，跳过');
     return;
   }
   const binDir = path.join(outDir, 'bin');

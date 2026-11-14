@@ -4,7 +4,7 @@ copyright: Copyright © 2026 智客 DTC
 
 directories:
   output: release
-  buildResources: build
+  buildResources: config/build-resources
 
 files:
   - out/**/*
@@ -26,8 +26,8 @@ mac:
   artifactName: ${productName}-${version}-${arch}.${ext}
   identity: "8112E01F3B1F2A831E6FEC9662FB125ED029A548"
   hardenedRuntime: true
-  entitlements: build/entitlements.mac.plist
-  entitlementsInherit: build/entitlements.mac.plist
+  entitlements: config/build-resources/entitlements.mac.plist
+  entitlementsInherit: config/build-resources/entitlements.mac.plist
   notarize: true
 
 dmg:
