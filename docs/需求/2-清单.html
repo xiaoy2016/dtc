@@ -143,10 +143,10 @@
 <li>✅ T-F4-006 FR-F4 收口：崩溃矩阵×恢复决策×红线全链路集成 + typecheck + 全量回归（2026-11-14，提交 404f0c9；cruise-recovery-e2e.test.ts 2 用例：continue 恢复闭环零重复 / 恢复后风控命中零硬闯；358 用例全绿）</li>
 </ul>
 <ul>
-<li>☐ FR-F4.1 任务检查点：每巡航任务唯一 sessionId；网站/搜索词/结果页/详情页/digest 生成/候选提取/线索入库分别记录阶段状态与定位信息</li>
-<li>☐ FR-F4.2 断点续跑：重启或异常退出后读检查点核对实际数据状态；只继续未完成或明确失败节点，不重复已成功写入（验收：每阶段模拟崩溃，恢复后无重复无丢失）</li>
-<li>☐ FR-F4.3 重试策略：区分可重试（网络超时/临时服务错误）与不可重试（权限拒绝/参数非法/站点明确阻断）；设最大重试次数、退避间隔、人工介入条件</li>
-<li>☐ FR-F4.4 恢复决策：用户可继续/重新执行未完成阶段/终止；登录态失效、验证码或风控触发遵循红线并暂停；检查点用于恢复执行而非恢复浏览器现场</li>
+<li>✅ FR-F4.1 任务检查点：b2b_cruise_checkpoints 五类 stage（keyword-search/result-page/detail-page/digest-saved/leads-ingested）+ 阶段边界埋点 + 会话骨架（T-F4-002，提交 4cfa5ca）</li>
+<li>✅ FR-F4.2 断点续跑：interrupted 语义 + restoreFromDisk + reconcile 核对；崩溃窗口 B/C/D 集成测试无重复无丢失（T-F4-003，提交 1ab6f20）</li>
+<li>✅ FR-F4.3 重试策略：retry-policy 三档分类 + 指数退避 1/2/4s×3 次 + attempts 落检查点可查、fatal 不循环；人工介入：3 站连败暂停 / AI 连败 5 次降级（T-F4-004，提交 01ab3be）</li>
+<li>✅ FR-F4.4 恢复决策：决策卡三选项（continue/restart-incomplete/terminate）+ 风控冷却 continueBlocked 红线 + 恢复后命中风控零硬闯集成验证（T-F4-005/006，提交 7a5ff34/404f0c9）</li>
 </ul>
 <h2>W7 · 数据一致性、生命周期与备份恢复（§8.6/8.7，P0，v0.3 新增）</h2>
 <ul>
