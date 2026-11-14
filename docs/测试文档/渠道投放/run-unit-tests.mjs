@@ -1,6 +1,6 @@
 /**
  * 单元测试运行器：esbuild 打包 TS 用例（纯逻辑模块）→ node 执行
- * 用法：node test/渠道投放/run-unit-tests.mjs
+ * 用法：node docs/测试文档/渠道投放/run-unit-tests.mjs
  * 说明：esbuild 未提升到顶层依赖，从 vite 的内嵌依赖解析。
  */
 import { createRequire } from 'node:module';
