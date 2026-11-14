@@ -39,6 +39,8 @@ export default function OnlineOps({
   embedded = false,
   activeTab: controlledView,
   onTabChange,
+  focusScheduleId,
+  onAskAgent,
 }: {
   onNavigateAcquisition?: () => void;
   /** Agent 面板嵌入模式：紧凑头部与间距（v0.2 M3 T2） */
@@ -46,6 +48,10 @@ export default function OnlineOps({
   /** 受控工具视图：由 Agent 面板/Agent 指令导航时传入（不传则组件自管） */
   activeTab?: OpsToolView;
   onTabChange?: (view: OpsToolView) => void;
+  /** Agent 定位高亮的排期 ID（FR-D1：切视图 + 高亮 + 滚动到位） */
+  focusScheduleId?: string;
+  /** 反向引用（FR-D2）：工具视图排期上「问问 Agent」 */
+  onAskAgent?: (item: ScheduleItem) => void;
 }) {
   const [localTab, setLocalTab] = useState<OpsToolView>('calendar');
   const activeTab = controlledView ?? localTab;
@@ -456,6 +462,8 @@ export default function OnlineOps({
               navOffset={calendarNavOffset}
               onViewChange={setCalendarView}
               onNavOffsetChange={setCalendarNavOffset}
+              focusScheduleId={focusScheduleId}
+              onAskAgent={onAskAgent}
               onSchedule={(date, item) => openModal(date, item)}
               onExecute={handleExecute}
               onDelete={setDeletingId}

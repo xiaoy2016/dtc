@@ -53,7 +53,10 @@ export default function App() {
     /* v0.2 M3：线上运营 Agent 面板接管默认页（运营看板已于 M1 下线） */
     const marketingView = (
       <ErrorBoundary label="线上运营">
-        <OpsAgentPanel onNavigateAcquisition={() => setActiveTab('acquisition')} />
+        <OpsAgentPanel
+          onNavigateAcquisition={() => setActiveTab('acquisition')}
+          onNavigateSettings={() => setActiveTab('settings')}
+        />
       </ErrorBoundary>
     );
     switch (activeTab) {

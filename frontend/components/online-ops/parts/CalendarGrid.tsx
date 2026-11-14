@@ -10,7 +10,9 @@ import {
   Sparkles,
   ExternalLink,
   CheckCircle2,
+  MessageCircle,
 } from 'lucide-react';
+import { useEffect } from 'react';
 import { PlatformIcon } from '../Common';
 import { motion } from 'motion/react';
 import { getContentKind } from '../content/types';
@@ -48,6 +50,10 @@ interface Props {
   /** 内容已就绪的排期直接进入投放 */
   onPublish: (item: ScheduleItem) => void;
   onCreateTicket: (item: ScheduleItem) => void;
+  /** Agent 定位高亮的排期 ID（FR-D1） */
+  focusScheduleId?: string;
+  /** 反向引用（FR-D2）：排期上「问问 Agent」 */
+  onAskAgent?: (item: ScheduleItem) => void;
 }
 
 /** 日历主体网格：日视图任务列表 + 周/月视图网格，自 OpsCalendar 机械搬移 */
@@ -65,7 +71,16 @@ export default function CalendarGrid({
   onExecuteTicket,
   onPublish,
   onCreateTicket,
+  focusScheduleId,
+  onAskAgent,
 }: Props) {
+  /* FR-D1：定位高亮后滚动到可见位置 */
+  useEffect(() => {
+    if (!focusScheduleId) return;
+    const el = document.getElementById(`sch-${focusScheduleId}`);
+    el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }, [focusScheduleId, view]);
+
   return (
     <>
       {/* 日视图：当日任务大卡片列表 / 周月视图：网格 */}
@@ -75,12 +90,16 @@ export default function CalendarGrid({
             const state = execStateOf(item, today);
             const hasContent = !!(item.content && item.content.trim());
             const ticket = ticketMap.get(item.id);
+            const isFocused = item.id === focusScheduleId;
             return (
               <motion.div
                 key={item.id}
+                id={`sch-${item.id}`}
                 whileHover={{ x: 2 }}
                 className={`flex items-center gap-4 p-4 rounded-xl border transition-all ${
-                  state === 'done'
+                  isFocused
+                    ? 'bg-blue-50 border-blue-400 ring-2 ring-blue-300'
+                    : state === 'done'
                     ? 'bg-emerald-50/60 border-emerald-200'
                     : state === 'overdue'
                       ? 'bg-rose-50/60 border-rose-200'
@@ -127,6 +146,15 @@ export default function CalendarGrid({
                 </div>
 
                 <div className="flex items-center gap-2 shrink-0">
+                  {onAskAgent && (
+                    <button
+                      onClick={() => onAskAgent(item)}
+                      className="p-2 rounded-lg border border-slate-200 text-slate-400 hover:text-blue-600 hover:border-blue-200 transition-all"
+                      title="问问 Agent"
+                    >
+                      <MessageCircle size={14} />
+                    </button>
+                  )}
                   {item.status === 'Published' && item.publishedUrl && (
                     <button
                       onClick={() => onOpenUrl(item.publishedUrl as string)}
@@ -253,6 +281,7 @@ export default function CalendarGrid({
                   return (
                     <motion.div
                       key={item.id}
+                      id={`sch-${item.id}`}
                       whileHover={{ scale: 1.02 }}
                       onClick={() =>
                         item.status === 'Planned'
@@ -260,7 +289,9 @@ export default function CalendarGrid({
                           : onSchedule(item.date, item)
                       }
                       className={`group relative p-1.5 rounded-lg border shadow-sm cursor-pointer ${
-                        state === 'done'
+                        item.id === focusScheduleId
+                          ? 'bg-blue-50 border-blue-400 ring-2 ring-blue-300'
+                          : state === 'done'
                           ? 'bg-emerald-50/50 border-emerald-100'
                           : state === 'overdue'
                             ? 'bg-rose-50/50 border-rose-200'
@@ -312,6 +343,15 @@ export default function CalendarGrid({
 
                       {!isMonthView && (
                         <div className="absolute top-1 right-1 hidden group-hover:flex gap-1">
+                          {onAskAgent && (
+                            <button
+                              onClick={(e) => { e.stopPropagation(); onAskAgent(item); }}
+                              className="p-1 bg-white border border-slate-100 rounded-md text-slate-400 hover:text-blue-600 hover:border-blue-200 transition-all shadow-sm"
+                              title="问问 Agent"
+                            >
+                              <MessageCircle size={10} />
+                            </button>
+                          )}
                           {item.status === 'Published' && item.publishedUrl && (
                             <button
                               onClick={(e) => {

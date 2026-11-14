@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useMemo, useEffect } from 'react';
 import {
   Calendar as CalendarIcon,
   AlertCircle,
@@ -16,6 +16,7 @@ import {
   currentWeek,
   currentMonthGrid,
   calendarAnchorDate,
+  weekStart,
 } from '@/store/online-ops';
 import CalendarGrid, { type CalendarDay } from './parts/CalendarGrid';
 import { DAY_NAMES, TicketAction, TicketBadge } from './parts/CalendarBadges';
@@ -42,6 +43,10 @@ interface OpsCalendarProps {
   onPublish: (item: ScheduleItem) => void;
   /** 为尚未建单的排期补建工单 */
   onCreateTicket: (item: ScheduleItem) => void;
+  /** Agent 定位高亮的排期 ID（FR-D1） */
+  focusScheduleId?: string;
+  /** 反向引用（FR-D2）：排期上「问问 Agent」 */
+  onAskAgent?: (item: ScheduleItem) => void;
 }
 
 export default function OpsCalendar({
@@ -59,6 +64,8 @@ export default function OpsCalendar({
   onExecuteTicket,
   onPublish,
   onCreateTicket,
+  focusScheduleId,
+  onAskAgent,
 }: OpsCalendarProps) {
   /* 排期 → 工单（发布执行阶段）索引 */
   const ticketMap = useMemo(() => {
@@ -70,6 +77,20 @@ export default function OpsCalendar({
   }, [opsTickets]);
 
   const scheduleById = useMemo(() => new Map(items.map((i) => [i.id, i])), [items]);
+
+  /* FR-D1：Agent 定位——切周视图并把导航偏移对齐到目标排期所在周 */
+  useEffect(() => {
+    if (!focusScheduleId) return;
+    const it = items.find((i) => i.id === focusScheduleId);
+    if (!it) return;
+    const wTarget = weekStart(new Date(`${it.date}T00:00:00`));
+    const wToday = weekStart(new Date(`${today}T00:00:00`));
+    const diffDays = Math.round((Date.parse(wTarget) - Date.parse(wToday)) / 86400000);
+    onViewChange('week');
+    onNavOffsetChange(Math.round(diffDays / 7));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [focusScheduleId]);
+
   const todayTickets = useMemo(
     () => selectTodayTickets(opsTickets, today),
     [opsTickets, today]
@@ -220,6 +241,8 @@ export default function OpsCalendar({
           onExecuteTicket={onExecuteTicket}
           onPublish={onPublish}
           onCreateTicket={onCreateTicket}
+          focusScheduleId={focusScheduleId}
+          onAskAgent={onAskAgent}
         />
       </div>
 
