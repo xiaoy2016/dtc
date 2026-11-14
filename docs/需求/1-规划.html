@@ -203,12 +203,13 @@
 <h2>第二部分 · 技术实现现状</h2>
 
 <h2>一、系统概览</h2>
-<p>面向经销商的 DTC 客户运营管理平台，Electron 桌面应用（React 19 + Vite 6 + Zustand 5 + Tailwind 4 + better-sqlite3），约 4.1 万行 TS/TSX。</p>
+<p>面向经销商的 DTC 客户运营管理平台，Electron 桌面应用（React 19 + Vite 6 + Zustand 5 + Tailwind 4 + better-sqlite3），约 4.4 万行 TS/TSX（225 个文件），vitest 214 用例。</p>
 <pre><code>┌─ 渲染层 frontend/ ─────────────────────────────────────┐
-│ 组件：线上运营(Agent化中) 获客 执行台(mining) B2B        │
-│       线索 工单 LTC 渠道 发布 引导                       │
-│ 状态：13 个 zustand store（持久化到主进程）              │
-│ AI 服务：llm.ts 统一入口（apiKey 只在主进程）            │
+│ 组件：线上运营(Agent) 获客 执行台(mining) B2B 线索       │
+│       工单 LTC 渠道 发布 引导 设置（13 个模块目录）      │
+│ 状态：14 个 zustand store（持久化到主进程）              │
+│ 服务：llm.ts 统一入口（apiKey 只在主进程）+ ops-agent    │
+│ 测试：test/b2b 174 + test/ops 40 用例（vitest）          │
 └──────────────────┬─────────────────────────────────────┘
             preload / IPC 契约 contract.ts
 ┌──────────────────┴─────────────────────────────────────┐
@@ -250,7 +251,7 @@
 <tr>
 <td>B2B 获客（V3 引擎）</td>
 <td>自主巡航引擎：11 站轮转、guest 脚本注入、Reader 管线（分段/实体/信号/digest）、AI 摘要缓存磁盘持久化、登录门禁、连败暂停、超时钳制</td>
-<td>🟡 骨架已通，<strong>线索产量闭环进行中</strong>（WP-16 第一批 7 项已提交）</td>
+<td>🟡 引擎与测试就绪（174 用例全绿，11 站轮转/登录门禁/连败暂停）；<strong>产量闭环待真机验证</strong>（W4 质量治理 + W6 断点恢复为 v0.3 重点工作）</td>
 </tr>
 <tr>
 <td>线索管理 / 工单</td>
@@ -290,7 +291,7 @@
 <td>1</td>
 <td><strong>B2B 线索产量断点</strong></td>
 <td>浏览骨架已通但真机 0 线索：digest 只进内存未落库（证据断链）；提炼输入粒度粗（blocks 前 20 段直接喂）；公司名正则识别弱；电话/微信/采购需求零提取通道</td>
-<td>WP-16/17/18 增量清单（T-16 系列 14 项，第一批已提交）：DetailExtractor 规则优先+AI 兜底、证据必带、摘要+leadFields 合并单调用省 token</td>
+<td>DetailExtractor 规则优先+AI 兜底、证据必带、摘要+leadFields 合并单调用（已提交）；v0.3 继续推进 W4 线索质量评价（FR-E8）与去重治理（FR-E9）、W6 断点恢复（FR-F4）</td>
 </tr>
 <tr>
 <td>2</td>
@@ -319,9 +320,9 @@
 <tbody>
 <tr>
 <td>4</td>
-<td>Agent 基建缺口</td>
-<td>无多轮会话、无指令循环——Agent 化需从零新建（store/ops-agent.ts + services/ops-agent.ts）</td>
-<td>设计已定稿（4-Agent设计）：JSON 指令协议、轮次上限 5、abort、会话持久化</td>
+<td>Agent 基建（已建成）</td>
+<td>多轮指令循环已上线：store/services ops-agent 双层、JSON 指令协议、轮次上限 5、abort、会话持久化与摘要裁剪</td>
+<td>残余：流式输出（难点 5）、工具并行调度、跨模块任务规划（FR-A7 批量任务）</td>
 </tr>
 <tr>
 <td>5</td>
@@ -338,8 +339,8 @@
 <tr>
 <td>7</td>
 <td>OnlineOps 嵌入化回归风险</td>
-<td>运营模块是自动化测试盲区，T2 改造后无回归网</td>
-<td>T3 抽服务时补 store/服务级单测 + 手工回归清单</td>
+<td>运营模块回归网（已建成）</td>
+<td>test/ops 40 用例覆盖工具校验/确认闭环/幂等/停止语义；UI 层仍靠手工回归清单</td>
 </tr>
 </tbody>
 </table>
