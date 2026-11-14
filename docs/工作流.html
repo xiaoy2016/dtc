@@ -583,11 +583,11 @@ type BrowserCtlResult&lt;T&gt; =
     <div class="v4-head"><span class="n">L-1</span><h2>当前断点（每次收工必写）</h2><span class="f">resume here</span></div>
     <div class="v4-body">
       <table><tbody>
-        <tr><td class="k">最近 closed</td><td>T-E10-003 validateAiOutput 输出白名单校验器——client/shared/ai-output.ts（ADR-0010）三面 schema 统一校验：未知字段丢弃计数、类型守卫按缺失、全空/缺公司名丢条目、整体畸形丢整次、relevance/signal 越界枚举钳制归 noise/none；cruise.aiExtractLeads `as AiLead[]` 裸断言必改走校验器（计数进 summary.logs）、ai-summarizer validateSummary 改薄包装、aiEvaluateQuality 改走校验器，三面行为语义保留（digestId 参数补齐/relevanceScore 兜底不钳制）</td></tr>
+        <tr><td class="k">最近 closed</td><td>T-E10-004 PII 遮蔽与日志脱敏——untrusted.ts 新增 maskPII（身份证/银行卡 → [已脱敏]，企业联系方式保留）与 redactLog（sk- key/apiKey/token/Bearer/绝对路径统一脱敏）；接线：digestBlock 先黑名单打标再遮蔽、cruise 摘要池遮蔽 + 两处错误回执脱敏、lead-quality 证据/上下文遮蔽（contacts 业务保留）；三个 prompt 构造器最小化断言落地</td></tr>
         <tr><td class="k">hold 挂起</td><td>T-E8-006 golden set 校准——等真机产出数据（≥100 条人工标注样本后评审固化权重，PRD 决议 #6）；用户拍板：暂缓。FR-E9 L5 相似度阈值校准并入同批样本</td></tr>
         <tr><td class="k">doing 中断</td><td>无</td></tr>
-        <tr><td class="k">下一步动作</td><td><b>T-E10-004 数据最小化与脱敏</b>：PII 遮蔽规则（身份证/银行卡）+ redactLog 日志脱敏 + prompt 最小化断言 + 单测（设计见 <a href="需求/7-注入防护.html">7-注入防护</a> §五）。后续：T-E10-005 写操作隔离回归 + test/security/prompt-injection.test.ts 五类样本集成（FR-E10.1 验收）→ FR-F4 断点恢复 → W5 剩余项</td></tr>
-        <tr><td class="k">复现环境</td><td>分支 <code>main</code> · <code>npm run dev</code>（vite:5199）· typecheck 零错误 · 311 用例全绿</td></tr>
+        <tr><td class="k">下一步动作</td><td><b>T-E10-005 写操作隔离回归</b>：写口清单断言 + test/security/prompt-injection.test.ts 五类样本集成（直接指令/隐藏文本/编码文本/摘要转述/结构逃逸 × 断言面），FR-E10.1 验收全绿（设计见 <a href="需求/7-注入防护.html">7-注入防护</a> §六）。完成后 FR-E10 收口 → FR-F4 断点恢复 → W5 剩余项</td></tr>
+        <tr><td class="k">复现环境</td><td>分支 <code>main</code> · <code>npm run dev</code>（vite:5199）· typecheck 零错误 · 325 用例全绿</td></tr>
         <tr><td class="k">收工时间</td><td>2026-11-14</td></tr>
       </tbody></table>
     </div>
@@ -602,6 +602,7 @@ type BrowserCtlResult&lt;T&gt; =
     <div class="v4-body">
       <div class="note"><b>任务拆到原子粒度：一次提交可完成、一次门槛可验证、可独立回滚。</b>close 时回填六环链接（需求 FR / 设计 / 提交 / 用例），交付凭证以此表为准。追加式：写错不删行，追加更正行（LOG-NNN）。</div>
       <table><tbody>
+        <tr><td class="k">T-E10-004</td><td><span class="pass">CLOSED</span> 开发　PII 遮蔽与日志脱敏：untrusted.ts 新增 maskPII（身份证 18 位含 X / 银行卡 16-19 位纯数字 → [已脱敏]；电话/邮箱等企业联系方式保留——B2B 获客必需）与 redactLog（sk- key / apiKey/token/password 赋值 / Bearer / 绝对路径含 Windows 盘符 → [已脱敏]/[路径]）；接线：ai-summarizer digestBlock 先黑名单打标再 PII 遮蔽、cruise buildLeadExtractPrompt 摘要池遮蔽 + 两处错误回执 redactLog、lead-quality 证据原文/页面上下文遮蔽（contacts 字段业务保留）；三 prompt 构造器最小化断言（无任务外拼接/无路径/key 泄漏）　·　需求：W5（FR-E10.2）　·　设计：<a href="需求/7-注入防护.html">7-注入防护</a>（§五）　·　提交：1149c25　·　验证：14 单测（test/security/pii-redact.test.ts）/ 325 用例全绿 / typecheck 零错误　·　2026-11-14</td></tr>
         <tr><td class="k">T-E10-003</td><td><span class="pass">CLOSED</span> 开发　validateAiOutput 输出白名单校验器（ADR-0010）：client/shared/ai-output.ts 三面 schema（summary/leads/quality）统一校验——白名单外字段静默丢弃+计数（unknownFields/droppedEntries/enumClamped 可观测）、类型守卫按缺失处理、全空/缺公司名丢条目、整体畸形丢整次、relevance/signal 越界枚举钳制归 noise/none；cruise.aiExtractLeads `as AiLead[]` 裸断言改为校验器（计数进 summary.logs）+ aiLeadsToEntries 简化；ai-summarizer validateSummary 改校验器薄包装（digestId 参数补齐/relevanceScore 兜底语义保留）；aiEvaluateQuality 改走校验器（未知维度丢弃/缺失维度补默认/score 钳制）　·　需求：W5（FR-E10 输出限定）　·　设计：<a href="需求/7-注入防护.html">7-注入防护</a>（ADR-0010）　·　提交：f917da8　·　验证：18 单测（test/security/ai-output.test.ts）/ 311 用例全绿 / typecheck 零错误　·　2026-11-14</td></tr>
         <tr><td class="k">T-E10-002</td><td><span class="pass">CLOSED</span> 开发　untrustedBlock 分层传递改造：untrusted.ts（包裹函数/BOUNDARY_RULE 边界条款/escapeClose 闭合标记转义防逃逸）+ 三 AI 面接入——ai-summarizer SYSTEM_PROMPT 追加条款 + digestBlock 标题/标题结构/实体/内容按字段包裹（digestId/URL/ICP 命中为本地可信元数据不包裹，黑名单 sanitizeDigestText 降为辅助层）；cruise.aiExtractLeads 重构为可导出 buildLeadExtractPrompt + 摘要池包裹「摘要转述」；lead-quality aiEvaluateQuality 候选包裹「线索候选」+ 页面上下文包裹「摘要转述」　·　需求：W5（FR-E10 分层传递）　·　设计：<a href="需求/7-注入防护.html">7-注入防护</a>（ADR-0009）　·　提交：ec2d0c7　·　验证：13 单测（test/security/untrusted-layer.test.ts）/ 296 用例全绿 / typecheck 零错误　·　2026-11-14</td></tr>
         <tr><td class="k">T-DOC-012</td><td><span class="pass">CLOSED</span> 设计　FR-E10 注入防护设计出稿（信任边界盘点：摘要面黑名单辅助、cruise 提取面零消毒+裸断言为最大缺口 / ADR-0009 包裹标记+边界规则替代双模型隔离 / ADR-0010 主进程统一输出白名单校验 / 写操作隔离断言 / PII 遮蔽与 redactLog / 注入样本五类×断言面 / T-E10-002~005 拆解）　·　需求：W5（FR-E10/E10.1/E10.2）　·　产出：<a href="需求/7-注入防护.html">7-注入防护</a>　·　2026-11-14</td></tr>
