@@ -3,6 +3,7 @@
  */
 
 import { getDb, safeParse } from './connection';
+import { recordAudit } from './audit';
 import { TICKET_NEXT_TYPE, canAdvanceTicket } from '../../shared/ticket-flow';
 import type {
   TicketType,
@@ -231,6 +232,36 @@ const TICKET_SELECT = `
   FROM tickets
 `;
 
+/** TicketPatch 字段 → tickets 列名映射（ticketUpdate diff 与 ticketUpdateRaw 写入共用） */
+const colMap: Record<string, string> = {
+  type: 'type', status: 'status', leadId: 'lead_id',
+  customerName: 'customer_name', customerPhone: 'customer_phone',
+  assignedTo: 'assigned_to', appointmentTime: 'appointment_time',
+  appointmentLocation: 'appointment_location', dueDate: 'due_date',
+  leadGrade: 'lead_grade',
+  statusHistory: 'status_history', attachments: 'attachments',
+  relatedTicketIds: 'related_ticket_ids',
+  receptionSchemeConfirmed: 'reception_scheme_confirmed',
+  receptionSchemeNotes: 'reception_scheme_notes',
+  receptionDeepDemands: 'reception_deep_demands',
+  designRequirements: 'design_requirements', designCycle: 'design_cycle',
+  designFiles: 'design_files',
+  measurementAddress: 'measurement_address', measurementPerson: 'measurement_person',
+  measurementData: 'measurement_data',
+  appointmentType: 'appointment_type', contactPerson: 'contact_person',
+  communicationNotes: 'communication_notes', demandPreference: 'demand_preference',
+  budget: 'budget', gradeReason: 'grade_reason',
+  serviceContent: 'service_content', experienceFeedback: 'experience_feedback',
+  preliminaryDemand: 'preliminary_demand',
+  schemeFiles: 'scheme_files',
+  signedConfirmationUrl: 'signed_confirmation_url',
+  requirementList: 'requirement_list', requirementListUrl: 'requirement_list_url',
+  executionTime: 'execution_time', executionStandard: 'execution_standard',
+  actualExecutionTime: 'actual_execution_time',
+  exposureCount: 'exposure_count', engagementCount: 'engagement_count', leadCount: 'lead_count',
+  opsScheduleId: 'ops_schedule_id', opsStage: 'ops_stage',
+};
+
 export function ticketList(query: {
   status?: TicketStatus;
   type?: TicketType;
@@ -327,6 +358,12 @@ export function ticketInsert(item: TicketInsert): string {
     opsScheduleId: item.opsScheduleId ?? null, opsStage: item.opsStage ?? null,
     createdAt: item.createdAt ?? now, updatedAt: now,
   });
+  recordAudit({
+    action: 'create',
+    entityType: 'ticket',
+    entityId: id,
+    afterSummary: { type: item.type, status: item.status ?? 'Pending', leadId: item.leadId ?? '' },
+  });
   return id;
 }
 
@@ -338,7 +375,27 @@ export function ticketUpdate(id: string, patch: TicketPatch): void {
   if ('status' in patch) {
     throw new Error('工单状态必须通过状态推进（ticket:advance）修改，不允许直接更新');
   }
+  const before = ticketGet(id);
   ticketUpdateRaw(id, patch);
+  const after = ticketGet(id);
+  if (!before || !after) return;
+  const diffKeys = Object.keys(colMap).filter(
+    (k) => JSON.stringify((before as any)[k]) !== JSON.stringify((after as any)[k])
+  );
+  if (diffKeys.length === 0) return;
+  const beforeSummary: Record<string, unknown> = {};
+  const afterSummary: Record<string, unknown> = {};
+  for (const k of diffKeys) {
+    beforeSummary[k] = (before as any)[k];
+    afterSummary[k] = (after as any)[k];
+  }
+  recordAudit({
+    action: 'update',
+    entityType: 'ticket',
+    entityId: id,
+    beforeSummary,
+    afterSummary,
+  });
 }
 
 function ticketUpdateRaw(id: string, patch: TicketPatch): void {
@@ -351,35 +408,6 @@ function ticketUpdateRaw(id: string, patch: TicketPatch): void {
     'receptionDeepDemands', 'designFiles', 'measurementData', 'schemeFiles',
   ]);
   const boolFields = new Set(['receptionSchemeConfirmed']);
-
-  const colMap: Record<string, string> = {
-    type: 'type', status: 'status', leadId: 'lead_id',
-    customerName: 'customer_name', customerPhone: 'customer_phone',
-    assignedTo: 'assigned_to', appointmentTime: 'appointment_time',
-    appointmentLocation: 'appointment_location', dueDate: 'due_date',
-    leadGrade: 'lead_grade',
-    statusHistory: 'status_history', attachments: 'attachments',
-    relatedTicketIds: 'related_ticket_ids',
-    receptionSchemeConfirmed: 'reception_scheme_confirmed',
-    receptionSchemeNotes: 'reception_scheme_notes',
-    receptionDeepDemands: 'reception_deep_demands',
-    designRequirements: 'design_requirements', designCycle: 'design_cycle',
-    designFiles: 'design_files',
-    measurementAddress: 'measurement_address', measurementPerson: 'measurement_person',
-    measurementData: 'measurement_data',
-    appointmentType: 'appointment_type', contactPerson: 'contact_person',
-    communicationNotes: 'communication_notes', demandPreference: 'demand_preference',
-    budget: 'budget', gradeReason: 'grade_reason',
-    serviceContent: 'service_content', experienceFeedback: 'experience_feedback',
-    preliminaryDemand: 'preliminary_demand',
-    schemeFiles: 'scheme_files',
-    signedConfirmationUrl: 'signed_confirmation_url',
-    requirementList: 'requirement_list', requirementListUrl: 'requirement_list_url',
-    executionTime: 'execution_time', executionStandard: 'execution_standard',
-    actualExecutionTime: 'actual_execution_time',
-    exposureCount: 'exposure_count', engagementCount: 'engagement_count', leadCount: 'lead_count',
-    opsScheduleId: 'ops_schedule_id', opsStage: 'ops_stage',
-  };
 
   for (const [key, col] of Object.entries(colMap)) {
     if (key in patch) {
@@ -401,7 +429,17 @@ function ticketUpdateRaw(id: string, patch: TicketPatch): void {
 
 export function ticketRemove(id: string): void {
   const d = getDb();
+  const before = ticketGet(id);
   d.prepare('DELETE FROM tickets WHERE id = ?').run(id);
+  if (before) {
+    recordAudit({
+      action: 'delete',
+      entityType: 'ticket',
+      entityId: id,
+      beforeSummary: { type: before.type, status: before.status, leadId: before.leadId ?? '' },
+      afterSummary: { deleted: true },
+    });
+  }
 }
 
 export function ticketClear(): void {

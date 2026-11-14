@@ -39,6 +39,33 @@ registerMigration({
   },
 });
 
+// v3（T-07-007，ADR-0018）：统一审计表（append-only，仅生命周期清理可删）
+registerMigration({
+  version: 3,
+  name: 'audit-log',
+  up: (d) => {
+    d.exec(`
+      CREATE TABLE IF NOT EXISTS audit_log (
+        id             TEXT PRIMARY KEY,
+        ts             TEXT NOT NULL,
+        actor          TEXT NOT NULL,
+        entry          TEXT NOT NULL,
+        action         TEXT NOT NULL,
+        entity_type    TEXT NOT NULL,
+        entity_id      TEXT NOT NULL DEFAULT '',
+        operation_id   TEXT NOT NULL DEFAULT '',
+        confirm_id     TEXT NOT NULL DEFAULT '',
+        before_summary TEXT NOT NULL DEFAULT '',
+        after_summary  TEXT NOT NULL DEFAULT '',
+        result         TEXT NOT NULL DEFAULT 'ok',
+        error_code     TEXT NOT NULL DEFAULT ''
+      );
+      CREATE INDEX IF NOT EXISTS idx_audit_entity ON audit_log(entity_type, entity_id);
+      CREATE INDEX IF NOT EXISTS idx_audit_ts     ON audit_log(ts);
+    `);
+  },
+});
+
 // ---------- 单例数据库 ----------
 
 let db: any = null;
@@ -307,6 +334,25 @@ export function applyBaselineSchema(d: any) {
       key   TEXT PRIMARY KEY,
       value TEXT NOT NULL
     );
+
+    -- 统一审计（T-007，ADR-0018）：append-only，仅生命周期清理可删
+    CREATE TABLE IF NOT EXISTS audit_log (
+      id             TEXT PRIMARY KEY,
+      ts             TEXT NOT NULL,
+      actor          TEXT NOT NULL,
+      entry          TEXT NOT NULL,
+      action         TEXT NOT NULL,
+      entity_type    TEXT NOT NULL,
+      entity_id      TEXT NOT NULL DEFAULT '',
+      operation_id   TEXT NOT NULL DEFAULT '',
+      confirm_id     TEXT NOT NULL DEFAULT '',
+      before_summary TEXT NOT NULL DEFAULT '',
+      after_summary  TEXT NOT NULL DEFAULT '',
+      result         TEXT NOT NULL DEFAULT 'ok',
+      error_code     TEXT NOT NULL DEFAULT ''
+    );
+    CREATE INDEX IF NOT EXISTS idx_audit_entity ON audit_log(entity_type, entity_id);
+    CREATE INDEX IF NOT EXISTS idx_audit_ts     ON audit_log(ts);
 
     -- V3 巡航会话（T-03-014）：引擎一次"慢慢看网站池"的完整上下文
     CREATE TABLE IF NOT EXISTS b2b_browse_sessions (

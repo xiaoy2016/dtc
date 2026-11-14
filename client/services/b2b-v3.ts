@@ -47,6 +47,7 @@ import { secureRead } from './secure-store';
 import { SECURE_KEY } from '../shared/secure-keys';
 import { summarizePage, PROMPT_VER } from './b2b/ai-summarizer';
 import { DIGEST_RULE_VER, attachSummary, logSummarized } from './browse-logger';
+import { recordAudit } from './db/audit';
 import {
   queryLogs,
   getLogDetail,
@@ -199,6 +200,20 @@ export async function digestRecompute(
   attachSummary(digestId, r.summary as unknown as Record<string, unknown>, meta);
   // 重算流水：action='summarized'，session/site 置空（非巡航场景，手动触发）
   logSummarized('', '', row.url, digestId, r.summary.relevance, r.summary.relevanceScore);
+  // 审计（ADR-0018）：派生数据重建属写操作，记前后摘要（不记录 API Key / 原文）
+  recordAudit({
+    action: 'update',
+    entityType: 'digest',
+    entityId: digestId,
+    afterSummary: {
+      recompute: true,
+      model: ai.model,
+      promptVer: PROMPT_VER,
+      ruleVer: row.processVersion?.ruleVer ?? DIGEST_RULE_VER,
+      relevance: r.summary.relevance,
+      relevanceScore: r.summary.relevanceScore,
+    },
+  });
 
   return {
     summary: r.summary,

@@ -6,6 +6,7 @@
  */
 
 import { getDb } from './connection';
+import { recordAudit } from './audit';
 import { leadList, leadGet, leadUpdate, leadUpsert, type LeadInsert } from './leads';
 import { leadDupeInsert, leadDupeGet, leadDupeSetStatus, mergeLogInsert, mergeLogGetById } from './lead-dupes';
 import {
@@ -177,7 +178,16 @@ export function mergeLeadPair(
     if (opts.dupeId) leadDupeSetStatus(opts.dupeId, 'merged');
     return entry;
   });
-  return run();
+  const entry = run();
+  recordAudit({
+    action: 'merge',
+    entityType: 'lead',
+    entityId: masterId,
+    operationId: entry.id,
+    beforeSummary: { slaveId, slaveQualityLabel: 'merged-before' },
+    afterSummary: { masterId, slaveId, fieldSources: entry.fieldSources, movedRelations: entry.relationMoves.length },
+  });
+  return entry;
 }
 
 /**
@@ -231,7 +241,16 @@ export function undoMerge(mergeId: string, opts: { by?: string; note?: string } 
     if (merge.dupeId) leadDupeSetStatus(merge.dupeId, 'pending');
     return entry;
   });
-  return run();
+  const entry = run();
+  recordAudit({
+    action: 'undo-merge',
+    entityType: 'lead',
+    entityId: entry.masterId,
+    operationId: entry.id,
+    beforeSummary: { mergedInto: entry.slaveId },
+    afterSummary: { restored: entry.slaveId, movedRelations: entry.relationMoves.length },
+  });
+  return entry;
 }
 
 /**

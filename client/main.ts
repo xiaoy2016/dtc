@@ -97,6 +97,7 @@ import { registerBrowserControlIpc } from './services/browser-control';
 import * as b2bService from './services/b2b';
 import * as b2bV3 from './services/b2b-v3';
 import { lifecyclePreview, purgeExpired, type LifecyclePreview } from './services/db/lifecycle';
+import { auditQuery } from './services/db/audit';
 import { setCruiseEventSender } from './services/b2b/cruise-engine';
 
 // ── 证书容错：仅放行已知平台域名，不全局放行 ──
@@ -642,6 +643,7 @@ function registerIpc() {
   // （取代旧「启动静默清理 30 天浏览日志」，保留期按决议：原始 180/派生 90/会话 30/审计 180）
   ipcMain.handle('app:lifecyclePreview', guard(() => lifecyclePreview()));
   ipcMain.handle('app:lifecyclePurge', guard(() => purgeExpired()));
+  ipcMain.handle('app:auditQuery', guard((_e, q) => auditQuery(q ?? {})));
   void promptLifecyclePurge(mainWindow);
 
   // 备份调度（T-07-003，ADR-0019）：启动时检查每日/每周档位是否到期，失败不阻塞启动

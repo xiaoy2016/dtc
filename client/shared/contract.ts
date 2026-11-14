@@ -2023,6 +2023,25 @@ export interface BridgeApi {
       purgedAt: string;
     }>;
   };
+  /** T-07-007 统一审计追踪（ADR-0018）：执行链查询（只读） */
+  readonly audit: {
+    query(query?: {
+      entityType?: string;
+      entityId?: string;
+      operationId?: string;
+      action?: string;
+      from?: string;
+      to?: string;
+      limit?: number;
+    }): Promise<Array<{
+      id: string; ts: string;
+      actor: string; entry: string; action: string;
+      entityType: string; entityId: string;
+      operationId: string; confirmId: string;
+      beforeSummary: Record<string, unknown>; afterSummary: Record<string, unknown>;
+      result: string; errorCode: string;
+    }>>;
+  };
   readonly store: StoreApi;
   readonly secure: SecureStoreApi;
   readonly notify: NotifyApi;

@@ -8,6 +8,9 @@ const bridge: BridgeApi = {
     preview: () => ipcRenderer.invoke('app:lifecyclePreview'),
     purge: () => ipcRenderer.invoke('app:lifecyclePurge'),
   },
+  audit: {
+    query: (query) => ipcRenderer.invoke('app:auditQuery', query),
+  },
   notify: {
     push: (options) => ipcRenderer.invoke('notify:push', options),
   },

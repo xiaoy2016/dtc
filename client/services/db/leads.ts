@@ -4,6 +4,7 @@
 
 import { getDb, safeParse } from './connection';
 import { contractList, contractInsert } from './contracts';
+import { recordAudit } from './audit';
 import type {
   LeadIdentity,
   LeadQuality,
@@ -293,10 +294,34 @@ export function leadUpdate(id: string, patch: LeadPatch): void {
 
   if (fields.length === 0) return;
 
+  // 审计（T-007，ADR-0018）：先取变更前快照，写后取变更后，仅记录变化字段
+  const before = leadGet(id);
+  if (!before) return;
+
   fields.push('updated_at = @updatedAt');
   params.updatedAt = new Date().toISOString();
 
   d.prepare(`UPDATE leads SET ${fields.join(', ')} WHERE id = @id`).run(params);
+
+  const after = leadGet(id);
+  if (!after) return;
+  const diffKeys = (Object.keys(map) as Array<keyof typeof map>).filter(
+    (k) => JSON.stringify((before as any)[k]) !== JSON.stringify((after as any)[k])
+  );
+  if (diffKeys.length === 0) return;
+  const beforeSummary: Record<string, unknown> = {};
+  const afterSummary: Record<string, unknown> = {};
+  for (const k of diffKeys) {
+    beforeSummary[k] = (before as any)[k];
+    afterSummary[k] = (after as any)[k];
+  }
+  recordAudit({
+    action: 'update',
+    entityType: 'lead',
+    entityId: id,
+    beforeSummary,
+    afterSummary,
+  });
 }
 
 /** 复核动作 → 质量标签映射（ADR-0005：质量标签与业务状态机正交） */
@@ -335,6 +360,7 @@ export function leadReviewQuality(id: string, review: LeadQualityReviewInput): L
 
 export function leadRemove(id: string): void {
   const d = getDb();
+  const before = leadGet(id);
   // 事务级联：线索删除时同步清理其工单与合同，并解除评论线索的关联指针，
   // 避免「线索已删、工单/合同仍指向它」的孤儿数据。（followups/evidence 属评论线索命名空间，不动）
   const cascade = d.transaction((leadId: string) => {
@@ -344,6 +370,15 @@ export function leadRemove(id: string): void {
     d.prepare('DELETE FROM leads WHERE id = ?').run(leadId);
   });
   cascade(id);
+  if (before) {
+    recordAudit({
+      action: 'delete',
+      entityType: 'lead',
+      entityId: id,
+      beforeSummary: { name: before.name, status: before.status, grade: before.grade, phone: before.phone },
+      afterSummary: { deleted: true, cascaded: ['tickets', 'contracts'] },
+    });
+  }
 }
 
 export function leadClear(): void {

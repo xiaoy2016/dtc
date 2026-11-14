@@ -21,6 +21,7 @@ vi.mock('../../client/services/llm', () => ({
 }));
 
 import { getDb } from '../../client/services/sqlite';
+import { latestVersion } from '../../client/services/db/migrations';
 import { b2bDigestInsert, b2bDigestGet } from '../../client/services/db/b2b-tables';
 import { DIGEST_RULE_VER, attachSummary, queryLogs } from '../../client/services/browse-logger';
 import { digestRecompute } from '../../client/services/b2b-v3';
@@ -91,7 +92,8 @@ describe('process_version 落库（ADR-0017）', () => {
       .all()
       .map((c: { name: string }) => c.name);
     expect(cols).toContain('process_version');
-    expect((getDb() as any).pragma('user_version', { simple: true })).toBe(2);
+    // 版本随迁移注册表增长（v2 补列、v3 audit_log…），动态对齐 latestVersion
+    expect((getDb() as any).pragma('user_version', { simple: true })).toBe(latestVersion());
   });
 });
 

@@ -20,6 +20,7 @@ import path from 'node:path';
 import { app } from 'electron';
 import { getDb } from './connection';
 import { b2bMetaGet, b2bMetaSet } from './b2b-tables';
+import { recordAudit } from './audit';
 
 export const DATA_RETENTION = {
   /** 原始浏览日志与证据（天） */
@@ -204,6 +205,18 @@ export function purgeExpired(): LifecyclePurgeResult {
   } catch {
     /* 水位失败不阻断 */
   }
+  // 清理动作本身落审计（§8.6：到期清理前提示 + 全程可追溯；本次删除的审计行不计入）
+  recordAudit({
+    actor: 'backend-task',
+    entry: 'background',
+    action: 'purge',
+    entityType: 'lifecycle',
+    afterSummary: {
+      purgedAt,
+      counts: { ...counts },
+      deletedFiles: deletedFiles.length,
+    },
+  });
   return { counts, deletedFiles, purgedAt };
 }
 

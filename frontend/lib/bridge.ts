@@ -69,6 +69,10 @@ const fallback: BridgeApi = {
       purgedAt: new Date().toISOString(),
     }),
   },
+  audit: {
+    // 浏览器模式无本地审计日志
+    query: async () => [],
+  },
   store: webStore,
   secure: {
     get: async () => ({ configured: false, preview: '' }),
