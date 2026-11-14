@@ -74,6 +74,7 @@ import {
 import { GUEST_TEXT_SCRIPT_V2, GUEST_LINKS_SCRIPT_V2, type GuestTextV2 } from './guest-scripts';
 import { siteListAll } from '../b2b-sites';
 import { behaviorFor, buildScrollScript, buildSearchFillScript, lognormalPause } from './human-behavior';
+import { classifyCruiseError, backoffMs, MAX_RETRY_ATTEMPTS } from './retry-policy';
 
 /* ---------- 引擎可注入的 webview 最小接口（测试用 mock 替换） ---------- */
 
@@ -264,6 +265,8 @@ class CruiseEngine {
   /** 连续导航失败计数（≥3 站 = 浏览器列异常，暂停而非烧完队列） */
   private loadFailStreak = 0;
   private lastNavError = '';
+  /** AI 摘要连续失败计数（≥5 → 降级 local 模式 + 播报，ADR-0013） */
+  private aiFailStreak = 0;
   private stats = { pages: 0, digests: 0, leads: 0, loginWalls: 0, reroutes: 0, cooldowns: 0, skippedBudget: 0, emptyPages: 0 };
   private startedAt = 0;
   private siteStartedAt = 0;
@@ -359,6 +362,9 @@ class CruiseEngine {
     this.pendingDetails = [];
     this.pendingReingest = [];
     this.lastSearchUrl = null;
+    this.loadFailStreak = 0;
+    this.lastNavError = '';
+    this.aiFailStreak = 0;
     this.stats = { pages: 0, digests: 0, leads: 0, loginWalls: 0, reroutes: 0, cooldowns: 0, skippedBudget: 0, emptyPages: 0 };
     this.siteCursor = 0;
     this.zeroGainStreak = 0;
@@ -608,6 +614,9 @@ class CruiseEngine {
     this.paused = false;
     this.stopRequested = false;
     this.pendingReingest = [];
+    this.aiFailStreak = 0;
+    this.loadFailStreak = 0;
+    this.lastNavError = '';
   }
 
   private async waitIfPaused(): Promise<void> {
@@ -677,6 +686,15 @@ class CruiseEngine {
           // 站点首页加载/渲染失败：播报原因 + 跳过该站，继续往下跑（用户决策 2026-09-28：不暂停）
           this.loadFailStreak += 1;
           emitEvent({ phase: 'error', level: 'warn', message: `「${site.name}」页面加载异常（${this.lastNavError.slice(0, 60)}），跳过该站继续下一站` });
+          if (this.loadFailStreak >= 3) {
+            // 人工介入阈值（T-F4-004，ADR-0013）：连续 3 站导航失败 = 浏览器列大概率异常，暂停而非烧完队列
+            this.paused = true;
+            this.persistRuntime();
+            setSessionStatus(this.sessionId ?? '', 'paused');
+            emitEvent({ phase: 'error', level: 'error', message: '连续 3 站页面加载失败，浏览器列可能异常，巡航已暂停——建议人工检查浏览器列后恢复' });
+            await this.waitIfPaused();
+            if (this.stopRequested) break;
+          }
           await this.nextSite('load-failed');
           continue;
         }
@@ -734,8 +752,7 @@ class CruiseEngine {
             if (!skipNextNavigate) {
               const ok = await this.navigateWc(wc, nextUrl, site);
               if (!ok) {
-                // 该页加载/渲染失败：计入零收益并重新挑选（快速跳过灰页）
-                this.markCkpt('detail-page', nextUrl, 'failed', undefined, this.lastNavError || 'navigate failed');
+                // 该页加载/渲染失败（重试与检查点已在 navigateWc 内按 ADR-0013 处理）：计入零收益并重新挑选
                 this.zeroGainStreak += 2;
                 if (this.zeroGainStreak >= 3) {
                   emitEvent({ phase: 'done', level: 'warn', message: `「${site.name}」页面连续加载异常，换下一站` });
@@ -827,10 +844,20 @@ class CruiseEngine {
               const r = await withTimeout(summarizeBatch(this.aiCfg, [digest]), 60_000).catch(() => ({ results: [] }));
               const s = r.results[0]?.summary;
               if (s) {
+                this.aiFailStreak = 0;
                 try { attachSummary(digest.digestId, s as unknown as Record<string, unknown>); } catch { /* 摘要挂载失败不影响浏览 */ }
                 this.pageSummaries.push(s);
                 relevance = s.relevance;
                 emitEvent({ phase: 'ai', level: s.relevance === 'noise' ? 'info' : 'success', message: `「${site.name}」${s.saw}｜${s.summary}` });
+              } else {
+                // 人工介入阈值（T-F4-004，ADR-0013）：连续 5 次失败 → 降级 local 模式 + 播报
+                this.aiFailStreak += 1;
+                if (this.aiFailStreak >= 5) {
+                  this.aiCfg = null;
+                  emitEvent({ phase: 'ai', level: 'warn', message: 'AI 摘要连续 5 次失败，已降级为本地摘要模式（本会话不再调用 AI）' });
+                } else {
+                  emitEvent({ phase: 'ai', level: 'warn', message: `AI 摘要失败（连续第 ${this.aiFailStreak} 次），本页跳过摘要继续浏览` });
+                }
               }
             }
             logSummarized(this.sessionId ?? '', site.id, digest.url, digest.digestId, relevance ?? 'noise', digest.relevancePre);
@@ -904,26 +931,38 @@ class CruiseEngine {
     }
   }
 
-  /** 导航并等渲染完成；返回 false = 加载/渲染失败（调用方快速计入零收益，不在灰页停留） */
+  /**
+   * 导航并等渲染完成；返回 false = 加载/渲染失败（调用方快速计入零收益，不在灰页停留）。
+   * T-F4-004（ADR-0013）：错误按 retry-policy 三档分类——retryable 指数退避重试（≤3 次，
+   * 每次失败 attempts 记入检查点），fatal 不重试直接失败，暂停/停止即时退出。
+   */
   private async navigateWc(wc: EngineWc, url: string, _site: B2bSite): Promise<boolean> {
-    try {
-      // loadURL 本身无超时——对不响应的站点会无限挂起（卡死引擎），20s 强制超时
-      await withTimeout(wc.loadURL(url), 20_000);
-    } catch (e) {
-      // webview 重挂竞争窗口：500ms 后重试一次
-      await new Promise((r) => setTimeout(r, 500));
+    for (let attempt = 1; attempt <= MAX_RETRY_ATTEMPTS; attempt++) {
+      if (this.stopRequested) return false;
       try {
-        await wc.loadURL(url);
-      } catch (e2) {
+        // loadURL 本身无超时——对不响应的站点会无限挂起（卡死引擎），20s 强制超时
+        await withTimeout(wc.loadURL(url), 20_000);
+      } catch (e) {
         // 不吞错误：导航失败的原因必须可见（防高速空转跳站无诊断线索）
-        this.lastNavError = (e2 as Error)?.message?.slice(0, 100) ?? 'unknown';
-        return false;
+        const msg = (e as Error)?.message?.slice(0, 100) ?? 'unknown';
+        this.lastNavError = msg;
+        if (classifyCruiseError(e) === 'fatal') {
+          this.markCkpt('detail-page', url, 'failed', undefined, `nav-fatal: ${msg}`);
+          return false;
+        }
+        this.markCkpt('detail-page', url, 'failed', undefined, `nav-retry-${attempt}: ${msg}`);
+        if (attempt >= MAX_RETRY_ATTEMPTS) return false;
+        // 指数退避（nap 可被暂停/停止立即打断）
+        await this.nap(backoffMs(attempt));
+        if (this.stopRequested || this.paused) return false;
+        continue;
       }
+      await this.waitRendered(wc);
+      // 渲染完成后的短拟人静默（节奏永远慢于真人）
+      await this.nap(600 + Math.floor(Math.random() * 800));
+      return true;
     }
-    await this.waitRendered(wc);
-    // 渲染完成后的短拟人静默（节奏永远慢于真人）
-    await this.nap(600 + Math.floor(Math.random() * 800));
-    return true;
+    return false;
   }
 
   private async probePage(wc: EngineWc): Promise<{ risk: boolean; url?: string; text?: string; hasModal?: boolean }> {
