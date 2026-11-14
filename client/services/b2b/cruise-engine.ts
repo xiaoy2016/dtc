@@ -40,9 +40,13 @@ import {
   b2bMetaGet,
   b2bMetaSet,
   b2bCkptUpsert,
+  b2bCkptListBySession,
+  b2bDigestGetByUrlHash,
   type B2bIcpRow,
   type B2bCkptStage,
   type B2bCkptStatus,
+  type B2bSessionRow,
+  type B2bDigestRow,
 } from '../sqlite';
 import { redactLog } from '../../shared/untrusted';
 import {
@@ -201,6 +205,27 @@ export interface EngineStartInput {
   __sleepMs?: number;
 }
 
+/** 从事实库 digest 行重建 PageDigest（T-F4-003 恢复重入库段用，ADR-0012） */
+function rebuildDigest(fact: B2bDigestRow): PageDigest {
+  const e = fact.entities ?? {};
+  return {
+    digestId: fact.id,
+    url: fact.url,
+    title: fact.title,
+    headings: fact.headings,
+    blocks: fact.blocks,
+    entities: {
+      companies: e.companies ?? [],
+      regions: e.regions ?? [],
+      dates: e.dates ?? [],
+      amounts: e.amounts ?? [],
+    },
+    keywordsHit: fact.keywordsHit,
+    relevancePre: fact.relevancePre,
+    createdAt: fact.createdAt,
+  };
+}
+
 class CruiseEngine {
   state: EngineState = 'idle';
   currentWebContentsId: number | null = null;
@@ -209,6 +234,8 @@ class CruiseEngine {
   private sessionId: string | null = null;
   /** 第几次运行（崩溃次数可观测，T-F4-002） */
   private runSeq = 0;
+  /** 恢复核对产物：digest 已落库但入库未 done 的重入库段（ADR-0012，runLoop 开头消化） */
+  private pendingReingest: Array<{ digest: PageDigest; siteId: string }> = [];
   private queue: B2bSite[] = [];
   private siteCursor = 0;
   private config: Required<B2bCruiseConfig> = { ...DEFAULT_CONFIG };
@@ -315,10 +342,12 @@ class CruiseEngine {
     if (this.state !== 'idle' && this.state !== 'closing') {
       throw new Error('巡航会话已在进行中，请先停止当前会话');
     }
-    // 重启残留防御：引擎 idle 但库里挂着 running 会话（如卡死后重启）→ 标记 stopped，避免新会话被拒
+    // 重启残留防御（T-F4-003，ADR-0012）：引擎 idle 但库里挂着 running 会话（异常退出残留）
+    // → 标 interrupted 保留恢复对象（不再消灭）；paused 会话保留，交由恢复决策处理
     try {
-      const stale = listSessions(3).find((s) => s.status === 'running' || s.status === 'paused');
-      if (stale) setSessionStatus(stale.id, 'stopped');
+      for (const s of listSessions(5).filter((x) => x.status === 'running')) {
+        setSessionStatus(s.id, 'interrupted');
+      }
     } catch { /* 清理失败不阻塞启动 */ }
     this.stopRequested = false;
     this.paused = false;
@@ -328,6 +357,7 @@ class CruiseEngine {
     this.triedUrls = new Map();
     this.keywordsUsedBySite = new Map();
     this.pendingDetails = [];
+    this.pendingReingest = [];
     this.lastSearchUrl = null;
     this.stats = { pages: 0, digests: 0, leads: 0, loginWalls: 0, reroutes: 0, cooldowns: 0, skippedBudget: 0, emptyPages: 0 };
     this.siteCursor = 0;
@@ -426,25 +456,15 @@ class CruiseEngine {
 
   resume(): B2bCruiseSession | null {
     if (!this.sessionId) {
-      // 跨重启恢复：从持久化会话重建队列
-      const latest = listSessions(5).find((s) => s.status === 'paused');
+      // 跨重启恢复（T-F4-003，ADR-0012）：优先 interrupted（崩溃残留），其次 paused（暂停残留）
+      const rows = listSessions(5);
+      const latest = rows.find((s) => s.status === 'interrupted') ?? rows.find((s) => s.status === 'paused');
       if (!latest) throw new Error('没有可恢复的巡航会话');
-      this.sessionId = latest.id;
-      this.startedAt = Date.parse(latest.startedAt);
-      this.config = { ...DEFAULT_CONFIG, ...(latest.budgets as B2bCruiseConfig) };
-      const enabledIds = new Set(siteListAll().filter((s) => s.enabled).map((s) => s.id));
-      this.queue = latest.siteQueue
-        .map((id) => siteListAll().find((s) => s.id === id))
-        .filter((s): s is B2bSite => Boolean(s) && enabledIds.has(s!.id));
-      // 恢复到持久化的当前站点（而非从头重跑）
-      const savedSiteId = latest.currentSiteId;
-      const cursorIdx = savedSiteId ? this.queue.findIndex((s) => s.id === savedSiteId) : -1;
-      this.siteCursor = cursorIdx >= 0 ? cursorIdx : 0;
-      this.triedUrls = new Map();
+      this.restoreFromDisk(latest);
     }
     this.paused = false;
     this.stopRequested = false;
-    emitEvent({ phase: 'done', level: 'info', message: '巡航已恢复' });
+    emitEvent({ phase: 'done', level: 'info', message: `巡航已恢复（第 ${this.runSeq} 次运行）` });
     if (this.state === 'idle' || this.state === 'closing') {
       // 引擎循环不在跑（跨重启）：重新拉起
       void this.runLoop().catch(() => { /* 与 start 同款兜底 */ });
@@ -452,10 +472,142 @@ class CruiseEngine {
     return this.status();
   }
 
+  /**
+   * 跨重启恢复（T-F4-003，ADR-0012）：从持久化会话骨架 + 页级检查点重建引擎态。
+   * 预算语义：startedAt 保留审计原值，globalMinutes 以恢复时刻重新起算（this.startedAt = now）。
+   */
+  private restoreFromDisk(latest: B2bSessionRow): void {
+    this.config = { ...DEFAULT_CONFIG, ...(latest.budgets as B2bCruiseConfig) };
+    // 预算夹取（与 start 同款）
+    this.config.perSitePages = Math.max(1, Math.min(20, this.config.perSitePages));
+    this.config.perSiteMinutes = Math.max(1, Math.min(60, this.config.perSiteMinutes));
+    this.config.globalMinutes = Math.max(1, Math.min(180, this.config.globalMinutes));
+    this.config.detailsPerKeyword = Math.max(1, Math.min(10, this.config.detailsPerKeyword));
+
+    const enabledIds = new Set(siteListAll().filter((s) => s.enabled).map((s) => s.id));
+    this.queue = latest.siteQueue
+      .map((id) => siteListAll().find((s) => s.id === id))
+      .filter((s): s is B2bSite => Boolean(s) && enabledIds.has(s!.id));
+    // 恢复到持久化的当前站点（而非从头重跑）
+    const cursorIdx = latest.currentSiteId ? this.queue.findIndex((s) => s.id === latest.currentSiteId) : -1;
+    this.siteCursor = cursorIdx >= 0 ? cursorIdx : 0;
+    this.stats = {
+      pages: 0, digests: 0, leads: 0, loginWalls: 0, reroutes: 0, cooldowns: 0, skippedBudget: 0, emptyPages: 0,
+      ...(latest.stats ?? {}),
+    };
+    this.triedUrls = new Map();
+    this.keywordsUsedBySite = new Map();
+    this.pendingDetails = [];
+    this.lastSearchUrl = null;
+    this.pool = new Map();
+    this.sessionDigests = [];
+    this.pageSummaries = [];
+    this.zeroGainStreak = 0;
+    this.sessionId = latest.id;
+    this.runSeq = (latest.runSeq ?? 0) + 1;
+    // 预算重新起算：恢复时刻即新全局预算起点（审计原 startedAt 留在库中）
+    this.startedAt = Date.now();
+    this.siteStartedAt = Date.now();
+    this.sitePages = 0;
+
+    this.reconcile(latest.id);
+    this.persistRuntime();
+  }
+
+  /**
+   * intent × fact 恢复核对（T-F4-003，ADR-0012）：检查点为意向、实际数据为事实，取交集推进。
+   * 产物：① triedUrls（仅检查点 done 重建——browse_logs 的 url 已脱敏不可精确匹配，不参与回环防护）
+   * ② 「写库成功、检查点未写」崩溃窗口的事实补齐（跳过重读，digest 不重复落库）
+   * ③ 入库未 done 的 digest 推入重入库段（upsert 幂等，不产生重复线索）
+   * ④ 关键词预算/定位与详情队列恢复。
+   */
+  private reconcile(sessionId: string): void {
+    const ckpts = b2bCkptListBySession(sessionId);
+    const digestDone = new Set(
+      ckpts.filter((c) => c.stage === 'digest-saved' && c.status === 'done').map((c) => c.urlHash)
+    );
+    const leadsDone = new Set(
+      ckpts.filter((c) => c.stage === 'leads-ingested' && c.status === 'done').map((c) => c.urlHash)
+    );
+    const detailDone = new Set<string>();
+    const reread = new Set<string>();
+    const siteByUrl = (url: string): B2bSite | undefined => {
+      try {
+        const host = new URL(url).hostname.replace(/^www\./, '');
+        return this.queue.find((s) => {
+          try { return new URL(s.homepage).hostname.replace(/^www\./, '') === host; } catch { return false; }
+        });
+      } catch { return undefined; }
+    };
+
+    for (const c of ckpts) {
+      if (c.stage !== 'detail-page' || !c.url) continue;
+      if (c.status === 'done') { detailDone.add(c.url); continue; }
+      // incomplete/failed：核对事实
+      const fact = c.urlHash ? b2bDigestGetByUrlHash(c.urlHash) : undefined;
+      if (fact) {
+        // 崩溃窗口「digest 已落库、检查点未写 done」：fact 补齐意向，跳过重读（无重复）
+        detailDone.add(c.url);
+        b2bCkptUpsert({ sessionId, siteId: c.siteId, stage: 'detail-page', url: c.url, status: 'done' });
+        if (!digestDone.has(c.urlHash)) {
+          b2bCkptUpsert({ sessionId, siteId: c.siteId, stage: 'digest-saved', url: c.url, payload: { digestId: fact.id }, status: 'done' });
+          digestDone.add(c.urlHash);
+        }
+        if (!leadsDone.has(c.urlHash)) {
+          // 入库段未 done：线索走 upsert 幂等，重跑不产生重复行
+          this.pendingReingest.push({ digest: rebuildDigest(fact), siteId: c.siteId });
+        }
+      } else {
+        // digest 未落库 → 该页未完成，恢复后重读（无丢失）；不进 triedUrls 回环防护
+        reread.add(c.url);
+      }
+    }
+    for (const u of detailDone) { const s = siteByUrl(u); if (s) this.siteTried(s.id).add(u); }
+    for (const u of reread) { const s = siteByUrl(u); if (s) this.siteTried(s.id).delete(u); }
+
+    // 关键词预算恢复：done+failed 的 distinct keyword 计数（死词也耗预算）；定位最近一次成功搜索
+    const usedKw = new Map<string, Set<string>>();
+    let lastOkKw: { siteId: string; kw: string; url: string } | null = null;
+    for (const c of ckpts) {
+      if (c.stage !== 'keyword-search' || (c.status !== 'done' && c.status !== 'failed')) continue;
+      const kw = typeof c.payload.keyword === 'string' ? c.payload.keyword : '';
+      if (!kw) continue;
+      const set = usedKw.get(c.siteId) ?? new Set<string>();
+      set.add(kw);
+      usedKw.set(c.siteId, set);
+      if (c.status === 'done') lastOkKw = { siteId: c.siteId, kw, url: c.url };
+    }
+    for (const [siteId, set] of usedKw) this.keywordsUsedBySite.set(siteId, set.size);
+    if (lastOkKw && lastOkKw.siteId === this.queue[this.siteCursor]?.id) {
+      this.currentKw = lastOkKw.kw;
+      this.lastSearchUrl = lastOkKw.url;
+    }
+
+    // 详情队列恢复：最后一个 result-page done 的队列快照，剔除已成功页（intent × fact 交集）
+    const lastResult = [...ckpts].reverse().find((c) => c.stage === 'result-page' && c.status === 'done');
+    if (lastResult && Array.isArray(lastResult.payload.details)) {
+      const site = this.queue.find((s) => s.id === lastResult.siteId);
+      if (site) {
+        this.siteCursor = Math.max(0, this.queue.findIndex((s) => s.id === site.id));
+        const tried = this.siteTried(site.id);
+        this.pendingDetails = (lastResult.payload.details as string[]).filter((u) => !tried.has(u));
+      }
+    }
+  }
+
   stop(): B2bCruiseSession | null {
     this.stopRequested = true;
     this.paused = false;
     return this.status();
+  }
+
+  /** 测试专用：清空引擎内存态（不动 DB）——模拟「进程重启后 sessionId 丢失」的恢复单测入口 */
+  __resetForTests(): void {
+    this.sessionId = null;
+    this.state = 'idle';
+    this.paused = false;
+    this.stopRequested = false;
+    this.pendingReingest = [];
   }
 
   private async waitIfPaused(): Promise<void> {
@@ -477,6 +629,18 @@ class CruiseEngine {
 
   private async runLoop(): Promise<void> {
     this.state = 'entering';
+    // ADR-0012：恢复核对出的重入库段（digest 已落库、入库未 done）——直接 ingestPage，不重读页面
+    if (this.pendingReingest.length > 0) {
+      this.state = 'linking';
+      const reingest = this.pendingReingest;
+      this.pendingReingest = [];
+      for (const item of reingest) {
+        if (this.stopRequested) break;
+        const site = this.queue.find((s) => s.id === item.siteId) ?? this.queue[this.siteCursor];
+        if (site) this.ingestPage(item.digest, site, undefined);
+      }
+      emitEvent({ phase: 'ai', level: 'info', message: `恢复核对：${reingest.length} 段已落库 digest 补跑线索入库（幂等）` });
+    }
     let finishedNaturally = false;
     try {
       while (!this.stopRequested && this.siteCursor < this.queue.length && Date.now() < this.globalDeadline) {
@@ -943,8 +1107,8 @@ class CruiseEngine {
       const first = collectItems();
       if (first) {
         this.deadKeywordStreak = 0;
-        // 检查点：结果页候选收集完成（T-F4-002）
-        this.markCkpt('result-page', curUrl, 'done', { details: this.pendingDetails.length });
+        // 检查点：结果页候选收集完成（T-F4-002/003）——payload 存详情队列快照（恢复时重建 pendingDetails）
+        this.markCkpt('result-page', curUrl, 'done', { details: [...this.pendingDetails] });
         return { url: first, navigated: false };
       }
       // 路径自愈：该关键词无结果 → 记入死词（下次会话直接跳过），换下一个词

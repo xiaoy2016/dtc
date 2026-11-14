@@ -288,7 +288,7 @@ function initSchema() {
     CREATE TABLE IF NOT EXISTS b2b_browse_sessions (
       id              TEXT PRIMARY KEY,
       status          TEXT NOT NULL DEFAULT 'running'
-                      CHECK (status IN ('running','paused','stopped','finished','failed')),
+                      CHECK (status IN ('running','paused','interrupted','stopped','finished','failed')),
       budgets         TEXT NOT NULL DEFAULT '{}',
       site_queue      TEXT NOT NULL DEFAULT '[]',
       current_site_id TEXT,
@@ -474,6 +474,34 @@ function initSchema() {
   const sessCols = (d.prepare('PRAGMA table_info(b2b_browse_sessions)').all() as Array<{ name: string }>).map((c) => c.name);
   if (!sessCols.includes('stage_cursor')) d.exec('ALTER TABLE b2b_browse_sessions ADD COLUMN stage_cursor TEXT');
   if (!sessCols.includes('run_seq')) d.exec('ALTER TABLE b2b_browse_sessions ADD COLUMN run_seq INTEGER NOT NULL DEFAULT 0');
+
+  // 存量库迁移：status CHECK 扩展 interrupted（T-F4-003，ADR-0012）——SQLite 不能 ALTER CHECK，表重建
+  const sessSql = (
+    d.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'b2b_browse_sessions'").get() as
+      | { sql: string }
+      | undefined
+  )?.sql ?? '';
+  if (sessSql && !sessSql.includes("'interrupted'")) {
+    d.exec(`
+      CREATE TABLE b2b_browse_sessions_new (
+        id              TEXT PRIMARY KEY,
+        status          TEXT NOT NULL DEFAULT 'running'
+                        CHECK (status IN ('running','paused','interrupted','stopped','finished','failed')),
+        budgets         TEXT NOT NULL DEFAULT '{}',
+        site_queue      TEXT NOT NULL DEFAULT '[]',
+        current_site_id TEXT,
+        started_at      TEXT NOT NULL,
+        ended_at        TEXT,
+        stats           TEXT NOT NULL DEFAULT '{}',
+        stage_cursor    TEXT,
+        run_seq         INTEGER NOT NULL DEFAULT 0
+      );
+      INSERT INTO b2b_browse_sessions_new SELECT * FROM b2b_browse_sessions;
+      DROP TABLE b2b_browse_sessions;
+      ALTER TABLE b2b_browse_sessions_new RENAME TO b2b_browse_sessions;
+      CREATE INDEX IF NOT EXISTS idx_b2b_sessions_started ON b2b_browse_sessions(started_at);
+    `);
+  }
 
   // 存量库迁移：tickets 补新增的平铺字段（2026-09 第二阶段加）
   const tcols = (d.prepare('PRAGMA table_info(tickets)').all() as { name: string }[]).map(

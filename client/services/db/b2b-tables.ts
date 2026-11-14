@@ -385,18 +385,24 @@ export function b2bBlogSetFeedback(id: string, feedback: 'up' | 'down' | null): 
 
 export interface B2bSessionRow {
   id: string;
-  status: 'running' | 'paused' | 'stopped' | 'finished' | 'failed';
+  /** interrupted：异常退出残留（T-F4-003）——保留恢复对象，恢复决策后按核对算法续跑 */
+  status: 'running' | 'paused' | 'interrupted' | 'stopped' | 'finished' | 'failed';
   budgets: Record<string, unknown>;
   siteQueue: string[];
   currentSiteId?: string;
   startedAt: string;
   endedAt?: string;
   stats?: Record<string, number>;
+  /** 当前阶段游标（T-F4-002 检查点骨架列） */
+  stageCursor?: string | null;
+  /** 第几次运行（崩溃次数可观测） */
+  runSeq?: number;
 }
 
 interface B2bSessionDbRow {
   id: string; status: B2bSessionRow['status']; budgets: string; site_queue: string;
   current_site_id: string | null; started_at: string; ended_at: string | null; stats: string;
+  stage_cursor: string | null; run_seq: number;
 }
 
 function mapSessionRow(r: B2bSessionDbRow): B2bSessionRow {
@@ -407,6 +413,8 @@ function mapSessionRow(r: B2bSessionDbRow): B2bSessionRow {
     currentSiteId: r.current_site_id ?? undefined,
     startedAt: r.started_at, endedAt: r.ended_at ?? undefined,
     stats: safeParse<Record<string, number>>(r.stats, {}),
+    stageCursor: r.stage_cursor ?? null,
+    runSeq: r.run_seq ?? 0,
   };
 }
 

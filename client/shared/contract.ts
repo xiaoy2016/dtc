@@ -503,7 +503,7 @@ export interface B2bBrowseLogQuery {
 }
 
 /** 巡航会话状态 */
-export type B2bSessionStatus = 'running' | 'paused' | 'stopped' | 'finished' | 'failed';
+export type B2bSessionStatus = 'running' | 'paused' | 'interrupted' | 'stopped' | 'finished' | 'failed';
 
 /** 会话统计 */
 export interface B2bSessionStats {

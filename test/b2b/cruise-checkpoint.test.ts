@@ -144,7 +144,7 @@ describe('FR-F4 页级检查点（T-F4-002）', () => {
     expect(ks.length).toBeGreaterThan(0);
     expect(ks.every((c) => c.status === 'done' && c.payload.mode === 'url' && typeof c.payload.keyword === 'string')).toBe(true);
     expect(rp.length).toBeGreaterThan(0);
-    expect(rp.every((c) => c.status === 'done' && typeof c.payload.details === 'number')).toBe(true);
+    expect(rp.every((c) => c.status === 'done' && Array.isArray(c.payload.details))).toBe(true); // T-F4-003：payload 存队列快照
   });
 
   it('死词：结果 0 条 → keyword-search failed，attempts 累计可查', async () => {
