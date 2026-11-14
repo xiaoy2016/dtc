@@ -42,14 +42,14 @@
 <p><strong>每次开发从工作流进入</strong>：打开本页 → 按「启动流程」走。除工作流主干外，所有文档都只是某个阶段的支撑产物，不在工作流之外独立使用。
 最后更新：2026-11-14</p>
 </blockquote>
-<h2>启动流程（每次开发都从这里开始）</h2>
+<h2>启动流程（断点续作：每次开发都从这里开始）</h2>
 <ol>
-<li><strong>进入工作流</strong>：打开 <a href="需求文档/03-开发工作流.html">03-开发工作流</a>（可视化版 <a href="需求文档/03-开发工作流.html">HTML</a>），按八阶段漏斗定位当前所处阶段</li>
-<li><strong>取任务</strong>：从 <a href="需求文档/01-工作清单.html">01-工作清单</a>（唯一打勾事实源）取当前 T 项，读清验收口径（PRD §11）</li>
-<li><strong>按规范开发</strong>：架构 / 代码拆分 / IPC / 前端 / 文档五大规范都在工作流文档内，开发时对照执行</li>
-<li><strong>过程记录</strong>：开发中发现的缺陷、卡点、决策随手记入 <a href="开发追踪.html">开发追踪</a>，不留口头记忆</li>
-<li><strong>验证收口</strong>：硬门槛全绿（typecheck / npm test / dev 冒烟 / §11 对照）</li>
-<li><strong>提交收口</strong>：勾选工作清单 T 项 → git 提交（<code>feat(模块): 主题（关联 FR）</code>）→ 在<a href="开发追踪.html">开发追踪</a>补一行「需求→交付」记录。<strong>五环齐备（任务/设计/提交/用例/收口）才算交付</strong></li>
+<li><strong>看断点</strong>：打开<a href="开发追踪.html">工作流执行日志</a>「当前断点」区——上次 closed 到哪个原子任务、doing 中断在哪一步、下一步动作、复现环境。<strong>不凭记忆，从断点继续</strong></li>
+<li><strong>定位任务</strong>：从 <a href="需求文档/01-工作清单.html">01-工作清单</a> 取当前 T 项，读清验收口径（PRD §11）；按原子三条件（一次提交可完成 / 一次门槛可验证 / 可独立回滚）把 T 项拆成原子步 <code>T-NNN-sN</code> 并 <strong>open</strong> 登记</li>
+<li><strong>按规范开发</strong>：架构 / 代码拆分 / IPC / 前端 / 文档五大规范都在 <a href="需求文档/03-开发工作流.html">03-开发工作流</a> 内对照执行；涉及架构变更先走原子架构步（ADR-NNN，先 ADR 后代码）</li>
+<li><strong>过程留痕</strong>：缺陷（BUG-NNN）、卡点、决策随手记入执行日志，不留口头记忆</li>
+<li><strong>验证</strong>：硬门槛全绿（typecheck / npm test / dev 冒烟 / §11 对照），回归固化为 <code>test/</code> 用例</li>
+<li><strong>close + 更新断点</strong>：原子步 <strong>closed</strong> 并回填六环链接（需求 FR / 设计 / 提交 / 用例）→ 勾选工作清单 → git 提交（<code>feat(模块): 主题（关联 FR）</code>）→ 收工前更新执行日志「当前断点」区。<strong>五环齐备（任务/设计/提交/用例/收口）才算交付</strong></li>
 </ol>
 <h2>工作流主干 × 文档地图</h2>
 <p>八阶段流水线的每个阶段，都有且只有一个支撑文档挂点：</p>
