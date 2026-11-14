@@ -8,3 +8,4 @@ release
 .env
 .env.local
 .trae-html-share-packages
+.trae

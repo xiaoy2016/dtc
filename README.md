@@ -32,8 +32,8 @@ npm run dist:win   # 打包 Windows 安装包
 ## 目录结构
 
 ```
-electron/           主进程、preload、IPC 契约与主进程服务（LLM / OCR / 持久化）
-src/
+client/             主进程、preload、IPC 契约与主进程服务（LLM / OCR / 持久化）
+frontend/
   components/       业务组件（线上运营 online-ops 子模块 / 线索 / 服务追踪 / LTC）
   features/         智能获客工作台、设置页
   store/            zustand 状态管理（settings / capture / online-ops），持久化到主进程
@@ -41,8 +41,9 @@ src/
   lib/              桥接与工具函数
   types.ts          业务数据类型
 docs/
-  v0.1/             v0.1 历史文档归档（规划 / 模块设计 / 测试记录，只读）
-  v0.2/             v0.2 活跃文档（版本规划 / plan / design / testing / adr）
+  需求文档/         活跃文档（版本规划 / 工作清单 / Agent 设计 / 技术实现现状与需求）
+  测试文档/         测试规划（获客执行台 / 投放中心 / 渠道配置 / 线上运营 / 渠道投放）
+  归档/             v0.1 历史文档归档（规划 / 模块设计 / b2b-research / prompts，只读）
 test/
   b2b/              B2B 获客 vitest 测试（npm test）
 ```
