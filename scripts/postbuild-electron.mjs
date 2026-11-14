@@ -10,7 +10,7 @@ const execFileAsync = promisify(execFile);
 // 而 Electron 主进程/preload 被编译为 CommonJS，
 // 因此在产物目录补一个 package.json 覆盖模块类型。
 const root = path.resolve(import.meta.dirname, '..');
-const outDir = path.join(root, 'dist-electron');
+const outDir = path.join(root, 'out/main');
 
 await mkdir(outDir, { recursive: true });
 await writeFile(
@@ -18,7 +18,7 @@ await writeFile(
   JSON.stringify({ name: 'dtc-electron', type: 'commonjs' }, null, 2),
   'utf-8'
 );
-console.log('[postbuild] dist-electron/package.json -> commonjs');
+console.log('[postbuild] out/main/package.json -> commonjs');
 
 /* ------------------------------------------------------------------ */
 /* 编译本地 OCR 工具（macOS Vision，零依赖零密钥）                       */

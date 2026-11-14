@@ -7,13 +7,12 @@ directories:
   buildResources: build
 
 files:
-  - dist/**/*
-  - dist-electron/**/*
+  - out/**/*
   - package.json
 
 asar: true
 asarUnpack:
-  - dist-electron/bin/**
+  - out/main/bin/**
 
 mac:
   target:

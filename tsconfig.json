@@ -22,5 +22,5 @@
       "@/*": ["frontend/*"]
     }
   },
-  "include": ["frontend", "vite.config.ts"]
+  "include": ["frontend", "config/vite.config.ts"]
 }

@@ -64,7 +64,7 @@ fi
 # ── 1. 编译主进程 + 渲染层 ────────────────────────────────────────────────
 log "① 编译 Electron 主进程 + Vite 渲染层..."
 npm run build
-ok "构建产物已生成 (dist/ + dist-electron/)"
+ok "构建产物已生成 (out/renderer + out/main)"
 
 # ── 2. electron-builder 打包（含签名 + 公证）─────────────────────────────
 # electron-builder.yml 中 mac.notarize=true，会自动执行公证与 Staple

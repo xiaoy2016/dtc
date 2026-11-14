@@ -10,9 +10,9 @@
     "skipLibCheck": true,
     "resolveJsonModule": true,
     "sourceMap": true,
-    "outDir": "dist-electron",
-    "rootDir": ".",
+    "outDir": "../out/main",
+    "rootDir": "..",
     "types": ["node"]
   },
-  "include": ["client"]
+  "include": ["../client"]
 }
