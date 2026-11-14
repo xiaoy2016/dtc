@@ -1,0 +1,118 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>开发看板 · 任务拆解与执行追踪</title>
+<style>
+:root{--paper:#F7F8FA;--card:#FFFFFF;--ink:#14263D;--soft:#5C6978;--rule:#D9DFE6;--red:#D67A2F;--red-deep:#B4631F;--ok:#2F7D4F;}
+*{margin:0;padding:0;box-sizing:border-box;}
+body{background:var(--paper);color:var(--ink);font:15px/1.75 -apple-system,"PingFang SC","Microsoft YaHei",sans-serif;padding:32px 16px;}
+.page{max-width:980px;margin:0 auto;background:var(--card);border:1px solid var(--rule);padding:36px 44px;}
+.topline{border-top:3px solid var(--ink);border-bottom:1px solid var(--ink);padding:6px 0;display:flex;justify-content:space-between;font-size:11px;letter-spacing:2px;color:var(--soft);}
+h1{text-align:center;font-size:30px;margin:20px 0 4px;letter-spacing:1px;}
+.kicker{text-align:center;font-size:12px;letter-spacing:4px;color:var(--red-deep);font-weight:700;}
+.dateline{text-align:center;font-size:11px;color:var(--soft);border-bottom:2px solid var(--ink);padding:10px 0 14px;margin-bottom:8px;}
+.note{background:#FFF7EC;border-left:4px solid var(--red);padding:10px 14px;font-size:13px;margin:12px 0;}
+h2{font-size:18px;margin:26px 0 10px;padding-left:10px;border-left:4px solid var(--red);}
+h3{font-size:14px;margin:14px 0 6px;color:var(--red-deep);}
+table{width:100%;border-collapse:collapse;margin:8px 0;font-size:12.5px;}
+th{background:var(--ink);color:#fff;padding:6px 8px;text-align:left;font-weight:600;white-space:nowrap;}
+td{border-bottom:1px solid var(--rule);padding:6px 8px;vertical-align:top;}
+td.k{background:#EEF1F4;font-weight:700;white-space:nowrap;}
+.chip{display:inline-block;padding:0 8px;border-radius:10px;font-size:11px;font-weight:700;line-height:20px;}
+.done{background:#E4F0E8;color:var(--ok);}
+.todo{background:#FDEBD3;color:var(--red-deep);}
+.doing{background:#DCE7F5;color:#2B5EA7;}
+.hold{background:#E8E8E8;color:var(--soft);}
+.t-ok{color:var(--ok);font-weight:600;}
+.t-no{color:var(--red-deep);font-weight:600;}
+code{background:#EEF1F4;padding:1px 5px;font-size:11.5px;font-family:"SF Mono",Menlo,monospace;}
+.stat{display:flex;gap:10px;flex-wrap:wrap;margin:14px 0;}
+.stat div{flex:1;min-width:120px;border:1px solid var(--rule);padding:10px 14px;text-align:center;}
+.stat b{font-size:24px;display:block;}
+.stat span{font-size:11px;color:var(--soft);letter-spacing:1px;}
+footer{border-top:2px solid var(--ink);margin-top:34px;padding-top:12px;font-size:11px;color:var(--soft);display:flex;justify-content:space-between;}
+@media print{body{padding:0;background:#fff;}.page{border:none;}}
+</style>
+</head>
+<body>
+<div class="page">
+<div class="topline"><span>智客 DTC · docs/开发/</span><span>开发看板 · DEV BOARD</span></div>
+<h1>开发看板</h1>
+<div class="kicker">任务拆解 · 测试状态 · 影响面追踪</div>
+<div class="dateline">版本：v1.0 ｜ 最后更新：2026-11-15 ｜ 定位：<b>开发任务的唯一拆解与执行追踪事实源</b>——工作流按本板任务执行；<a href="../需求/2-清单.html">2-清单</a> 保留需求验收勾选（结果），<a href="../工作流.html">工作流</a> L-3 保留过程日志（凭证），本板回答「要开发什么 / 测到什么程度 / 谁被影响」</div>
+
+<div class="stat">
+  <div><b>33</b><span>任务总数</span></div>
+  <div><b style="color:var(--ok)">23</b><span>CLOSED</span></div>
+  <div><b style="color:var(--red-deep)">8</b><span>待开发</span></div>
+  <div><b>1</b><span>HOLD</span></div>
+  <div><b>1</b><span>待真机验证</span></div>
+</div>
+
+<div class="note"><b>使用约定：</b>① 每个任务必须带<b>测试状态</b>（未测 / 单测 N 条 / 全量回归 N 绿 / 真机验证）与<b>影响面</b>（改动波及的模块与回归口径）二者之一为「—」视为拆解不合格；② 状态机：待办 → 开发中 → CLOSED（开发中任务同时写工作流 L-1 doing 中断）；③ 新任务从 <a href="../工作流.html">工作流</a> ENTRY 六步产生，落板后按板执行；④ 每次收工更新本板。</div>
+
+<h2>当前执行队列（按优先级）</h2>
+<table>
+<tr><th style="width:86px">任务</th><th>内容拆解</th><th style="width:70px">状态</th><th style="width:150px">测试状态</th><th>影响面 / 回归口径</th></tr>
+<tr><td class="k">T-A7-001</td><td><b>FR-A7.1 多步骤任务规划</b>：多对象/多写操作指令先生成可解释步骤计划（区分只读查询/建议/写操作三类，模糊意图不得直接转批量写入）；规划结果进对话可审阅</td><td><span class="chip todo">待办</span></td><td class="t-no">未开发</td><td>frontend/services/ops-agent.ts（主循环意图→计划段）+ ops-agent-tools（计划结构）；回归 ops-agent-tools.test.ts 全量 + 新增计划单测</td></tr>
+<tr><td class="k">T-A7-002</td><td><b>FR-A7.2 执行前预览增强</b>：确认卡展示修改前后值/影响对象/跳过项/风险/不可逆影响；确认范围与实际执行参数完全一致（对齐 FR-A6.3 既有 preview 机制做扩展）</td><td><span class="chip todo">待办</span></td><td class="t-no">未开发</td><td>ops-agent-tools.ts buildConfirmationPreview（全部 12 写工具的 preview 升级）；回归确认卡用例 + 快照比对</td></tr>
+<tr><td class="k">T-A7-003</td><td><b>FR-A7.4 部分成功</b>：批量写工具逐项记录成功/失败/跳过及原因；重试仅针对失败项并沿用幂等键。验收：10 项 8 成 2 败回执准确，重试不重复执行成功项</td><td><span class="chip todo">待办</span></td><td class="t-no">未开发</td><td>ops-agent.ts 回执聚合 + create_schedules/record_metrics 等批量工具幂等键；新增批量部分成功用例（验收口径 10/8/2）</td></tr>
+<tr><td class="k">T-A7-004</td><td><b>B2B/mining 工具链接入统一校验层</b>（W5 遗留）：B2B 巡航与 mining 面的写操作接 FR-A6 校验（schema/确认/幂等），对齐 ops-agent 既有 40 用例口径</td><td><span class="chip todo">待办</span></td><td class="t-no">未开发</td><td>client/services/b2b/*（cruise 工具面）；回归 prompt-injection.test.ts + cruise-recovery-e2e</td></tr>
+<tr><td class="k">T-W4-001</td><td><b>FR-E8 质量标签</b>：待验证/已验证/已排除/重复线索/无效联系方式标签集（不替代业务状态机）；与既有 reviewQuality 复核链路打通</td><td><span class="chip todo">待办</span></td><td class="t-no">未开发</td><td>contract LeadQuality + leads 表迁移（沿用版本化迁移框架→触发 pre-migrate 备份）；回归 lifecycle + 迁移用例</td></tr>
+<tr><td class="k">T-E9-001~004</td><td><b>FR-E9 标准化与去重</b>：名称标准化（不覆盖原始名）/ 匹配依据四级分级 / 实体关系与置信度 / 重复检测（入库前拦截不静默建第二条）——细拆见 <a href="../需求/6-线索去重.html">6-线索去重</a> T-E9-001~006</td><td><span class="chip todo">待办</span></td><td class="t-no">未开发</td><td>leads 入库管线（mining + B2B cruise 双入口都要拦截）；回归线索幂等用例（cruise-recovery B/C/D 窗口）</td></tr>
+<tr><td class="k">T-E9-005~006</td><td><b>FR-E9 合并与撤销</b>：合并保留主记录/来源/操作日志，撤销可恢复、证据不断链；自动合并仅限高置信，中低置信进人工队列（阈值待 golden set 校准）</td><td><span class="chip todo">待办</span></td><td class="t-no">未开发</td><td>leads 表 + 复核队列 UI；依赖 T-W4-001 标签集；回归 reviewHistory 追加式用例</td></tr>
+<tr><td class="k">T-W9-007</td><td><b>W9 真机验证</b>（L-1 断点动作）：真机 Agent 对话「配置公众号→发文章」全链确认卡验证；草稿箱落稿 + 排期状态同步 + publish_records 落库</td><td><span class="chip todo">待办</span></td><td class="t-no">单测 32 绿，<b>真机未验证</b></td><td>需真实公众号凭证（AppID/AppSecret + IP 白名单）；验证后回填本行与 2-清单</td></tr>
+<tr><td class="k">T-E8-006</td><td><b>golden set 校准</b>：≥100 条人工标注样本 → 固化质量权重与合并阈值（PRD 决议 #6）</td><td><span class="chip hold">HOLD</span></td><td class="t-no">等真机数据</td><td>恢复后阻塞 T-E9-005~006 阈值参数；不影响其余任务</td></tr>
+<tr><td class="k">W8 · NFR</td><td>性能基线 / 稳定性故障注入 / 安全 / 兼容 / 验收矩阵 14 场景（§10/§11）——未拆解，启动时按 ENTRY 盘点后补行</td><td><span class="chip hold">HOLD</span></td><td class="t-no">未启动</td><td>用户拍板 W9 优先；启动前不改本板</td></tr>
+</table>
+
+<h2>已完成任务（CLOSED · 可追溯）</h2>
+<h3>W9 · 核心发布链路（ADR-0020，2026-11-14 收口）</h3>
+<table>
+<tr><th style="width:86px">任务</th><th>内容</th><th style="width:70px">状态</th><th style="width:150px">测试状态</th><th>影响面 / 提交</th></tr>
+<tr><td class="k">T-W9-001/002</td><td>盘点 + 设计出稿（10-核心发布链路，ADR-0020 复用两层工厂零主进程改动）</td><td><span class="chip done">CLOSED</span></td><td class="t-ok">—（文档）</td><td>docs/需求/10-核心发布链路.html；提交 63a56f2</td></tr>
+<tr><td class="k">T-W9-003</td><td>configure_channel 写入工具（保存→自动验证→失败指引；凭证掩码不回显）</td><td><span class="chip done">CLOSED</span></td><td class="t-ok">单测 5 条</td><td>ops-agent-tools.ts（写工具 12）；e5c3ada</td></tr>
+<tr><td class="k">T-W9-004</td><td>publish_article 写入工具（幂等防重+校验+账号闸门+登记→直投→推进→排期同步）</td><td><span class="chip done">CLOSED</span></td><td class="t-ok">单测 6 条</td><td>ops-agent-tools.ts + publish-flow 复用；e5c3ada</td></tr>
+<tr><td class="k">T-W9-005</td><td>Agent 编排串联（提示词自动生成，ops-agent.ts 零改动；全链连跑用例）</td><td><span class="chip done">CLOSED</span></td><td class="t-ok">集成 1 条</td><td>ops-agent.test 面回归；e5c3ada</td></tr>
+<tr><td class="k">T-W9-006</td><td>W9 收口：typecheck 双跑 + 全量回归 409 全绿 + 回填</td><td><span class="chip done">CLOSED</span></td><td class="t-ok">全量 409 绿</td><td>283b62d；<b>真机验证见 T-W9-007</b></td></tr>
+</table>
+<h3>W7 · 数据一致性/生命周期/备份恢复（ADR-0015~0019，2026-11-14 收口）</h3>
+<table>
+<tr><th style="width:86px">任务</th><th>内容</th><th style="width:70px">状态</th><th style="width:150px">测试状态</th><th>影响面 / 提交</th></tr>
+<tr><td class="k">T-07-001/002</td><td>盘点 + 设计出稿（9-数据一致性）+ 登记</td><td><span class="chip done">CLOSED</span></td><td class="t-ok">—（文档）</td><td>9-数据一致性.html；ab1e66a</td></tr>
+<tr><td class="k">T-07-003/004</td><td>备份核心服务（加密快照 daily/weekly/pre-migrate）+ 版本化迁移框架</td><td><span class="chip done">CLOSED</span></td><td class="t-ok">单测 4 条，真机过</td><td>client/services/{backup,migrations}；98ececc / 3608fe4（370 绿）</td></tr>
+<tr><td class="k">T-07-005/006</td><td>数据生命周期（保留期+清理确认卡）+ AI 管线分阶段（ADR-0016/0017）</td><td><span class="chip done">CLOSED</span></td><td class="t-ok">单测若干，全量绿</td><td>lifecycle + ai 管线；5114115 等</td></tr>
+<tr><td class="k">T-07-007/008</td><td>统一审计追踪（ops_audit 表）+ 恢复演练与影响确认（ADR-0018/0019）</td><td><span class="chip done">CLOSED</span></td><td class="t-ok">8+4 用例，真机过</td><td>审计 + restore 编排；52d5a90 / ca335ae（394 绿）</td></tr>
+<tr><td class="k">T-07-009</td><td>W7 收口：一致性集成 3 用例 + 全量回归 + 回填</td><td><span class="chip done">CLOSED</span></td><td class="t-ok">集成 3 条，397 绿</td><td>f4012c1</td></tr>
+</table>
+<h3>W6 · 巡航持久化与断点恢复（ADR-0011~0014，2026-11-14 收口）</h3>
+<table>
+<tr><th style="width:110px">任务</th><th>内容</th><th style="width:70px">状态</th><th style="width:150px">测试状态</th><th>影响面 / 提交</th></tr>
+<tr><td class="k">T-F4-001</td><td>设计出稿（8-巡航恢复）+ ADR-0011~0014 + 拆解</td><td><span class="chip done">CLOSED</span></td><td class="t-ok">—（文档）</td><td>8-巡航恢复.html</td></tr>
+<tr><td class="k">T-F4-002~005</td><td>检查点模型与埋点 / 断点续跑核对 / 错误分类重试 / 恢复决策卡与红线</td><td><span class="chip done">CLOSED</span></td><td class="t-ok">14 用例</td><td>b2b engine + recovery；4cfa5ca/1ab6f20/01ab3be/7a5ff34</td></tr>
+<tr><td class="k">T-F4-006</td><td>FR-F4 收口：崩溃矩阵全链路集成</td><td><span class="chip done">CLOSED</span></td><td class="t-ok">集成 2 条，358 绿</td><td>404f0c9</td></tr>
+</table>
+<h3>W5 · 注入防护（FR-E10，已全链路落地）与更早工作包</h3>
+<table>
+<tr><th style="width:110px">任务</th><th>内容</th><th style="width:70px">状态</th><th style="width:150px">测试状态</th><th>影响面 / 提交</th></tr>
+<tr><td class="k">FR-E10 六项</td><td>分层传递 / 输出白名单 / 写口断言 / 工具层校验 / 脱敏 / 注入样本集（7-注入防护，ADR-0009/0010）</td><td><span class="chip done">CLOSED</span></td><td class="t-ok">57 单测</td><td>untrusted/ai-output/maskPII；ec2d0c7/f917da8/de010b4/1149c25；<b>遗留 B2B/mining 接入→T-A7-004</b></td></tr>
+<tr><td class="k">W3 已完成部分</td><td>FR-A6 全六项（校验层/确认卡/幂等/审计）+ FR-A7.3 执行状态 + A7.5 上下文事实</td><td><span class="chip done">CLOSED</span></td><td class="t-ok">40+ 用例</td><td>ops-agent 域；<b>遗留 A7.1/7.2/7.4→T-A7-001~003</b></td></tr>
+<tr><td class="k">W4 已完成部分</td><td>质量六维模型 + 双轨评分（规则+AI）+ 人工复核链路（ADR-0005~0008 部分落地）</td><td><span class="chip done">CLOSED</span></td><td class="t-ok">复核用例</td><td>lead-quality.ts + reviewQuality；5d719ec/10c46ac/2c932ea/0f0beef；<b>遗留标签/去重/合并→T-W4-001、T-E9</b></td></tr>
+<tr><td class="k">W1/W2</td><td>看板下线 + 运营 Agent 对话闭环（M1/M3）+ 获客执行台基线</td><td><span class="chip done">CLOSED</span></td><td class="t-ok">基线用例</td><td>早期提交，git 追溯</td></tr>
+</table>
+
+<h2>影响面总览（当前待办任务的波及图）</h2>
+<table>
+<tr><th style="width:110px">改动域</th><th>受影响任务/模块</th><th>回归口径</th></tr>
+<tr><td class="k">Agent 编排（T-A7-001~003）</td><td>ops-agent.ts 主循环 + 12 写工具 preview/幂等 + ops-agent-chat UI</td><td>ops-agent-tools.test.ts（32）+ 全量回归 + L-1A 四件套约定</td></tr>
+<tr><td class="k">线索域（T-W4-001、T-E9-001~006）</td><td>leads 表迁移 + mining 入库 + B2B cruise 入库 + 线索 UI 列表/详情</td><td>迁移框架用例 + cruise-recovery（线索幂等）+ reviewHistory 用例</td></tr>
+<tr><td class="k">B2B 工具面（T-A7-004）</td><td>client/services/b2b/* 写操作面</td><td>prompt-injection + cruise-recovery-e2e + 全量</td></tr>
+<tr><td class="k">真机验证（T-W9-007）</td><td>无代码改动——验证不通过才产生修复任务</td><td>验证记录回填本板 + 2-清单 + 工作流 L-1</td></tr>
+</table>
+
+<footer><span>智客 DTC · docs/开发/开发看板.html · 任务拆解与执行追踪唯一事实源</span><span>v1.0 · 2026-11-15</span></footer>
+</div>
+</body>
+</html>

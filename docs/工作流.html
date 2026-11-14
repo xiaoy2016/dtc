@@ -158,7 +158,7 @@
     <div class="v4-head"><span class="n">ENTRY-1</span><h2>启动流程（断点续作：每次开发都从这里开始）</h2><span class="f">6 步</span></div>
     <div class="v4-body"><ul>
       <li><b>① 看断点</b>：本文「运行态 L-1 当前断点」区——上次 closed 到哪个原子任务、doing 中断在哪一步、下一步动作、复现环境。<b>不凭记忆，从断点继续</b></li>
-      <li><b>② 定位任务</b>：从 <a href="需求/2-清单.html">2-清单</a> 取当前 T 项，读清验收口径（PRD §11）；按原子三条件（一次提交可完成 / 一次门槛可验证 / 可独立回滚）拆成原子步 <code>T-NNN-sN</code> 并 <b>open</b> 登记</li>
+      <li><b>② 定位任务</b>：从 <a href="开发/开发看板.html"><b>开发看板</b></a>（docs/开发/，任务拆解与执行追踪唯一事实源——含待办队列/测试状态/影响面）取当前 T 项，读清验收口径（PRD §11）；按原子三条件（一次提交可完成 / 一次门槛可验证 / 可独立回滚）拆成原子步 <code>T-NNN-sN</code> 并 <b>open</b> 登记到看板</li>
       <li><b>③ 按规范开发</b>：架构 / 代码拆分 / IPC / 前端 / 文档五大规范都在本文 SPEC A~F 对照执行；架构变更先走原子架构步（ADR-NNN，先 ADR 后代码）</li>
       <li><b>④ 过程留痕</b>：缺陷（BUG-NNN）、卡点、决策随手记入本文运行态执行日志，不留口头记忆</li>
       <li><b>⑤ 验证</b>：硬门槛全绿（typecheck / npm test / dev 冒烟 / §11 对照），回归固化为 <code>test/</code> 用例</li>
@@ -171,8 +171,8 @@
         <tr><td class="k">② PRD 修订</td><td><a href="需求/3-PRD.html">3-PRD.html</a>（FR/NFR/§11 验收矩阵，口径唯一来源）</td></tr>
         <tr><td class="k">③ 开放问题决议</td><td>同上（PRD §9 决议清单，决议落档才开工）</td></tr>
         <tr><td class="k">④ 设计定稿</td><td><a href="需求/4-Agent设计.html">4-Agent设计</a> / <a href="需求/5-线索质量设计.html">5-线索质量设计</a> / <a href="需求/6-线索去重.html">6-线索去重</a> / <a href="需求/7-注入防护.html">7-注入防护</a> / <a href="需求/8-巡航恢复.html">8-巡航恢复</a> / <a href="需求/9-数据一致性.html">9-数据一致性</a>（先设计后开工，五件套 + T 拆解）</td></tr>
-        <tr><td class="k">⑤ 任务拆解</td><td><a href="需求/2-清单.html">2-清单</a>（T1…Tn）</td></tr>
-        <tr><td class="k">⑥ 开发实现</td><td>本文五大规范；过程与缺陷记入本文 <a href="#ops-log">运行态执行日志</a></td></tr>
+        <tr><td class="k">⑤ 任务拆解</td><td><a href="开发/开发看板.html"><b>开发看板</b></a>（docs/开发/，唯一任务拆解与执行追踪事实源：待办队列 + 测试状态 + 影响面）；<a href="需求/2-清单.html">2-清单</a> 保留需求验收勾选（结果层）</td></tr>
+        <tr><td class="k">⑥ 开发实现</td><td>本文五大规范；任务进出经 <a href="开发/开发看板.html">开发看板</a>（待办→开发中→CLOSED，同步更新测试状态与影响面）；过程与缺陷记入本文 <a href="#ops-log">运行态执行日志</a></td></tr>
         <tr><td class="k">⑦ 验证收口</td><td>本文硬门槛表；测试口径 <a href="测试/获客执行台.html">测试规划 3.0</a>；回归用例 <code>test/</code>（vitest）</td></tr>
         <tr><td class="k">⑧ 版本收口</td><td><a href="需求/2-清单.html">2-清单</a> 勾选 + 本文 <a href="#ops-log">运行态</a>过程补记</td></tr>
       </tbody></table>
@@ -551,6 +551,7 @@ type BrowserCtlResult&lt;T&gt; =
         <tr><td class="k">统一入口</td><td><code>docs/工作流.html</code>（固定名，不编序号：入口 + 规范 + 运行态四合一）；其他文档页脚回链指向它</td></tr>
         <tr><td class="k">需求</td><td><code>docs/需求/&lt;一位序号&gt;-&lt;短名&gt;.html</code>：<code>1-规划</code> / <code>2-清单</code> / <code>3-PRD</code> / <code>4-主题设计</code>（序号连续，短名 ≤6 字）；<b>版本号不进文件名</b>，写在文档头部，升版覆盖、git 历史追溯</td></tr>
         <tr><td class="k">设计 / 测试</td><td>设计文档入需求目录续序号（<code>4-主题设计.html</code>）；测试 <code>docs/测试/&lt;主题&gt;.html</code>（平铺，版本写在文档内部）；ADR 编号记入对应设计文档架构决策节</td></tr>
+        <tr><td class="k">开发任务</td><td><code>docs/开发/开发看板.html</code>（<b>任务拆解与执行追踪唯一事实源</b>：待办队列 / 测试状态（未测/单测/全量回归/真机）/ 影响面波及图；工作流 ENTRY-1 第②步按板取任务，新任务落板执行）</td></tr>
         <tr><td class="k">工作流</td><td><code>docs/工作流.html</code>（固定名：流程规范 + 运行态日志合一，全库唯一工作流文件，不随版本改名）</td></tr>
       </tbody></table>
     </div>
@@ -589,7 +590,7 @@ type BrowserCtlResult&lt;T&gt; =
         <tr><td class="k">最近 closed</td><td><b>W9 全工作包收口（T-W9-001~006 全 CLOSED）</b>——Agent 渠道写入工具 configure_channel + publish_article 落地（ADR-0020 复用既有 adapter 工厂，零主进程改动）；工具注册表 13 只读 + 12 写入；typecheck 双跑零错误 + 409 全绿（e5c3ada）</td></tr>
         <tr><td class="k">hold 挂起</td><td>T-E8-006 golden set 校准——等真机产出数据（≥100 条人工标注样本后评审固化权重，PRD 决议 #6）；用户拍板：暂缓。FR-E9 L5 相似度阈值校准并入同批样本。W8（NFR）用户拍板往后放</td></tr>
         <tr><td class="k">doing 中断</td><td>无</td></tr>
-        <tr><td class="k">下一步动作</td><td><b>真机验证 W9 核心发布链路</b>：应用启动 → Agent 对话「配置公众号账号（AppID/AppSecret）→ 发布某排期文章」走确认卡全链，确认草稿箱落稿与排期状态同步（需真实公众号凭证 + IP 白名单）。之后按优先级推进 W3 剩余（A7.1/7.2/7.4）/ W4 / W8（用户拍板 W8 往后放）</td></tr>
+        <tr><td class="k">下一步动作</td><td><b>按 <a href="开发/开发看板.html">开发看板</a> 执行</b>（待办队列 8 项）：优先 T-W9-007 真机验证 W9 全链（需真实公众号凭证 + IP 白名单）→ T-A7-001 意图规划 → T-A7-002 预览增强 → T-A7-003 部分成功 → T-A7-004 B2B/mining 校验接入 → 线索域（T-W4-001 → T-E9-001~006）。W8/HOLD 不动。之后按优先级推进 W3 剩余（A7.1/7.2/7.4）/ W4 / W8（用户拍板 W8 往后放）</td></tr>
         <tr><td class="k">复现环境</td><td>分支 <code>main</code> · <code>npm run dev</code>（vite:5199）· typecheck 双跑零错误（frontend + electron）· 409 用例全绿（vitest --config client/build/vitest.config.ts）</td></tr>
         <tr><td class="k">收工时间</td><td>2026-11-14</td></tr>
       </tbody></table>
