@@ -15,6 +15,7 @@ import fs from 'node:fs';
 import { app } from 'electron';
 import type { AiPageSummary, ChatMessage, LLMProviderId, PageDigest } from '../../shared/contract';
 import { BOUNDARY_RULE, untrustedBlock } from '../../shared/untrusted';
+import { validateAiOutput, type SummaryEntryOut, type ValidateStats } from '../../shared/ai-output';
 
 const uid = (prefix: string) =>
   `${prefix}_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
@@ -56,9 +57,7 @@ function sanitizeDigest(d: PageDigest): PageDigest {
   };
 }
 
-/* ---------- schema 校验（T-06-006/007/008） ---------- */
-
-const RELEVANCES = new Set(['relevant', 'partial', 'noise']);
+/* ---------- schema 校验（T-06-006/007/008，T-E10-003 起统一走 validateAiOutput 白名单） ---------- */
 
 /** 宽容 JSON 抽取（代码围栏/前后缀容忍） */
 export function extractJson(text: string): Record<string, unknown> | null {
@@ -69,38 +68,29 @@ export function extractJson(text: string): Record<string, unknown> | null {
   return null;
 }
 
-/** 校验并规整单条摘要；畸形输入返回 null（跳过该条不炸整体） */
-export function validateSummary(raw: unknown, digestId: string): AiPageSummary | null {
-  if (!raw || typeof raw !== 'object') return null;
-  const o = raw as Record<string, unknown>;
-  const str = (v: unknown, max: number) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
-  const saw = str(o.saw, 120);
-  const summary = str(o.summary ?? o.sum, 200);
-  const found = Array.isArray(o.found)
-    ? o.found.filter((x): x is string => typeof x === 'string' && x.trim() !== '').map((x) => x.slice(0, 120)).slice(0, 10)
-    : [];
-  const relevance = typeof o.relevance === 'string' && RELEVANCES.has(o.relevance)
-    ? (o.relevance as AiPageSummary['relevance'])
-    : null;
-  const relevanceScore = typeof o.relevanceScore === 'number' && o.relevanceScore >= 0 && o.relevanceScore <= 100
-    ? Math.round(o.relevanceScore)
-    : relevance === 'relevant' ? 80 : relevance === 'partial' ? 55 : 10;
-  const confidence = typeof o.confidence === 'number'
-    ? Math.min(1, Math.max(0, o.confidence))
-    : 0.6;
-  if (!saw && found.length === 0 && !summary) return null; // 三段全空 = 无效
+/** 校验后的条目 → AiPageSummary（补本地元数据：summaryId/promptVer/createdAt） */
+function toPageSummary(e: SummaryEntryOut, digestId: string): AiPageSummary {
   return {
     summaryId: uid('sm'),
     digestId,
-    saw,
-    found,
-    summary,
-    relevance: relevance ?? 'noise',
-    relevanceScore,
-    confidence,
+    saw: e.saw,
+    found: e.found,
+    summary: e.summary,
+    relevance: e.relevance,
+    relevanceScore: e.relevanceScore,
+    confidence: e.confidence,
     promptVer: PROMPT_VER,
     createdAt: new Date().toISOString(),
   };
+}
+
+/** 校验并规整单条摘要；畸形输入返回 null（跳过该条不炸整体）。
+ *  内部走统一白名单校验器 validateAiOutput（T-E10-003，ADR-0010），保留导出供单测直调；
+ *  digestId 由参数补齐（旧版语义）。 */
+export function validateSummary(raw: unknown, digestId: string): AiPageSummary | null {
+  const r = validateAiOutput('summary', { summaries: [{ ...(typeof raw === 'object' && raw ? raw : {}), digestId }] });
+  const e = r.value?.[0];
+  return e ? toPageSummary(e, digestId) : null;
 }
 
 /* ---------- prompt（T-06-002..005/027） ---------- */
@@ -263,6 +253,8 @@ export interface SummarizeResult {
   summary: AiPageSummary | null;
   reason?: ChatFailureReason | 'empty';
   usage: UsageMeta;
+  /** 输出白名单校验计数（T-E10-003 可观测） */
+  stats?: ValidateStats;
 }
 
 async function callSummaryLLM(
@@ -302,11 +294,12 @@ export async function summarizePage(cfg: AiSummaryConfig, digest: PageDigest): P
   byId.set(digest.digestId, digest);
   try {
     const { raw, usage } = await callSummaryLLM(cfg, [digest]);
-    const arr = Array.isArray(raw.summaries) ? raw.summaries : [];
-    const summary = validateSummary(arr[0], digest.digestId);
-    if (!summary) return { summary: null, reason: 'empty', usage };
+    const r = validateAiOutput('summary', raw);
+    const entry = r.value?.find((e) => e.digestId === digest.digestId) ?? r.value?.[0];
+    const summary = entry ? toPageSummary(entry, digest.digestId) : null;
+    if (!summary) return { summary: null, reason: 'empty', usage, stats: r.stats };
     cachePut(digest, summary);
-    return { summary, usage };
+    return { summary, usage, stats: r.stats };
   } catch (e) {
     return { summary: null, reason: classifyChatError(e), usage: emptyUsage };
   }
@@ -324,12 +317,13 @@ export async function summarizeBatch(
   let reason: ChatFailureReason | undefined;
   try {
     const { raw, usage } = await callSummaryLLM(cfg, trimmed);
-    const arr = Array.isArray(raw.summaries) ? raw.summaries : [];
+    const r = validateAiOutput('summary', raw);
+    const validated = [...(r.value ?? [])]; // 复制一份：shift 匹配兜底会修改数组
     for (const d of trimmed) {
-      const rawOne = arr.find((x) => (x as Record<string, unknown>)?.digestId === d.digestId) ?? arr.shift();
-      const summary = validateSummary(rawOne, d.digestId);
+      const entry = validated.find((e) => e.digestId === d.digestId) ?? validated.shift();
+      const summary = entry ? toPageSummary(entry, d.digestId) : null;
       if (summary) cachePut(d, summary);
-      results.push({ summary, reason: summary ? undefined : 'empty', usage });
+      results.push({ summary, reason: summary ? undefined : 'empty', usage, stats: r.stats });
     }
     return { results, degraded: false };
   } catch (e) {

@@ -8,6 +8,7 @@ import { classifyLogin, LOGIN_PROBE_SCRIPT, type LoginSiteRef, type LoginProbe }
 import { summarizePage, summarizeBatch, summarizeSessionOverview } from './ai-summarizer';
 import { chat } from '../llm';
 import { BOUNDARY_RULE, untrustedBlock } from '../../shared/untrusted';
+import { validateAiOutput, EMPTY_STATS, type LeadEntryOut, type ValidateStats } from '../../shared/ai-output';
 import { secureRead } from '../secure-store';
 import { SECURE_KEY } from '../../shared/secure-keys';
 import {
@@ -181,17 +182,6 @@ const GUEST_EXPAND_COMMENTS = `(() => {
 
 interface PageLink { label: string; href: string }
 
-interface AiLead {
-  company?: unknown;
-  evidence?: unknown;
-  region?: unknown;
-  url?: unknown;
-  /** 是否真实企业主体（个人昵称/自媒体人名 = false，终局整理时丢弃） */
-  isCompany?: unknown;
-  /** 模型自评置信度 0-1（低于 0.4 丢弃） */
-  confidence?: unknown;
-}
-
 /** 宽容的 JSON 抽取：容忍代码围栏/前后缀文本 */
 export function extractJsonObject(text: string): Record<string, unknown> | null {
   const cleaned = text.replace(/```json|```/g, '').trim();
@@ -256,17 +246,20 @@ export function buildLeadExtractPrompt(icp: B2bIcpRow, digest: string): ChatMess
 
 /**
  * AI 终局整理：ICP 相关摘要池 → 有用线索（结构化）。
- * 全程唯一的 AI 调用点；无 Key / 调用失败返回 null（调用方回落 DOM 选择器提取）。
+ * 全程唯一的 AI 调用点；无 Key / 调用失败 leads 返回 null（调用方回落 DOM 选择器提取）。
+ * 输出走统一白名单校验器（T-E10-003，ADR-0010）——替代原 `as AiLead[]` 裸断言：
+ * 未知字段丢弃、越界枚举钳制、缺公司名条目丢弃，计数随 stats 返回供可观测。
  */
 async function aiExtractLeads(
   aiCfg: { provider: B2bCruiseAiConfig['provider']; model: string; baseUrl?: string; apiKey: string },
   icp: B2bIcpRow,
   digest: string
-): Promise<AiLead[] | null> {
+): Promise<{ leads: LeadEntryOut[] | null; stats: ValidateStats }> {
   const messages = buildLeadExtractPrompt(icp, digest);
   const obj = await aiChatJson(aiCfg, messages);
-  if (!obj || !Array.isArray(obj.leads)) return null;
-  return obj.leads as AiLead[];
+  if (!obj) return { leads: null, stats: EMPTY_STATS };
+  const r = validateAiOutput('leads', obj);
+  return { leads: r.value, stats: r.stats };
 }
 
 /** 摘要池上限与送 AI 上限统一常量：避免"池能存 120 但只送前 50 进 AI"的不一致，
@@ -360,19 +353,18 @@ async function injectMouseTrace(wc: WebContents): Promise<boolean> {
 }
 
 /** AI 线索 → RawEntry（共享转换：过滤 isCompany=false / 低置信 < 0.4） */
-function aiLeadsToEntries(leads: AiLead[], fallbackUrl: string): RawEntry[] {
+function aiLeadsToEntries(leads: LeadEntryOut[], fallbackUrl: string): RawEntry[] {
   const entries: RawEntry[] = [];
   for (const l of leads) {
-    const company = typeof l.company === 'string' ? l.company.trim() : '';
+    // 白名单校验已保证类型；isCompany=false（个人昵称/自媒体人名）与低置信丢弃
+    const company = l.company.trim();
     if (!company) continue;
-    const isCompany = l.isCompany === true;
-    const confidence = typeof l.confidence === 'number' ? l.confidence : 0.8;
-    if (!isCompany || confidence < 0.4) continue;
+    if (!l.isCompany || l.confidence < 0.4) continue;
     entries.push({
-      title: typeof l.evidence === 'string' ? l.evidence.slice(0, 200) : company,
-      url: typeof l.url === 'string' && l.url.startsWith('http') ? l.url : fallbackUrl,
+      title: l.evidence.slice(0, 200) || company,
+      url: l.url.startsWith('http') ? l.url : fallbackUrl,
       company,
-      region: typeof l.region === 'string' ? l.region : '',
+      region: l.region,
     });
   }
   return entries;
@@ -523,7 +515,7 @@ export async function b2bCruiseHumanStep(
         .slice(0, AI_DIGEST_MAX)
         .map((s, i) => `${i + 1}. [${s.url.slice(0, 60)}] ${s.text}`)
         .join('\n');
-      const leads = await aiExtractLeads(aiCfg, icp, digest);
+      const { leads, stats } = await aiExtractLeads(aiCfg, icp, digest);
       if (leads && leads.length > 0) {
         const entries = aiLeadsToEntries(leads, url);
         const { rows } = buildCompanyRows(entries, src, icp, { scoreBoost: 2, relevance: 'relevant' });
@@ -534,7 +526,9 @@ export async function b2bCruiseHumanStep(
         }
         summary.logs.push(`AI 整理：本页摘要 ${pool.size} → 线索 ${entries.length} → 有效 ${rows.length}（评分+2）`);
       } else if (leads) {
-        summary.logs.push(`AI 整理：本页 ${pool.size} 条摘要中未发现有用线索`);
+        summary.logs.push(stats.unknownFields
+          ? `AI 整理：本页 ${pool.size} 条摘要中未发现有用线索（白名单丢弃未知字段 ${stats.unknownFields} 个）`
+          : `AI 整理：本页 ${pool.size} 条摘要中未发现有用线索`);
       } else {
         summary.logs.push('AI 整理失败（模型调用/解析），以选择器提取结果为准');
       }
@@ -843,7 +837,7 @@ export async function b2bCruise(
         .slice(0, AI_DIGEST_MAX)
         .map((s, i) => `${i + 1}. [${s.url.slice(0, 60)}] ${s.text}`)
         .join('\n');
-      const leads = await aiExtractLeads(aiCfg, icp, digest);
+      const { leads, stats } = await aiExtractLeads(aiCfg, icp, digest);
       if (leads && leads.length > 0) {
         const entries = aiLeadsToEntries(leads, url);
         const aiRows = ingest(entries, { scoreBoost: 2, relevance: 'relevant' });
@@ -853,7 +847,9 @@ export async function b2bCruise(
           message: `AI 整理产出 ${aiRows} 条有效线索（评分+2）`,
         });
       } else if (leads) {
-        summary.logs.push(`AI 整理：${snippetPool.size} 条摘要中未发现有用线索`);
+        summary.logs.push(stats.unknownFields
+          ? `AI 整理：${snippetPool.size} 条摘要中未发现有用线索（白名单丢弃未知字段 ${stats.unknownFields} 个）`
+          : `AI 整理：${snippetPool.size} 条摘要中未发现有用线索`);
         (summary.events ??= []).push({
           phase: 'ai', level: 'warn',
           message: '本批摘要未发现有用线索——可回 ① 检查 ICP 关键词是否过于宽泛',

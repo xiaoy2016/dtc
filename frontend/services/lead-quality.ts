@@ -14,6 +14,7 @@ import type {
 } from '../../client/shared/contract';
 import type { ChatMessage } from '../../client/shared/contract';
 import { BOUNDARY_RULE, untrustedBlock } from '../../client/shared/untrusted';
+import { validateAiOutput } from '../../client/shared/ai-output';
 import { chatText } from './llm';
 import { extractJson } from '@/lib/utils';
 
@@ -240,10 +241,6 @@ const AI_SYSTEM_PROMPT = `你是 B2B 线索质量评估员。依据给定的线�
 
 const trimText = (v: unknown, max: number) =>
   typeof v === 'string' ? v.trim().slice(0, max) : '';
-const cleanArr = (v: unknown, max = 8) =>
-  Array.isArray(v)
-    ? v.map((x) => trimText(x, 200)).filter(Boolean).slice(0, max)
-    : [];
 
 /** AI 评分 user content（T-E10-002）：线索候选（页面抽取产物）与页面摘要上下文
  *  均为不可信内容，分别以 untrustedBlock 包裹（ADR-0009）。导出供单测断言分层格式。 */
@@ -295,44 +292,26 @@ export async function aiEvaluateQuality(
     { role: 'user', content: buildAiUserContent(input) },
   ];
   const raw = await chatText(messages, { temperature: 0.2 });
-  let dto: { total?: unknown; dimensions?: unknown } | null = null;
+  let dto: unknown = null;
   try {
-    dto = extractJson<{ total?: unknown; dimensions?: unknown }>(raw);
+    dto = extractJson<unknown>(raw);
   } catch {
     return null; // 畸形输出整体丢弃，不做部分采信
   }
-  if (!dto || typeof dto !== 'object' || !Array.isArray(dto.dimensions)) return null;
+  // 统一白名单校验器（T-E10-003，ADR-0010）：未知维度丢弃、score 钳制、
+  // 缺失维度补默认（score 0 + 「AI 未评估此维度」）、整体畸形返回 null
+  const r = validateAiOutput('quality', dto);
+  if (!r.value) return null;
+  const dimensions: LeadQualityDimensionAssessment[] = r.value.dimensions.map((d) => ({
+    key: d.key,
+    score: d.score,
+    weight: config.weights[d.key],
+    signals: d.signals,
+    deductions: d.deductions,
+  }));
 
-  const KEYS: LeadQualityDimensionKey[] = [
-    'subject', 'relevance', 'signal', 'contact', 'freshness', 'evidence',
-  ];
-  const byKey = new Map<string, Record<string, unknown>>();
-  if (Array.isArray(dto.dimensions)) {
-    for (const d of dto.dimensions) {
-      if (d && typeof d === 'object' && typeof (d as Record<string, unknown>).key === 'string') {
-        byKey.set((d as Record<string, unknown>).key as string, d as Record<string, unknown>);
-      }
-    }
-  }
-
-  const dimensions: LeadQualityDimensionAssessment[] = KEYS.map((key) => {
-    const d = byKey.get(key);
-    const score = Number(d?.score);
-    return {
-      key,
-      score: Number.isFinite(score) ? clamp(score) : 0,
-      weight: config.weights[key],
-      signals: cleanArr(d?.signals),
-      deductions: d
-        ? cleanArr(d.deductions)
-        : ['AI 未评估此维度'],
-    };
-  });
-
-  const aiTotal = Number(dto.total);
-  const total = Number.isFinite(aiTotal)
-    ? clamp(aiTotal)
-    : clamp(dimensions.reduce((acc, d) => acc + d.score * d.weight, 0));
+  const total = r.value.total
+    ?? clamp(dimensions.reduce((acc, d) => acc + d.score * d.weight, 0));
 
   return {
     total,
