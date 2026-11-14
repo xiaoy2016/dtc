@@ -3,9 +3,25 @@
  * 覆盖：六维打分与扣分可解释、等权占位配置、ICP 相关性判定、联系方式三级判定、
  * 时效性分档与 unknown 不虚构、证据完整度门槛、占位版不虚构元数据。
  */
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
+import './helpers/mock-electron';
+
+const chatMock = vi.hoisted(() => ({
+  impl: null as null | ((req: unknown) => Promise<string>),
+  calls: [] as unknown[],
+}));
+vi.mock('../../frontend/services/llm', () => ({
+  chatText: (req: unknown) => {
+    chatMock.calls.push(req);
+    if (chatMock.impl) return chatMock.impl(req);
+    return Promise.resolve('{}');
+  },
+}));
+
 import {
   evaluateQuality,
+  aiEvaluateQuality,
+  AI_QUALITY_PROMPT_VERSION,
   DEFAULT_QUALITY_RULE_CONFIG,
   type LeadQualityRuleConfig,
 } from '../../frontend/services/lead-quality';
@@ -185,5 +201,81 @@ describe('总分与证据引用', () => {
     );
     expect(r.evidenceRefs).toEqual([]);
     expect(dim(r, 'evidence').deductions).toContain('缺来源 URL，证据链不完整');
+  });
+});
+
+describe('AI 评分双轨留痕（T-E8-004）', () => {
+  const aiOk = JSON.stringify({
+    total: 82,
+    dimensions: [
+      { key: 'subject', score: 80, signals: ['公司名与页面内容一致'], deductions: [] },
+      { key: 'relevance', score: 90, signals: ['瓷砖采购与 ICP 匹配'], deductions: [] },
+      { key: 'signal', score: 85, signals: ['明确采购需求'], deductions: [] },
+      { key: 'contact', score: 70, signals: ['电话格式有效'], deductions: [] },
+      { key: 'freshness', score: 90, signals: ['信息新鲜'], deductions: [] },
+      { key: 'evidence', score: 75, signals: ['带原文片段'], deductions: [] },
+    ],
+  });
+
+  it('正常输出：judgeSource=ai，ruleVersion 独立，六维齐全，total 采信', async () => {
+    chatMock.impl = () => Promise.resolve(aiOk);
+    const r = await aiEvaluateQuality({ candidate: baseCandidate }, DEFAULT_QUALITY_RULE_CONFIG, NOW);
+    expect(r).not.toBeNull();
+    expect(r!.judgeSource).toBe('ai');
+    expect(r!.ruleVersion).toBe(AI_QUALITY_PROMPT_VERSION);
+    expect(r!.total).toBe(82);
+    expect(r!.dimensions).toHaveLength(6);
+    expect(dim(r!, 'signal').signals).toContain('明确采购需求');
+    expect(r!.evidenceRefs).toEqual(['https://example.com/post/1']);
+    // 双轨不混写：ai 轨与 rule 轨版本号不同、来源不同
+    const ruleR = evaluateQuality({ candidate: baseCandidate }, DEFAULT_QUALITY_RULE_CONFIG, NOW);
+    expect(ruleR.judgeSource).not.toBe(r!.judgeSource);
+    expect(ruleR.ruleVersion).not.toBe(r!.ruleVersion);
+  });
+
+  it('畸形输出（非 JSON / 缺 dimensions）整体丢弃返回 null，不做部分采信', async () => {
+    chatMock.impl = () => Promise.resolve('抱歉，我无法评估这条线索。');
+    expect(await aiEvaluateQuality({ candidate: baseCandidate }, DEFAULT_QUALITY_RULE_CONFIG, NOW)).toBeNull();
+
+    chatMock.impl = () => Promise.resolve(JSON.stringify({ total: 80 }));
+    expect(await aiEvaluateQuality({ candidate: baseCandidate }, DEFAULT_QUALITY_RULE_CONFIG, NOW)).toBeNull();
+  });
+
+  it('AI 漏评某维度 → 该维 0 分并明示「AI 未评估此维度」', async () => {
+    const missing = JSON.stringify({
+      total: 60,
+      dimensions: [
+        { key: 'subject', score: 70, signals: [], deductions: [] },
+        { key: 'relevance', score: 70, signals: [], deductions: [] },
+        { key: 'signal', score: 70, signals: [], deductions: [] },
+        { key: 'contact', score: 70, signals: [], deductions: [] },
+        { key: 'evidence', score: 70, signals: [], deductions: [] },
+      ],
+    });
+    chatMock.impl = () => Promise.resolve(missing);
+    const r = await aiEvaluateQuality({ candidate: baseCandidate }, DEFAULT_QUALITY_RULE_CONFIG, NOW);
+    expect(dim(r!, 'freshness').score).toBe(0);
+    expect(dim(r!, 'freshness').deductions).toContain('AI 未评估此维度');
+  });
+
+  it('防御性限幅：score/total 越界钳制 0~100，数组条目截断', async () => {
+    const wild = JSON.stringify({
+      total: 150,
+      dimensions: [
+        { key: 'subject', score: 999, signals: Array.from({ length: 20 }, (_, i) => `s${i}`), deductions: 'not-an-array' },
+        { key: 'relevance', score: -5, signals: [], deductions: [] },
+        { key: 'signal', score: 50, signals: [], deductions: [] },
+        { key: 'contact', score: 50, signals: [], deductions: [] },
+        { key: 'freshness', score: 50, signals: [], deductions: [] },
+        { key: 'evidence', score: 50, signals: [], deductions: [] },
+      ],
+    });
+    chatMock.impl = () => Promise.resolve(wild);
+    const r = await aiEvaluateQuality({ candidate: baseCandidate }, DEFAULT_QUALITY_RULE_CONFIG, NOW);
+    expect(dim(r!, 'subject').score).toBe(100);
+    expect(dim(r!, 'relevance').score).toBe(0);
+    expect(r!.total).toBe(100);
+    expect(dim(r!, 'subject').signals).toHaveLength(8);
+    expect(dim(r!, 'subject').deductions).toEqual([]); // 非数组被丢弃，不虚构扣分
   });
 });

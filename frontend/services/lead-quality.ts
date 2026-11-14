@@ -12,6 +12,9 @@ import type {
   LeadQualityDimensionAssessment,
   LeadQualityDimensionKey,
 } from '../../client/shared/contract';
+import type { ChatMessage } from '../../client/shared/contract';
+import { chatText } from './llm';
+import { extractJson } from '@/lib/utils';
 
 /** 规则配置：权重走配置表，golden set 校准后升版固化 */
 export interface LeadQualityRuleConfig {
@@ -211,5 +214,123 @@ export function evaluateQuality(
     judgeSource: 'rule',
     assessedAt: now.toISOString(),
     evidenceRefs: c.url.trim() ? [c.url.trim()] : [],
+  };
+}
+
+/* --------------------------- AI 评分（双轨之 ai 轨） --------------------------- */
+
+/** AI 评分提示词版本号（FR-E8.1：与规则版本一样随评估留痕，golden set 校准后升版） */
+export const AI_QUALITY_PROMPT_VERSION = 'ai-quality-v0-uncalibrated';
+
+const AI_SYSTEM_PROMPT = `你是 B2B 线索质量评估员。依据给定的线索候选与页面上下文，从六个维度独立打分（0~100）并给出可解释的命中信号与扣分原因：
+
+- subject 主体可信度：存在可核验企业主体；仅名称且无法核验不得给高分
+- relevance 业务相关性：与给定 ICP 关键词/区域的匹配程度
+- signal 需求信号：采购/招标/扩产/招聘等可解释信号；仅提企业名不算
+- contact 联系方式可信度：文本出现（低）/格式有效（中）/已验证（高）
+- freshness 时效性：依据采集时间判断；无法判断给 50 并注明
+- evidence 证据完整度：缺原文片段或来源 URL 必须扣分
+
+输出要求（严格遵守）：
+- 只输出一个 JSON 对象，不要输出任何其他文字或代码块标记
+- 不编造证据与事实；无法判断就注明，不许虚构
+- 结构：{"total": 0-100 整数, "dimensions": [{"key": "…", "score": 0-100 整数, "signals": ["…"], "deductions": ["…"]}]}
+- dimensions 必须恰好覆盖六个 key 各一条：subject/relevance/signal/contact/freshness/evidence`;
+
+const trimText = (v: unknown, max: number) =>
+  typeof v === 'string' ? v.trim().slice(0, max) : '';
+const cleanArr = (v: unknown, max = 8) =>
+  Array.isArray(v)
+    ? v.map((x) => trimText(x, 200)).filter(Boolean).slice(0, max)
+    : [];
+
+function buildAiUserContent(
+  input: { candidate: LeadCandidate; observedAt?: string; context?: AiQualityContext }
+): string {
+  const c = input.candidate;
+  const lines = [
+    `公司名：${trimText(c.company, 120) || '（无）'}`,
+    `联系方式：${c.contacts.length ? c.contacts.map((x) => trimText(x, 80)).join('；') : '（无）'}`,
+    `地区：${trimText(c.region, 60) || '（无）'}`,
+    `信号词：${c.signals.length ? c.signals.map((x) => trimText(x, 60)).join('、') : '（无）'}`,
+    `证据原文：${trimText(c.evidence, 600) || '（无）'}`,
+    `来源 URL：${trimText(c.url, 300) || '（无）'}`,
+    `采集时间：${trimText(input.observedAt, 40) || '（无法判断）'}`,
+  ];
+  const ctx = input.context;
+  if (ctx) {
+    if (ctx.saw) lines.push(`页面摘要（看到什么）：${trimText(ctx.saw, 200)}`);
+    if (ctx.found?.length) lines.push(`页面发现：${ctx.found.slice(0, 6).map((x) => trimText(x, 120)).join('；')}`);
+    if (ctx.summary) lines.push(`页面小结：${trimText(ctx.summary, 300)}`);
+  }
+  return `请评估以下线索候选并按结构输出 JSON：\n${lines.join('\n')}`;
+}
+
+export interface AiQualityContext {
+  saw?: string;
+  found?: string[];
+  summary?: string;
+}
+
+/**
+ * AI 评分入口（双轨之 ai 轨）。与规则引擎分别留痕（judgeSource='ai'），不混写同字段。
+ * 输出限定结构（FR-E10 数据边界）：畸形输出整体丢弃返回 null，不做部分采信。
+ */
+export async function aiEvaluateQuality(
+  input: { candidate: LeadCandidate; observedAt?: string; context?: AiQualityContext },
+  config: LeadQualityRuleConfig = DEFAULT_QUALITY_RULE_CONFIG,
+  now: Date = new Date()
+): Promise<LeadQualityAssessment | null> {
+  const messages: ChatMessage[] = [
+    { role: 'system', content: AI_SYSTEM_PROMPT },
+    { role: 'user', content: buildAiUserContent(input) },
+  ];
+  const raw = await chatText(messages, { temperature: 0.2 });
+  let dto: { total?: unknown; dimensions?: unknown } | null = null;
+  try {
+    dto = extractJson<{ total?: unknown; dimensions?: unknown }>(raw);
+  } catch {
+    return null; // 畸形输出整体丢弃，不做部分采信
+  }
+  if (!dto || typeof dto !== 'object' || !Array.isArray(dto.dimensions)) return null;
+
+  const KEYS: LeadQualityDimensionKey[] = [
+    'subject', 'relevance', 'signal', 'contact', 'freshness', 'evidence',
+  ];
+  const byKey = new Map<string, Record<string, unknown>>();
+  if (Array.isArray(dto.dimensions)) {
+    for (const d of dto.dimensions) {
+      if (d && typeof d === 'object' && typeof (d as Record<string, unknown>).key === 'string') {
+        byKey.set((d as Record<string, unknown>).key as string, d as Record<string, unknown>);
+      }
+    }
+  }
+
+  const dimensions: LeadQualityDimensionAssessment[] = KEYS.map((key) => {
+    const d = byKey.get(key);
+    const score = Number(d?.score);
+    return {
+      key,
+      score: Number.isFinite(score) ? clamp(score) : 0,
+      weight: config.weights[key],
+      signals: cleanArr(d?.signals),
+      deductions: d
+        ? cleanArr(d.deductions)
+        : ['AI 未评估此维度'],
+    };
+  });
+
+  const aiTotal = Number(dto.total);
+  const total = Number.isFinite(aiTotal)
+    ? clamp(aiTotal)
+    : clamp(dimensions.reduce((acc, d) => acc + d.score * d.weight, 0));
+
+  return {
+    total,
+    dimensions,
+    ruleVersion: AI_QUALITY_PROMPT_VERSION,
+    judgeSource: 'ai',
+    assessedAt: now.toISOString(),
+    evidenceRefs: input.candidate.url.trim() ? [input.candidate.url.trim()] : [],
   };
 }
