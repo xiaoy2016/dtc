@@ -190,7 +190,7 @@
     <div class="card"><div class="inner"><ul>
       <li>PRD 以 HTML 单文件维护，命名 <code>02-产品需求文档-vX.Y.html</code>，修订直接改现行版并升版本号</li>
       <li>需求一律编号化：FR-A1…（功能）、NFR §10（非功能）、§11 统一验收矩阵（验收口径唯一来源）</li>
-      <li>旧版移入 <code>docs/归档/</code>，README 快速入口同步指向现行版</li>
+      <li>旧版 PRD 随升版直接被现行版取代，不落盘归档（git 历史追溯）；README 快速入口同步指向现行版</li>
       <li>写作纪律：能力边界、确认分级、错误码等通用约束只写一份（如 §8），其余文档引用</li>
     </ul></div></div>
   </div>
@@ -250,7 +250,7 @@
     <div class="card"><div class="inner"><ul>
       <li>勾选 01-工作清单 对应 T 项，附一句话完成摘要（日期 + 交付物 + 门槛结果）</li>
       <li>git 提交 message：<code>feat(模块): 主题（关联 FR 编号）</code>，正文列 T 项明细</li>
-      <li>若 PRD 升版：归档旧版、更新 README 快速入口与版本规划状态</li>
+      <li>若 PRD 升版：更新 README 快速入口与版本规划状态（历史版本由 git 历史追溯）</li>
       <li>提交后工作树保持干净；推送由用户确认时统一进行</li>
     </ul></div></div>
   </div>
@@ -438,7 +438,7 @@ type BrowserCtlResult&lt;T&gt; =
     <span class="rule"></span>
   </div>
   <p style="font-size:13.5px;color:var(--soft);margin:8px 0 4px;">
-    缺陷追踪：<code>docs/测试文档/&lt;模块&gt;/缺陷追踪表.md</code>（按模块分文件）；测试规划归档于 <code>docs/测试文档/</code>，与工作清单互链。Markdown 版与本文档同源同步：<a href="03-开发工作流.md" style="color:var(--red-deep);font-weight:700;">03-开发工作流.md</a>
+    缺陷不单独建表：修复类进 <b>01-工作清单</b> 任务备注，回归口径固化为 vitest 用例（<code>test/</code>）；测试规划维护于 <b>docs/测试文档</b>，只保留现行版，升版即删旧（git 历史追溯）。Markdown 版与本文档同源同步：<a href="03-开发工作流.md" style="color:var(--red-deep);font-weight:700;">03-开发工作流.md</a>
   </p>
 
   <footer>
