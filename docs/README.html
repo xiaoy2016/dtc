@@ -45,7 +45,7 @@
 <h2>启动流程（断点续作：每次开发都从这里开始）</h2>
 <ol>
 <li><strong>看断点</strong>：打开<a href="工作流.html#ops-log">工作流</a>「运行态 L-1 当前断点」区——上次 closed 到哪个原子任务、doing 中断在哪一步、下一步动作、复现环境。<strong>不凭记忆，从断点继续</strong></li>
-<li><strong>定位任务</strong>：从 <a href="需求文档/01-工作清单.html">01-工作清单</a> 取当前 T 项，读清验收口径（PRD §11）；按原子三条件（一次提交可完成 / 一次门槛可验证 / 可独立回滚）把 T 项拆成原子步 <code>T-NNN-sN</code> 并 <strong>open</strong> 登记</li>
+<li><strong>定位任务</strong>：从 <a href="需求/01-工作清单.html">01-工作清单</a> 取当前 T 项，读清验收口径（PRD §11）；按原子三条件（一次提交可完成 / 一次门槛可验证 / 可独立回滚）把 T 项拆成原子步 <code>T-NNN-sN</code> 并 <strong>open</strong> 登记</li>
 <li><strong>按规范开发</strong>：架构 / 代码拆分 / IPC / 前端 / 文档五大规范都在 <a href="工作流.html">03-开发工作流</a> 内对照执行；涉及架构变更先走原子架构步（ADR-NNN，先 ADR 后代码）</li>
 <li><strong>过程留痕</strong>：缺陷（BUG-NNN）、卡点、决策随手记入执行日志，不留口头记忆</li>
 <li><strong>验证</strong>：硬门槛全绿（typecheck / npm test / dev 冒烟 / §11 对照），回归固化为 <code>test/</code> 用例</li>
@@ -63,11 +63,11 @@
 <tbody>
 <tr>
 <td>① 需求收集</td>
-<td><a href="需求文档/00-版本规划.html">00-版本规划</a>（当期范围与里程碑）；背景盘点 <a href="需求文档/技术实现现状与需求文档.html">技术实现现状与需求文档</a></td>
+<td><a href="需求/00-背景与版本规划.html">00-背景与版本规划</a>（当期范围与里程碑）；第一部分 版本规划 / 第二部分 技术现状盘点</td>
 </tr>
 <tr>
 <td>② PRD 修订</td>
-<td><a href="需求文档/02-产品需求文档-v0.3.html">02-产品需求文档-v0.3.html</a>（FR/NFR/§11 验收矩阵，口径唯一来源）</td>
+<td><a href="需求/02-产品需求文档-v0.3.html">02-产品需求文档-v0.3.html</a>（FR/NFR/§11 验收矩阵，口径唯一来源）</td>
 </tr>
 <tr>
 <td>③ 开放问题决议</td>
@@ -75,11 +75,11 @@
 </tr>
 <tr>
 <td>④ 设计定稿</td>
-<td><a href="需求文档/design/">design/</a>（先设计后开工，五件套 + T 拆解）</td>
+<td><a href="需求/03-运营Agent设计.html">03-运营Agent设计</a>（先设计后开工，五件套 + T 拆解）</td>
 </tr>
 <tr>
 <td>⑤ 任务拆解</td>
-<td><a href="需求文档/01-工作清单.html">01-工作清单</a>（T1…Tn）</td>
+<td><a href="需求/01-工作清单.html">01-工作清单</a>（T1…Tn）</td>
 </tr>
 <tr>
 <td>⑥ 开发实现</td>
@@ -87,11 +87,11 @@
 </tr>
 <tr>
 <td>⑦ 验证收口</td>
-<td>硬门槛表（工作流文档内）；测试口径 <a href="测试文档/获客执行台/获客执行台测试规划3.0.html">测试规划 3.0</a>；回归用例 <code>test/</code>（vitest）</td>
+<td>硬门槛表（工作流文档内）；测试口径 <a href="测试/获客执行台测试规划3.0.html">测试规划 3.0</a>；回归用例 <code>test/</code>（vitest）</td>
 </tr>
 <tr>
 <td>⑧ 版本收口</td>
-<td><a href="需求文档/01-工作清单.html">01-工作清单</a> 勾选 + <a href="工作流.html#ops-log">开发追踪</a> 过程补记</td>
+<td><a href="需求/01-工作清单.html">01-工作清单</a> 勾选 + <a href="工作流.html#ops-log">开发追踪</a> 过程补记</td>
 </tr>
 </tbody>
 </table>
@@ -101,24 +101,29 @@
 <li>文件名「序号-中文名.html」，序号决定阅读顺序；每篇文档头部注明状态（草稿 / 评审中 / 已定稿）、负责人、最后更新日期</li>
 <li>通用约束与全局决策只写一份，其余文档引用，避免多处维护；命名细节见 03-工作流 <strong>SPEC F</strong></li>
 </ul>
-<h2>测试文档约定</h2>
+<h2>测试约定</h2>
 <ul>
-<li><strong>测试规划</strong>：<code>&lt;模块&gt;测试规划[N.N].html</code>，检查项矩阵（✅ 已修复 / ✔ 核查通过 / ⏳ 待真机验证）；升版即删旧，git 历史追溯。现行版：<a href="测试文档/获客执行台/获客执行台测试规划3.0.html">获客执行台测试规划 3.0</a></li>
+<li><strong>测试规划</strong>：<code>&lt;模块&gt;测试规划[N.N].html</code>，检查项矩阵（✅ 已修复 / ✔ 核查通过 / ⏳ 待真机验证）；升版即删旧，git 历史追溯。现行版：<a href="测试/获客执行台测试规划3.0.html">获客执行台测试规划 3.0</a></li>
 <li><strong>缺陷记录</strong>：<a href="工作流.html#ops-log">工作流执行日志</a>（BUG-NNN / LOG-NNN，追加式），回归固化为 vitest 用例</li>
 <li><strong>专项分析</strong>：<code>&lt;主题&gt;-深入分析.html</code>，仅当根因分析有长期参考价值时保留</li>
 <li>自动化测试代码随代码维护（<code>test/b2b/</code>、<code>test/ops/</code>），不进 docs</li>
 </ul>
 <h2>文档目录</h2>
 <pre><code>docs/
-├── README.html                        本页：全库唯一入口（启动入口）
+├── README.html                        本页：全库唯一入口
 ├── 工作流.html                        全库唯一工作流：流程规范（SPEC A~G）+ 运行态日志（断点/FLOW/原子任务/缺陷）
-├── 需求文档/                        工作流阶段①-⑤、⑧ 的产物：00 版本规划 / 01 工作清单 / 02 PRD / design/ / 技术现状
-└── 测试文档/                        工作流阶段⑦ 的产物：现行测试口径（无 README，约定见本页）
+├── 需求/                              工作流阶段①-⑤、⑧ 的产物（序号即阅读顺序）
+│   ├── 00-背景与版本规划.html         第一部分 版本规划 · 第二部分 技术现状盘点（已合并）
+│   ├── 01-工作清单.html               唯一打勾事实源
+│   ├── 02-产品需求文档-v0.3.html      现行 PRD（升版改名）
+│   └── 03-运营Agent设计.html          设计结论（NN-主题设计.html，序号顺延）
+└── 测试/                              工作流阶段⑦ 的产物（平铺）
+    └── 获客执行台测试规划3.0.html     现行测试口径
 </code></pre>
 <h2>三条铁律</h2>
 <ol>
 <li><strong>唯一启动入口</strong>：全库只暴露本页一个入口文件（docs/README.html），子目录不放 README；任何开发动作从本页进入，不允许跳过工作流直接开工</li>
-<li><strong>其他文档都是服务工作流的</strong>：00/01/02/design/测试文档/技术现状各挂一个阶段，谁也不在流程外单独维护第二份「事实」</li>
+<li><strong>其他文档都是服务工作流的</strong>：00/01/02/03/测试各挂一个阶段，谁也不在流程外单独维护第二份「事实」</li>
 <li><strong>过程可追溯</strong>：每条需求走完「需求 → 任务 → 设计 → 开发 → 验证 → 收口」六环（见 03 工作流「需求→交付全链路」），缺陷与关键决策当天记入工作流「运行态·执行日志」，提交前不留未记录项</li>
 </ol>
 <footer>智客 DTC · 文档系统 · 统一入口 <a href="README.html">docs/README.html</a></footer>

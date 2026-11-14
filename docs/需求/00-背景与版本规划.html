@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>智客 DTC · 技术实现现状与需求文档｜智客 DTC 文档</title>
+<title>智客 DTC · v0.3 版本规划｜智客 DTC 文档</title>
 <style>
   :root{--paper:#F7F8FA;--card:#FFFFFF;--ink:#14263D;--soft:#5C6978;--line:#D7DEE6;--red:#D67A2F;--red-deep:#B4631F;}
   *{margin:0;padding:0;box-sizing:border-box;}
@@ -36,12 +36,172 @@
 <body>
 <div class="page">
 <div class="topline"></div>
-<h1>智客 DTC · 技术实现现状与需求文档</h1>
+<h1>智客 DTC · 背景与版本规划（v0.3）</h1>
 
 <blockquote>
-<p>最后更新：2026-11-14 ｜ 依据：全仓代码分析（typecheck ✅ / 174 用例 ✅）+ v0.1 问题清单、B2B 复盘、mining 问题清单、v0.2 Agent 设计
-用途：技术实现盘点、困难识别、后续需求排序的唯一参考入口 ｜ 当期规划见 <a href="00-版本规划.html">00-版本规划.html</a>，进度见 <a href="01-工作清单.html">01-工作清单.html</a>，流程见 <a href="../工作流.html">../工作流.html</a></p>
+<p>状态：开放问题已决议（2026-11-14），待最终评审 ｜ 最后更新：2026-11-14 ｜ 需求基线：<a href="02-产品需求文档-v0.3.html">02-产品需求文档-v0.3.html</a></p>
+<p>本文两部分：第一部分 <strong>版本规划</strong>（定位 / 目标范围 / 里程碑）；第二部分 <strong>技术实现现状</strong>（模块盘点 / 难点风险，需求排序唯一参考）。当期任务见 <a href="01-工作清单.html">01-工作清单</a>，流程见 <a href="../工作流.html">工作流</a>。</p>
 </blockquote>
+<hr>
+<h2>第一部分 · 版本规划</h2>
+
+<h2>1. 版本定位</h2>
+<p>v0.3 在 v0.2 两条主线基础上，增加第三条主线（工程可靠性与验收），构成三条主线：</p>
+<ol>
+<li><strong>看板下线 + 运营 Agent 化</strong> —— 取消「运营看板」静态模块，运营面板改为 Agent 驱动（v0.2 延续，新增 FR-A6/A7 安全与任务规划要求）</li>
+<li><strong>B2B 线索获取闭环</strong> —— digest 落库 → 结构化提取 → 线索入库 → 证据溯源（v0.2 延续，新增 FR-E8/E9 质量治理、FR-E10 注入防护、FR-F4 断点恢复）</li>
+<li><strong>工程可靠性与验收</strong>（v0.3 新增）—— 工具 Schema 校验、幂等、任务恢复、可观测性、备份恢复与统一验收矩阵，升为 P0 开发门槛</li>
+</ol>
+<p>海外获客工作流（2A/2B）本期仍为 P1，只到方案定稿。</p>
+<p>详细任务拆解见 <a href="01-工作清单.html">01-工作清单.html</a>。</p>
+<h2>2. 背景与输入</h2>
+<ul>
+<li><a href="../测试/获客执行台测试规划3.0.html">获客执行台测试规划3.0</a> —— 获客执行台最新测试口径</li>
+<li>v0.2 运营 Agent 设计：<a href="03-运营Agent设计.html">03-运营Agent设计.html</a></li>
+<li>v0.1/v0.2 历史背景文档（b2b-research、模块问题清单等）已清理：有效结论已沉淀进 v0.3 PRD 与工作清单，原文由 git 历史追溯</li>
+</ul>
+<h2>3. 目标与范围</h2>
+<table>
+<thead>
+<tr>
+<th>目标</th>
+<th>说明</th>
+<th>优先级</th>
+<th>状态</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>下线运营看板</td>
+<td>移除 dashboard 模块（组件/服务/导航/默认页），清理所有入口</td>
+<td>P0</td>
+<td>✅ 已完成 2026-10-28</td>
+</tr>
+<tr>
+<td>线上运营整体 Agent 化</td>
+<td>Agent 面板接管默认落地页，含工具执行安全与幂等（FR-A6）、任务规划与部分成功（FR-A7）</td>
+<td>P0</td>
+<td>设计定稿，M3 基建完成（T4 起待开发）</td>
+</tr>
+<tr>
+<td>B2B 线索获取闭环</td>
+<td>digest 落库 → 提取 → 入库 → 证据溯源，含线索质量评价（FR-E8）、去重合并（FR-E9）、注入防护（FR-E10）、断点恢复（FR-F4）</td>
+<td>P0</td>
+<td>第一批 7 项已提交，余项待开发</td>
+</tr>
+<tr>
+<td>路径进度与回看</td>
+<td>路径事件、当前路径面板、会话树回看</td>
+<td>P0</td>
+<td>待开发</td>
+</tr>
+<tr>
+<td>工程增强与可靠性（R5）</td>
+<td>数据一致性（§8.6）、数据生命周期与备份恢复（§8.7）、可观测性</td>
+<td>P0</td>
+<td>待开工</td>
+</tr>
+<tr>
+<td>非功能需求与验收（R6）</td>
+<td>NFR 九项（§10）与统一验收矩阵（§11）落地</td>
+<td>P0</td>
+<td>待评审确认阈值</td>
+</tr>
+<tr>
+<td>海外客户获客工作流（2A）</td>
+<td>海外华人/外贸客户获客工作流方案</td>
+<td>P1</td>
+<td>待规划，本期不含开发</td>
+</tr>
+<tr>
+<td>国外获客工作流（2B）</td>
+<td>目标市场本地化获客工作流方案</td>
+<td>P1</td>
+<td>待规划，本期不含开发</td>
+</tr>
+</tbody>
+</table>
+<p><strong>范围外</strong>（明确不做）：</p>
+<ul>
+<li>多会话管理（单会话形态，任务记录与会话记录分离）</li>
+<li>免确认白名单（§8.1 后续增强，不在本期）</li>
+<li>流式输出（整体返回 + 状态动画）</li>
+<li>海外工作流开发（本期只到方案定稿）</li>
+</ul>
+<h2>4. 里程碑</h2>
+<table>
+<thead>
+<tr>
+<th>里程碑</th>
+<th>内容</th>
+<th>交付物</th>
+<th>状态</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>M1</td>
+<td>运营看板下线</td>
+<td>代码变更 + README 同步</td>
+<td>✅ 已完成 2026-10-28</td>
+</tr>
+<tr>
+<td>M2</td>
+<td>运营 Agent 设计定稿</td>
+<td><a href="03-运营Agent设计.html">03-运营Agent设计.html</a> + PRD v0.3 §4</td>
+<td>设计已出稿，v0.3 增补 A6/A7 待并入评审</td>
+</tr>
+<tr>
+<td>M3</td>
+<td>Agent 面板上线并接管默认页（含工具安全执行与任务规划）</td>
+<td>OpsAgentPanel + 对话闭环 + FR-A6/A7</td>
+<td>进行中（基建 T1-T3 已完成）</td>
+</tr>
+<tr>
+<td>M4</td>
+<td>B2B 线索闭环 + 质量治理 + 断点恢复</td>
+<td>FR-E1~E10 + FR-F4</td>
+<td>第一批 7 项已提交</td>
+</tr>
+<tr>
+<td>M5</td>
+<td>路径进度与回看</td>
+<td>FR-F1~F3</td>
+<td>未开始</td>
+</tr>
+<tr>
+<td>M6</td>
+<td>工程可靠性 + NFR + 验收矩阵收口</td>
+<td>§8.6/8.7 + §10/§11 落地</td>
+<td>未开始</td>
+</tr>
+<tr>
+<td>M7</td>
+<td>海外工作流方案定稿（2A/2B）</td>
+<td>plan/02A、02B 文档</td>
+<td>未开始</td>
+</tr>
+</tbody>
+</table>
+<h2>5. 风险与依赖</h2>
+<ul>
+<li><strong>开放问题已决议（2026-11-14）</strong>：11 项中 10 项已关闭（确认分级、单会话、无流式、进度条位置、golden set 流程、合并置信度流程、保留期限、备份 RPO/RTO、兼容矩阵、性能初始目标），唯一未关闭项 <strong>#5（2A/2B 客群/渠道/合规）绑定 M7 方案规划关闭</strong>，不阻塞 P0。详见 PRD §9</li>
+<li><strong>golden set 依赖真机样本</strong>：FR-E8 评分权重、FR-E9 合并置信度均要求先有人工标注样本，不得预设未经验证的权重</li>
+<li><strong>提示词注入测试</strong>：FR-E10 要求建立注入测试样本集，覆盖网页正文/评论/隐藏文本/编码文本</li>
+<li><strong>备份恢复演练</strong>：§8.7 要求至少一次可重复的恢复演练验收，备份成功不等于恢复能力已验证</li>
+</ul>
+<h2>6. 命名与流程约定</h2>
+<ul>
+<li>需求与设计结论放 <code>docs/需求/NN-中文名.html</code>，测试口径放 <code>docs/测试/</code>（历史 plan/adr 目录已清理，git 历史追溯）</li>
+<li>任务勾选事实源：<a href="01-工作清单.html">01-工作清单.html</a></li>
+</ul>
+
+</div>
+</body>
+</html>
+<hr>
+<h2>第二部分 · 技术实现现状</h2>
+
 <h2>一、系统概览</h2>
 <p>面向经销商的 DTC 客户运营管理平台，Electron 桌面应用（React 19 + Vite 6 + Zustand 5 + Tailwind 4 + better-sqlite3），约 4.1 万行 TS/TSX。</p>
 <pre><code>┌─ 渲染层 frontend/ ─────────────────────────────────────┐
@@ -161,7 +321,7 @@
 <td>4</td>
 <td>Agent 基建缺口</td>
 <td>无多轮会话、无指令循环——Agent 化需从零新建（store/ops-agent.ts + services/ops-agent.ts）</td>
-<td>设计已定稿（design/01）：JSON 指令协议、轮次上限 5、abort、会话持久化</td>
+<td>设计已定稿（03-运营Agent设计）：JSON 指令协议、轮次上限 5、abort、会话持久化</td>
 </tr>
 <tr>
 <td>5</td>
@@ -303,7 +463,11 @@
 </ol>
 <h2>六、一句话结论</h2>
 <p><strong>骨架全部立住、工程健康（typecheck/测试绿），当前真正的困难集中在两处：B2B「浏览了但没线索」的产量闭环（WP-16/17/18），和 Agent 化从 0 到 1 的对话闭环（M3 T4-T8）</strong>；前者是数据管线问题（方案已定，按清单推进），后者是新建基建（设计已定稿，4 个开放问题评审后即可开工）。</p>
-<footer>智客 DTC · 文档系统 · 统一入口 <a href="../README.html">docs/README.html</a></footer>
+
+</div>
+</body>
+</html>
+<footer>智客 DTC · 需求 00 · 统一入口 <a href="../README.html">docs/README.html</a></footer>
 </div>
 </body>
 </html>
