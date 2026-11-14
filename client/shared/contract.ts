@@ -1996,6 +1996,25 @@ export interface BridgeApi {
   /** 渲染层环境标识：true = 运行在 Electron 桌面端 */
   readonly isElectron: boolean;
   getAppInfo(): Promise<AppInfo>;
+  /** 数据生命周期（T-07-005，ADR-0016）：到期清点与确认后清理 */
+  readonly lifecycle: {
+    preview(): Promise<{
+      cutoffs: { raw: string; digest: string; session: string; audit: string };
+      counts: {
+        rawLogs: number; evidenceRows: number; evidenceFiles: number;
+        digests: number; sessions: number; checkpoints: number; audit: number;
+      };
+      totalRows: number; totalFiles: number;
+    }>;
+    purge(): Promise<{
+      counts: {
+        rawLogs: number; evidenceRows: number; evidenceFiles: number;
+        digests: number; sessions: number; checkpoints: number; audit: number;
+      };
+      deletedFiles: string[];
+      purgedAt: string;
+    }>;
+  };
   readonly store: StoreApi;
   readonly secure: SecureStoreApi;
   readonly notify: NotifyApi;

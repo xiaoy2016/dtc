@@ -96,7 +96,7 @@ import { setContainerHost, setEmbeddedBounds } from './services/publish/browser/
 import { registerBrowserControlIpc } from './services/browser-control';
 import * as b2bService from './services/b2b';
 import * as b2bV3 from './services/b2b-v3';
-import { purgeOldLogs as purgeOldBrowseLogs } from './services/browse-logger';
+import { lifecyclePreview, purgeExpired, type LifecyclePreview } from './services/db/lifecycle';
 import { setCruiseEventSender } from './services/b2b/cruise-engine';
 
 // ── 证书容错：仅放行已知平台域名，不全局放行 ──
@@ -171,6 +171,45 @@ function createWindow() {
   // 内嵌执行现场（挖掘/互动自动化）挂载到主窗口
   setContainerHost(() => mainWindow);
   return win;
+}
+
+/**
+ * 生命周期到期提示（T-07-005，ADR-0016）：启动后若有到期数据 → 原生对话框列明细，
+ * 用户确认「立即清理」才执行 purgeExpired；「暂不清理」跳过本轮，下次启动再提示。
+ */
+async function promptLifecyclePurge(win: BrowserWindow | null): Promise<void> {
+  try {
+    const preview: LifecyclePreview = lifecyclePreview();
+    if (preview.totalRows === 0 && preview.totalFiles === 0) return;
+
+    const c = preview.counts;
+    const lines = [
+      c.rawLogs ? `· 原始浏览日志 ${c.rawLogs} 条（>180 天）` : '',
+      c.digests ? `· Digest 派生摘要 ${c.digests} 条（>90 天，可重算）` : '',
+      c.sessions ? `· 浏览会话 ${c.sessions} 条 + 检查点 ${c.checkpoints} 条（>30 天）` : '',
+      c.evidenceRows ? `· 评论证据记录 ${c.evidenceRows} 条（>180 天）` : '',
+      c.evidenceFiles ? `· 证据/截图文件 ${c.evidenceFiles} 个（>180 天）` : '',
+      c.audit ? `· 审计日志 ${c.audit} 条（>180 天）` : '',
+    ].filter(Boolean);
+
+    const { response } = await dialog.showMessageBox(win!, {
+      type: 'question',
+      title: '数据生命周期清理',
+      message: `有 ${preview.totalRows} 条记录与 ${preview.totalFiles} 个文件已过保留期，是否立即清理？`,
+      detail:
+        (lines.length ? `${lines.join('\n')}\n\n` : '') +
+        '清理后 Digest 等派生数据可在原始数据保留期内重新生成；线索及业务证据引用不受影响。',
+      buttons: ['立即清理', '暂不清理'],
+      defaultId: 0,
+      cancelId: 1,
+    });
+    if (response === 0) {
+      const result = purgeExpired();
+      try { win?.webContents.send('lifecycle:purged', result); } catch { /* 主窗销毁中 */ }
+    }
+  } catch {
+    /* 提示/清理失败不阻塞启动，下轮再提示 */
+  }
 }
 
 app.whenReady().then(() => {
@@ -597,12 +636,11 @@ function registerIpc() {
     try { mainWindow?.webContents.send('b2b:cruise-event', ev); } catch { /* 主窗销毁中 */ }
   });
 
-  // V3 浏览日志留存清理（T-03-039）：启动时 + 每日一次（默认 30 天，设置项 WP-12 暴露）
-  const B2B_LOG_RETENTION_DAYS = 30;
-  try { purgeOldBrowseLogs(B2B_LOG_RETENTION_DAYS); } catch { /* 启动清理失败不阻塞 */ }
-  setInterval(() => {
-    try { purgeOldBrowseLogs(B2B_LOG_RETENTION_DAYS); } catch { /* 定时清理失败等下轮 */ }
-  }, 24 * 3600 * 1000).unref?.();
+  // 数据生命周期（T-07-005，ADR-0016）：到期清理前提示 → 用户确认后执行
+  // （取代旧「启动静默清理 30 天浏览日志」，保留期按决议：原始 180/派生 90/会话 30/审计 180）
+  ipcMain.handle('app:lifecyclePreview', guard(() => lifecyclePreview()));
+  ipcMain.handle('app:lifecyclePurge', guard(() => purgeExpired()));
+  void promptLifecyclePurge(mainWindow);
 
   // 备份调度（T-07-003，ADR-0019）：启动时检查每日/每周档位是否到期，失败不阻塞启动
   maybeRunScheduledBackups().catch(() => undefined);

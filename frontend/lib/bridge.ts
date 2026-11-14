@@ -55,6 +55,20 @@ const fallback: BridgeApi = {
     userDataPath: '-',
     isPackaged: false,
   }),
+  lifecycle: {
+    // 浏览器模式无本地库，恒为空清单
+    preview: async () => ({
+      cutoffs: { raw: '', digest: '', session: '', audit: '' },
+      counts: { rawLogs: 0, evidenceRows: 0, evidenceFiles: 0, digests: 0, sessions: 0, checkpoints: 0, audit: 0 },
+      totalRows: 0,
+      totalFiles: 0,
+    }),
+    purge: async () => ({
+      counts: { rawLogs: 0, evidenceRows: 0, evidenceFiles: 0, digests: 0, sessions: 0, checkpoints: 0, audit: 0 },
+      deletedFiles: [],
+      purgedAt: new Date().toISOString(),
+    }),
+  },
   store: webStore,
   secure: {
     get: async () => ({ configured: false, preview: '' }),

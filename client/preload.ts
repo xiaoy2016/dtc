@@ -4,6 +4,10 @@ import type { BridgeApi } from './shared/contract';
 const bridge: BridgeApi = {
   isElectron: true,
   getAppInfo: () => ipcRenderer.invoke('app:info'),
+  lifecycle: {
+    preview: () => ipcRenderer.invoke('app:lifecyclePreview'),
+    purge: () => ipcRenderer.invoke('app:lifecyclePurge'),
+  },
   notify: {
     push: (options) => ipcRenderer.invoke('notify:push', options),
   },
