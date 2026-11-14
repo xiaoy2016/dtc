@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>线索去重设计 · FR-E9</title>
+<style>
+:root{--paper:#F7F8FA;--card:#FFFFFF;--ink:#14263D;--soft:#5C6978;--rule:#D9DFE6;--red:#D67A2F;--red-deep:#B4631F;}
+*{margin:0;padding:0;box-sizing:border-box;}
+body{background:var(--paper);color:var(--ink);font:15px/1.75 -apple-system,"PingFang SC","Microsoft YaHei",sans-serif;padding:32px 16px;}
+.page{max-width:900px;margin:0 auto;background:var(--card);border:1px solid var(--rule);padding:36px 44px;}
+.topline{border-top:3px solid var(--ink);border-bottom:1px solid var(--ink);padding:6px 0;display:flex;justify-content:space-between;font-size:11px;letter-spacing:2px;color:var(--soft);}
+h1{text-align:center;font-size:30px;margin:20px 0 4px;letter-spacing:1px;}
+.kicker{text-align:center;font-size:12px;letter-spacing:4px;color:var(--red-deep);font-weight:700;}
+.dateline{text-align:center;font-size:11px;color:var(--soft);border-bottom:2px solid var(--ink);padding:10px 0 14px;margin-bottom:26px;}
+.chap{display:flex;align-items:center;gap:10px;margin:34px 0 14px;}
+.chap::before{content:"";width:12px;height:12px;background:var(--red);}
+.chap span{font-size:19px;font-weight:800;}
+.chap::after{content:"";flex:1;height:1px;background:var(--rule);}
+h3{font-size:15px;margin:16px 0 8px;color:var(--red-deep);}
+p{margin:8px 0;}
+table{width:100%;border-collapse:collapse;margin:10px 0;font-size:13px;}
+th{background:var(--ink);color:#fff;padding:7px 9px;text-align:left;font-weight:600;}
+td{border-bottom:1px solid var(--rule);padding:7px 9px;vertical-align:top;}
+td.k{background:#EEF1F4;font-weight:600;white-space:nowrap;}
+.note{background:#FFF7EC;border-left:4px solid var(--red);padding:10px 14px;font-size:13px;margin:12px 0;}
+code{background:#EEF1F4;padding:1px 5px;font-size:12.5px;font-family:"SF Mono",Menlo,monospace;}
+footer{border-top:2px solid var(--ink);margin-top:34px;padding-top:12px;font-size:11px;color:var(--soft);display:flex;justify-content:space-between;}
+@media print{body{padding:0;background:#fff;}.page{border:none;}}
+</style>
+</head>
+<body>
+<div class="page">
+<div class="topline"><span>智客 DTC · 需求 06</span><span>W4 · FR-E9</span></div>
+<h1>线索标准化、去重与合并设计</h1>
+<div class="kicker">标准化键 · 分级匹配 · 软合并可撤销</div>
+<div class="dateline">状态：设计稿待评审 ｜ 负责人：开发 ｜ 最后更新：2026-11-14 ｜ 需求口径：<a href="3-PRD.html">3-PRD §5.6</a>（FR-E9 / FR-E9.1 / FR-E9.2，决议 #7）</div>
+
+<div class="chap"><span>一 · 背景与边界</span></div>
+<p>多渠道线索（B2B 招投标/招聘/工商、社媒搜索、评论线索）会命中同一企业：同名异写、简称全称、联系方式复现。现状只有一级防线——B2B 线索池 <code>b2b_companies</code> 按 <code>dedupe_key</code>/<code>dedupe_norm</code> 去重（T-11-008）；但从线索池推入 CRM（<code>b2bPushToCrm/b2bPushOne</code>）、评论线索导入、以及 CRM 存量本身，<b>没有任何去重</b>：<code>leadBatchInsert</code> 仅 <code>INSERT OR IGNORE</code> 防同 id 重放，不防同一企业重复建档。</p>
+<p>本设计覆盖 <b>「入库前检测（FR-E9.1）」与「合并撤销（FR-E9.2）」</b>，落点在 CRM leads 层；线索池一级去重维持现状，评论线索导入口复用同一检测网关。<a href="3-PRD.html">断点恢复</a>属 FR-F4（W6），本设计只保证合并日志可回放。与 <a href="5-线索质量设计.html">FR-E8</a> 衔接：人工复核「标记重复」（markDuplicate）只改质量标签，<b>不执行合并</b>——合并必须走本设计的显式动作并留日志。</p>
+<div class="note"><b>硬约束（PRD 决议 #7）</b>：多信号一致才自动合并，中低置信进人工复核队列；自动合并只允许高置信规则命中；合并可追溯、可撤销。阈值由 golden set 校准——<b>与 T-E8-006 共用同一批标注样本</b>，校准前相似度阈值只占位，且占位期间自动合并仅限「精确键命中」（L1/L2/L3+L4 组合），相似度类（L5）一律进复核。</div>
+
+<div class="chap"><span>二 · 名称标准化（匹配前置层）</span></div>
+<p><code>normalizeCompanyName(raw): string</code> 纯函数，输出只作匹配键与索引，<b>不回写、不覆盖原始名称</b>（PRD 明文要求保留原文）：</p>
+<table>
+<tr><th>步骤</th><th>规则</th><th>示例</th></tr>
+<tr><td class="k">1 归一字符</td><td>全角→半角、去首尾及内部空格、去标点（（ ）· ， - 等）、转小写</td><td>「杭州·阿里巴巴（中国）」→<code>杭州阿里巴巴中国</code></td></tr>
+<tr><td class="k">2 剥企业后缀</td><td>按后缀表剥离：股份/集团/有限/责任/公司/（中国）/inc/llc/ltd/co 等迭代剥离至无匹配</td><td>「阿里巴巴集团股份有限公司」→<code>阿里巴巴</code></td></tr>
+<tr><td class="k">3 生成键</td><td>输出 <code>name_norm</code>；连同地区生成复合键 <code>name_norm|region_norm</code> 备用</td><td>—</td></tr>
+</table>
+<p>后缀表为配置常量并带版本号；剥离结果为空串视为无法标准化（回退原文小写兜底），不参与 L4/L5 匹配。联系方式另做轻标准化：手机号去 +86/空格横线、邮箱域名+本地名小写。</p>
+
+<div class="chap"><span>三 · 匹配依据分级与处置（核心流程）</span></div>
+<p>候选线索（入库前构造的检测输入）对存量 leads 逐级匹配，<b>命中即停止在最高级</b>；每级独立定义置信度与处置，组合信号按决议 #7 允许升级为自动合并：</p>
+<table>
+<tr><th>级别</th><th>匹配依据</th><th>处置</th><th>置信度</th></tr>
+<tr><td class="k">L1 信用代码</td><td>统一社会信用代码精确一致（字段入库时随候选保留）</td><td><b>自动合并</b></td><td>高</td></tr>
+<tr><td class="k">L2 域名</td><td>官网域名精确一致（url 取 host 归一，去 www）</td><td><b>自动合并</b></td><td>高</td></tr>
+<tr><td class="k">L3 联系方式</td><td>标准化后电话/邮箱精确一致</td><td>单独命中→复核；<b>与 L4 同时命中→自动合并</b></td><td>中高</td></tr>
+<tr><td class="k">L4 名称+地区</td><td>name_norm 一致 且 region_norm 一致（任一为空则不构成命中）</td><td>单独命中→复核；与 L3 组合→自动合并</td><td>中</td></tr>
+<tr><td class="k">L5 名称相似度</td><td>name_norm 编辑距离相似度 ≥ 阈值（占位 0.85，未校准）且地区一致</td><td><b>一律复核</b></td><td>低</td></tr>
+</table>
+<p>检测输出 <code>LeadDuplicateMatch</code>：<code>{ ruleLevel, matchedLeadId, confidence, basis }</code>——命中规则、候选实体、相似度全部落档（FR-E9.1 验收口径）。多候选同时命中时取置信度最高者，全部记入检测记录。中英文名/简称/品牌名与法人主体的对应关系记入 <code>matchBasis</code>（保留匹配依据和置信度），<b>不</b>仅凭名称相似认定为同一法人。</p>
+
+<div class="chap"><span>四 · 入库拦截（FR-E9.1）</span></div>
+<p><code>leadDedupGate(candidate): { action: 'insert' | 'queued' | 'auto-merged', match?: LeadDuplicateMatch }</code>——三条入库口统一走此网关，同事务内执行：</p>
+<table>
+<tr><td class="k">b2bPushToCrm / b2bPushOne</td><td>线索池推 CRM：命中→进队列，企业仍标记 Imported（不回流）；未命中→正常建档</td></tr>
+<tr><td class="k">评论线索导入</td><td>comment-leads → leadBatchInsert 前置检测；命中→进队列，导入指针暂挂</td></tr>
+<tr><td class="k">手动/Agent 新建线索</td><td>leadUpsert 前置检测；命中→提示并进队列，不静默创建第二条正式记录</td></tr>
+</table>
+<p>进队列 = 写 <code>lead_dupes</code> 表（候选快照 + 命中规则 + 匹配实体 + 置信度 + 状态 pending）。<b>自动合并路径同样写 lead_dupes（status=merged）</b>，保证自动动作也有日志可撤销——自动 ≠ 免追溯。</p>
+
+<div class="chap"><span>五 · 合并与撤销（FR-E9.2，ADR-0007 软合并）</span></div>
+<h3>合并规则</h3>
+<ul>
+<li>主记录选取：质量评分（FR-E8 total）高者优先，平分取创建更早者；评分缺失时取信息更全者（联系方式/域名非空计数）。</li>
+<li>字段策略：<b>只补空、不覆盖</b>——主记录已非空的字段不动；被并记录独有值写入主记录，同时在 <code>merge_log.fieldSources</code> 记 <code>{字段: 来源leadId}</code>（字段来源可追溯）。</li>
+<li>关系迁移：tickets/contracts 的 lead_id、comment_leads.imported_lead_id 指向迁移到主记录（复用 leadRemove 的事务级联清单，但不删除任何行）。</li>
+<li>被并记录：<b>保留行不物理删除</b>，置 <code>merged_into = 主记录id</code>、status 不变；列表查询默认过滤 merged_into 非空行；质量标签置 duplicate。</li>
+</ul>
+<h3>撤销</h3>
+<p><code>undoMerge(mergeId)</code> 单事务：按 merge_log 回放——迁走的关系指针指回原记录、fieldSources 补写的字段值还原为空/原值、merged_into 指针清除、lead_dupes 状态回 pending。合并前关系由日志完整描述，撤销后证据引用（digest/url/原文）从未变动，<b>不断链</b>。</p>
+<table>
+<tr><th>存储</th><th>关键列</th></tr>
+<tr><td class="k">lead_dupes</td><td>id, candidate(json 快照), matched_lead_id, rule_level, confidence, basis, status(pending/merged/dismissed), created_at, resolved_at</td></tr>
+<tr><td class="k">merge_log</td><td>id, master_id, slave_id, field_sources(json), relation_moves(json), dupes_id, op('merge'/'undo'), by, at, note</td></tr>
+<tr><td class="k">leads 加列</td><td><code>merged_into</code>（软合并指针）+ <code>identity</code>（json：credit_code/website_host/emails/phones_normalized，匹配键持久化，L1~L3 检测索引）</td></tr>
+</table>
+<p><b>实体关系边界</b>（PRD 明文）：母公司、子公司、分公司、同品牌不同主体默认独立实体，不做任何自动合并；关系字段（parent/brand_of）在 identity 扩展中预留，经规则确认后人工关联。L5 相似度命中天然覆盖「同品牌不同主体」场景，全走复核队列兜底。</p>
+
+<div class="chap"><span>六 · 架构决策</span></div>
+<table>
+<tr><td class="k">ADR-0007</td><td><b>软合并</b>（被并记录保留行 + merged_into 指针 + merge_log 回放撤销）；备选「物理删除+快照恢复」被否——恢复路径复杂、误并后无法低成本还原，且 PRD 要求来源记录始终保留</td></tr>
+<tr><td class="k">ADR-0008</td><td><b>分级处置表</b>：自动合并仅限精确键（L1/L2、L3+L4 多信号组合），相似度类一律复核；阈值占位并标未校准，golden set（T-E8-006 共用样本）校准后评审固化。备选「相似度达标即自动合并」违反决议 #7</td></tr>
+</table>
+
+<div class="chap"><span>七 · 任务拆解（原子段）</span></div>
+<table>
+<tr><th>T 项</th><th>内容</th><th>验收</th></tr>
+<tr><td class="k">T-E9-001</td><td>设计定稿（本文档）+ 工作流/清单登记</td><td>评审通过</td></tr>
+<tr><td class="k">T-E9-002</td><td>标准化引擎 normalizeCompanyName + 联系方式归一（纯函数 + 单测，后缀表带版本）</td><td>全半角/后缀/空串兜底用例覆盖</td></tr>
+<tr><td class="k">T-E9-003</td><td>数据模型：leads 加列（merged_into/identity）+ lead_dupes + merge_log 建表迁移</td><td>typecheck 零错误，迁移可回放</td></tr>
+<tr><td class="k">T-E9-004</td><td>匹配引擎 leadDedupCheck（L1~L5 分级 + LeadDuplicateMatch）+ 单测</td><td>分级命中/组合升级/多候选取高用例覆盖</td></tr>
+<tr><td class="k">T-E9-005</td><td>入库网关接线：三条入库口 + lead_dupes 落档 + IPC</td><td>重复候选不静默建档的集成用例</td></tr>
+<tr><td class="k">T-E9-006</td><td>合并与撤销：mergeLead/undoMerge 事务 + fieldSources + IPC + 复核队列 UI</td><td>合并/撤销后关系恢复与证据不断的用例</td></tr>
+<tr><td class="k">阈值校准</td><td>L5 相似度阈值与分级处置评审——并入 T-E8-006 golden set（HOLD 中，同批样本）</td><td>校准后升规则版本</td></tr>
+</table>
+
+<div class="note"><b>评审确认点</b>：① 主记录选取规则（评分优先 vs 创建更早优先）是否符合运营口径；② 自动合并是否需要「可关闭」总开关（首版建议默认开启但仅限精确键）；③ 候选同时命中多条存量线索时是否允许人工改判主记录。</div>
+
+<footer><span>智客 DTC · 需求 06 · FR-E9 线索去重设计</span><span>统一入口 <a href="../工作流.html">docs/工作流.html（唯一入口）</a></span></footer>
+</div>
+</body>
+</html>
