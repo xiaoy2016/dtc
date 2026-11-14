@@ -267,6 +267,8 @@ const fallback: BridgeApi = {
     reviewQuality: async () => {
       throw new Error('浏览器模式不支持线索质量复核，请使用桌面端');
     },
+    // 浏览器模式不支持去重复核队列（读 SQLite）
+    dupeList: async () => [],
   },
   commentLead: {
     list: async () => [],

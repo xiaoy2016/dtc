@@ -406,9 +406,9 @@ export interface B2bApi {
   /** 忽略线索 */
   companyIgnore(id: string): Promise<void>;
   /** ⑥ 整理入表：达到阈值的企业写入 CRM（leads）并生成跟进任务 */
-  pushToCrm(minScore: number): Promise<{ pushed: number }>;
+  pushToCrm(minScore: number): Promise<{ pushed: number; deduped: number }>;
   /** ⑥ 单条入表（精确推送指定企业，不受阈值影响） */
-  pushOne(id: string): Promise<{ pushed: number }>;
+  pushOne(id: string): Promise<{ pushed: number; deduped: number }>;
   /** 重置工作流：清空 ICP/网站池/浏览日志/线索池等全部工作流数据（用户决策 2026-09-28） */
   resetWorkflow(): Promise<{ cleared: string[] }>;
 }
@@ -971,12 +971,23 @@ export interface MergeLogEntry {
  * 线索管理（持久化在 SQLite）
  * 渲染层所有读写走 BridgeApi.lead，不直接操作 store
  */
+export interface LeadUpsertResult {
+  id: string;
+  /** FR-E9 网关：命中复核队列时 id 为空串且 queued=true（不静默创建第二条正式记录） */
+  queued?: boolean;
+  /** FR-E9 网关：命中精确键自动合并时 masterId 指向主记录 */
+  autoMerged?: boolean;
+  masterId?: string;
+  dupeId?: string;
+  match?: LeadDuplicateMatch;
+}
+
 export interface LeadApi {
   /** 查询列表，支持状态 / 来源 / 关键词过滤 */
   list(query?: LeadListQuery): Promise<LeadRecord[]>;
   get(id: string): Promise<LeadRecord | null>;
-  /** 新增单条（id 冲突时 UPDATE 基础字段） */
-  upsert(item: LeadInsertInput): Promise<{ id: string }>;
+  /** 新增单条（id 冲突时 UPDATE 基础字段；新档先过 FR-E9 去重网关，命中转队列/自动合并） */
+  upsert(item: LeadInsertInput): Promise<LeadUpsertResult>;
   /** 批量新增（INSERT OR IGNORE，不覆盖已存在） */
   batchInsert(items: LeadInsertInput[]): Promise<string[]>;
   update(id: string, patch: LeadPatchInput): Promise<void>;
@@ -996,6 +1007,8 @@ export interface LeadApi {
    * 不覆盖原则：原始证据与历史评估（latest/history）只读保留，复核仅新增记录。
    */
   reviewQuality(id: string, review: LeadQualityReviewInput): Promise<LeadRecord | null>;
+  /** FR-E9 检测队列读取（去重复核 UI 数据源） */
+  dupeList(query?: { status?: LeadDupeStatus }): Promise<LeadDupe[]>;
 }
 
 /* ------------------------------ 评论线索（获客专题 v0.4） ------------------------------ */
@@ -1010,7 +1023,7 @@ export type CommentLeadStage =
   | 'Discarded'; // 弃用
 
 /** 执行轨迹动作（execution_log 条目，主进程统一追加，渲染层只读） */
-export type ExecutionAction = 'collect' | 'analyze' | 'reply' | 'dm' | 'advance' | 'error' | 'pause';
+export type ExecutionAction = 'collect' | 'analyze' | 'reply' | 'dm' | 'advance' | 'error' | 'pause' | 'dedup';
 
 export interface ExecutionLogEntry {
   at: string;
@@ -1097,7 +1110,8 @@ export interface CommentLeadApi {
   /** 转线索后回写 leads.id 关联（imported_lead_id 真值在 comment_leads 侧） */
   linkLead(id: string, leadId: string): Promise<CommentLeadRecord>;
   /**
-   * 转线索原子链路（主进程同事务）：新建 leads → 推进 Imported → 回写 imported_lead_id。
+   * 转线索原子链路（主进程同事务）：FR-E9 去重网关 → 新建 leads（或自动合并）→ 推进
+   * Imported → 回写 imported_lead_id。命中复核队列时不建档、阶段不推进（dedup:queued 留档）。
    * 任一步失败整体回滚，不会留下「已 Imported 但未回写」的中间态。
    */
   importAsLead(

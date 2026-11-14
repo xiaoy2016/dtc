@@ -13,7 +13,8 @@ import type {
   FollowUpRecord,
   ExecutionLogEntry,
 } from '../../shared/contract';
-import { leadBatchInsert, type LeadInsert } from './leads';
+import { type LeadInsert } from './leads';
+import { leadDedupGate, candidateFromLeadInsert } from './lead-gate';
 
 /* ------------------------------ 评论线索（获客专题 v0.4） ------------------------------ */
 
@@ -313,8 +314,11 @@ export function commentLeadLinkLead(id: string, leadId: string): CommentLeadReco
 }
 
 /**
- * 转线索原子链路（同一事务）：新建 leads → 阶段推进 Imported → 回写 imported_lead_id。
- * 修复：原先渲染层三步分次调用，advance 成功后 linkLead 失败会留下「已 Imported 但未回写」的中间态。
+ * 转线索原子链路（同一事务）：FR-E9 去重网关 → 新建 leads（或自动合并）→ 阶段推进
+ * Imported → 回写 imported_lead_id。
+ * - 未命中：照旧建档推进
+ * - 命中复核队列：不建档、阶段不推进（导入指针暂挂），执行轨迹留档 dedup:queued
+ * - 自动合并（精确键）：推进 Imported 并挂到主记录 lead_id
  */
 export function commentLeadImportAtomic(
   commentLeadId: string,
@@ -323,9 +327,29 @@ export function commentLeadImportAtomic(
 ): CommentLeadRecord {
   const d = getDb();
   const run = d.transaction(() => {
-    leadBatchInsert([lead]);
+    const gate = leadDedupGate({ row: lead, candidate: candidateFromLeadInsert(lead) });
+    if (gate.action === 'queued') {
+      const current = commentLeadGet(commentLeadId);
+      if (!current) throw new Error(`评论线索 ${commentLeadId} 不存在`);
+      const logs: ExecutionLogEntry[] = [
+        ...current.executionLog,
+        {
+          at: new Date().toISOString(),
+          action: 'dedup' as const,
+          detail: 'dedup:queued',
+          result: `命中 ${gate.match?.ruleLevel ?? '?'} → lead ${gate.masterId ?? '?'}（dupe ${gate.dupeId ?? '?'}）`,
+        },
+      ];
+      d.prepare(
+        'UPDATE comment_leads SET execution_log = @log, updated_at = @updatedAt WHERE id = @id'
+      ).run({ log: JSON.stringify(logs), updatedAt: new Date().toISOString(), id: commentLeadId });
+      const updated = commentLeadGet(commentLeadId);
+      if (!updated) throw new Error(`评论线索 ${commentLeadId} 读取失败`);
+      return updated;
+    }
+    const targetLeadId = gate.action === 'auto-merged' ? gate.masterId! : gate.leadId!;
     commentLeadAdvance(commentLeadId, 'Imported', logEntry);
-    return commentLeadLinkLead(commentLeadId, lead.id);
+    return commentLeadLinkLead(commentLeadId, targetLeadId);
   });
   return run();
 }

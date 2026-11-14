@@ -40,6 +40,9 @@ import {
   leadUpdate,
   leadReviewQuality,
   leadRemove,
+  leadDupeList,
+  leadDedupGate,
+  candidateFromLeadInsert,
   leadClear,
   leadCount,
   leadConvertToContract,
@@ -391,12 +394,21 @@ function registerIpc() {
 
   ipcMain.handle('lead:list', (_e, query) => leadList(query ?? {}));
   ipcMain.handle('lead:get', (_e, id: string) => leadGet(id));
-  ipcMain.handle('lead:upsert', (_e, item) => ({
-    id: leadUpsert(item as Parameters<typeof leadUpsert>[0]),
-  }));
+  ipcMain.handle('lead:upsert', (_e, item) => {
+    const row = item as Parameters<typeof leadUpsert>[0];
+    // 已存在的 id = 更新路径，不走去重网关；新建先过 FR-E9 网关
+    if (leadGet(row.id)) return { id: leadUpsert(row) };
+    const gate = leadDedupGate({ row, candidate: candidateFromLeadInsert(row) });
+    if (gate.action === 'insert') return { id: gate.leadId! };
+    if (gate.action === 'queued') {
+      return { id: '', queued: true, dupeId: gate.dupeId, masterId: gate.masterId, match: gate.match };
+    }
+    return { id: gate.masterId!, autoMerged: true, masterId: gate.masterId, dupeId: gate.dupeId, match: gate.match };
+  });
   ipcMain.handle('lead:batchInsert', (_e, items) =>
     leadBatchInsert(items as Parameters<typeof leadBatchInsert>[0])
   );
+  ipcMain.handle('lead:dupeList', (_e, query) => leadDupeList(query ?? {}));
   ipcMain.handle('lead:update', (_e, id: string, patch) => leadUpdate(id, patch));
   ipcMain.handle('lead:reviewQuality', (_e, id: string, review) => leadReviewQuality(id, review));
   ipcMain.handle('lead:remove', (_e, id: string) => leadRemove(id));

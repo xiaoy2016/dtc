@@ -135,6 +135,7 @@ const bridge: BridgeApi = {
     batchInsert: (items) => ipcRenderer.invoke('lead:batchInsert', items),
     update: (id, patch) => ipcRenderer.invoke('lead:update', id, patch),
     reviewQuality: (id, review) => ipcRenderer.invoke('lead:reviewQuality', id, review),
+    dupeList: (query) => ipcRenderer.invoke('lead:dupeList', query),
     remove: (id) => ipcRenderer.invoke('lead:remove', id),
     clear: () => ipcRenderer.invoke('lead:clear'),
     count: () => ipcRenderer.invoke('lead:count'),

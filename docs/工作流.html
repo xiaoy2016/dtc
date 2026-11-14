@@ -582,11 +582,11 @@ type BrowserCtlResult&lt;T&gt; =
     <div class="v4-head"><span class="n">L-1</span><h2>当前断点（每次收工必写）</h2><span class="f">resume here</span></div>
     <div class="v4-body">
       <table><tbody>
-        <tr><td class="k">最近 closed</td><td>T-E9-004 匹配引擎（client/shared/lead-dedup.ts：leadDedupCheck L1~L5 分级 + L3+L4 多信号组合升级 + 处置表 + 身份键构建/存量兜底 + nameSimilarity，14 单测）</td></tr>
+        <tr><td class="k">最近 closed</td><td>T-E9-005 入库网关（db/lead-gate.ts：leadDedupGate 三分流 + mergeLeadPair 软合并事务；接线 b2bPushToCrm/b2bPushOne、commentLeadImportAtomic、lead:upsert；lead:dupeList IPC；8 集成用例）</td></tr>
         <tr><td class="k">hold 挂起</td><td>T-E8-006 golden set 校准——等真机产出数据（≥100 条人工标注样本后评审固化权重，PRD 决议 #6）；用户拍板：暂缓。FR-E9 相似度阈值校准并入同批样本</td></tr>
         <tr><td class="k">doing 中断</td><td>无</td></tr>
-        <tr><td class="k">下一步动作</td><td><b>T-E9-005 入库网关</b>：三条入库口接线 leadDedupGate + lead_dupes 落档 + IPC + 集成用例（设计见 <a href="需求/6-线索去重.html">6-线索去重</a>）。已落地：T-E9-001 设计（92b68b2）/ T-E9-002 标准化（1dce190）/ T-E9-003 数据模型（7e2c971）/ T-E9-004 匹配引擎。后续：T-E9-006 合并撤销 → FR-E10 注入防护 → FR-F4 断点恢复</td></tr>
-        <tr><td class="k">复现环境</td><td>分支 <code>main</code> · <code>npm run dev</code>（vite:5199）· typecheck 零错误 · 271 用例全绿</td></tr>
+        <tr><td class="k">下一步动作</td><td><b>T-E9-006 合并撤销与复核 UI</b>：undoMerge 按 merge_log 回放 + lead:merge/lead:undoMerge IPC + 去重复核队列 Drawer UI（设计见 <a href="需求/6-线索去重.html">6-线索去重</a>）。已落地：T-E9-001 设计（92b68b2）/ T-E9-002 标准化（1dce190）/ T-E9-003 数据模型（7e2c971）/ T-E9-004 匹配引擎（925c959）/ T-E9-005 入库网关。后续：FR-E10 注入防护 → FR-F4 断点恢复</td></tr>
+        <tr><td class="k">复现环境</td><td>分支 <code>main</code> · <code>npm run dev</code>（vite:5199）· typecheck 零错误 · 279 用例全绿</td></tr>
         <tr><td class="k">收工时间</td><td>2026-11-14</td></tr>
       </tbody></table>
     </div>
@@ -601,7 +601,8 @@ type BrowserCtlResult&lt;T&gt; =
     <div class="v4-body">
       <div class="note"><b>任务拆到原子粒度：一次提交可完成、一次门槛可验证、可独立回滚。</b>close 时回填六环链接（需求 FR / 设计 / 提交 / 用例），交付凭证以此表为准。追加式：写错不删行，追加更正行（LOG-NNN）。</div>
       <table><tbody>
-        <tr><td class="k">T-E9-004</td><td><span class="pass">CLOSED</span> 开发　匹配引擎 leadDedupCheck（L1 信用代码/L2 域名/L3 联系方式/L4 名称+地区/L5 相似度 0.85 占位；L3+L4 同记录组合升级高置信 = 决议 #7 多信号一致；处置表 auto-merge/review 按 ADR-0008；多候选取最高级全落档；mergedInto 过滤双保险）　·　需求：W4（FR-E9.1，决议 #7）　·　设计：<a href="需求/6-线索去重.html">6-线索去重</a>　·　验证：14 单测 / 271 用例全绿 / typecheck 零错误　·　2026-11-14</td></tr>
+        <tr><td class="k">T-E9-005</td><td><span class="pass">CLOSED</span> 开发　入库去重网关：leadDedupGate 三分流（insert/queued/auto-merged）+ mergeLeadPair 软合并事务（字段只补空 + fieldSources + 关系指针迁移 + 质量标签 duplicate）+ 三入库口接线（b2bPushToCrm/b2bPushOne 返回 deduped、commentLeadImportAtomic 命中暂挂 dedup:queued 留档、lead:upsert 更新路径不走去重）+ lead:dupeList IPC　·　需求：W4（FR-E9.1/E9.2）　·　设计：<a href="需求/6-线索去重.html">6-线索去重</a>（ADR-0007/0008）　·　验证：8 集成用例 / 279 用例全绿 / typecheck 零错误　·　2026-11-14</td></tr>
+        <tr><td class="k">T-E9-004</td><td><span class="pass">CLOSED</span> 开发　匹配引擎 leadDedupCheck（L1 信用代码/L2 域名/L3 联系方式/L4 名称+地区/L5 相似度 0.85 占位；L3+L4 同记录组合升级高置信 = 决议 #7 多信号一致；处置表 auto-merge/review 按 ADR-0008；多候选取最高级全落档；mergedInto 过滤双保险）　·　需求：W4（FR-E9.1，决议 #7）　·　设计：<a href="需求/6-线索去重.html">6-线索去重</a>　·　提交：925c959　·　验证：14 单测 / 271 用例全绿 / typecheck 零错误　·　2026-11-14</td></tr>
         <tr><td class="k">T-E9-003</td><td><span class="pass">CLOSED</span> 开发　数据模型：leads 加列（merged_into 软合并指针 / identity 身份键 JSON）+ lead_dupes（pending/merged/dismissed）+ merge_log（merge/undo 追加式，fieldSources/relationMoves 结构化）+ db/lead-dupes.ts CRUD + 合并行默认过滤　·　需求：W4（FR-E9/E9.1/E9.2）　·　设计：<a href="需求/6-线索去重.html">6-线索去重</a>（ADR-0007）　·　提交：7e2c971　·　验证：8 单测 / 257 用例全绿 / typecheck 零错误　·　2026-11-14</td></tr>
         <tr><td class="k">T-E9-002</td><td><span class="pass">CLOSED</span> 开发　标准化引擎 normalizeCompanyName（全半角/标点/后缀迭代剥离，剥空回退原文小写兜底）+ normalizePhone/Email/Contact/Region/extractHost + 后缀表带版本号 suffix-v0　·　需求：W4（FR-E9）　·　设计：<a href="需求/6-线索去重.html">6-线索去重</a>　·　提交：1dce190　·　验证：14 单测 / 249 用例全绿 / typecheck 零错误　·　2026-11-14</td></tr>
         <tr><td class="k">T-DOC-011</td><td><span class="pass">CLOSED</span> 设计　FR-E9 线索去重设计出稿（名称标准化键不覆盖原文 / L1~L5 分级匹配与处置表：精确键自动合并、多信号组合升级、相似度一律复核 / ADR-0007 软合并可撤销 + ADR-0008 分级处置 / T-E9-002~006 拆解，阈值校准并入 T-E8-006）　·　需求：W4（FR-E9/E9.1/E9.2，决议 #7）　·　产出：<a href="需求/6-线索去重.html">6-线索去重</a>　·　提交：92b68b2　·　2026-11-14</td></tr>
