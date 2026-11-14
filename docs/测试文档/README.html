@@ -1,0 +1,113 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>智客 DTC · 测试文档｜智客 DTC 文档</title>
+<style>
+  :root{--paper:#F7F8FA;--card:#FFFFFF;--ink:#14263D;--soft:#5C6978;--line:#D7DEE6;--red:#D67A2F;--red-deep:#B4631F;}
+  *{margin:0;padding:0;box-sizing:border-box;}
+  body{font-family:"PingFang SC","Microsoft YaHei",sans-serif;background:var(--paper);color:var(--ink);line-height:1.8;}
+  .page{max-width:920px;margin:0 auto;padding:32px 24px 64px;}
+  .topline{border-top:3px solid var(--ink);margin-bottom:4px;}
+  h1{font-size:26px;font-weight:900;border-bottom:2px solid var(--ink);padding:10px 0 12px;margin-bottom:6px;letter-spacing:1px;}
+  h2{font-size:19px;font-weight:900;margin:30px 0 10px;display:flex;align-items:center;gap:10px;}
+  h2::before{content:"";width:10px;height:10px;background:var(--red);flex-shrink:0;}
+  h3{font-size:15.5px;margin:20px 0 8px;color:var(--red-deep);}
+  p{margin:8px 0;font-size:14px;}
+  li{font-size:14px;margin:4px 0;}
+  table{width:100%;border-collapse:collapse;font-size:13.5px;background:var(--card);margin:12px 0;box-shadow:0 2px 10px rgba(20,38,61,.08);}
+  th{background:var(--ink);color:#fff;padding:8px 12px;text-align:left;font-size:13px;}
+  td{padding:8px 12px;border-top:1px solid var(--line);vertical-align:top;}
+  tr td:first-child{background:#F0F3F7;font-weight:700;white-space:nowrap;}
+  code{font-family:Menlo,Consolas,monospace;font-size:12px;background:#EEF1F5;padding:1px 6px;border-radius:3px;}
+  pre{background:#EEF1F5;border:1px solid var(--line);padding:14px 16px;overflow-x:auto;margin:12px 0;}
+  pre code{background:none;padding:0;}
+  blockquote{background:#FFF7EC;border:1px solid var(--red);border-left-width:4px;padding:12px 18px;margin:14px 0;font-size:13.5px;color:#8A4B12;}
+  blockquote p{margin:4px 0;color:inherit;}
+  a{color:var(--red-deep);text-decoration:none;font-weight:600;}
+  a:hover{text-decoration:underline;}
+  hr{border:none;border-top:1px solid var(--line);margin:24px 0;}
+  strong{color:var(--ink);}
+  footer{text-align:center;color:var(--soft);font-size:12px;margin-top:36px;border-top:2px solid var(--ink);padding-top:12px;}
+  @media print{body{background:#fff;}}
+</style>
+</head>
+<body>
+<div class="page">
+<div class="topline"></div>
+<h1>智客 DTC · 测试文档</h1>
+
+<blockquote>
+<p>现行测试口径根目录（工作流阶段⑦ 的支撑产物）。<strong>启动入口见 <a href="../README.html">docs/README.html</a></strong>；缺陷与开发过程记录见 <a href="../开发追踪.html">docs/开发追踪.html</a>；只保留<strong>现行版</strong>规划，历史版本由 git 历史追溯。自动化测试代码随代码维护（<code>test/b2b/</code>、<code>test/ops/</code>），不在本目录。</p>
+</blockquote>
+<h2>目录约定</h2>
+<pre><code>docs/测试文档/
+├── README.html                        本导航
+└── 获客执行台/
+    └── 获客执行台测试规划3.0.html     现行测试口径（B端六步流水线 + C端评论挖掘）
+</code></pre>
+<h2>文件类型约定</h2>
+<table>
+<thead>
+<tr>
+<th>类型</th>
+<th>命名</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>测试规划</td>
+<td><code>&lt;模块&gt;测试规划[N.N].html</code></td>
+<td>检查项矩阵，状态图例：✅ 已修复/已实现 ｜ ✔ 核查通过 ｜ ⏳ 待真机验证；升版时旧版直接删除，由 git 历史追溯</td>
+</tr>
+<tr>
+<td>缺陷记录</td>
+<td><a href="../开发追踪.html">docs/开发追踪.html</a></td>
+<td>缺陷（BUG-NNN）与开发过程（LOG-NNN）的唯一记录位置，追加式；回归口径固化为 vitest 用例（vitest）</td>
+</tr>
+<tr>
+<td>专项分析</td>
+<td><code>&lt;主题&gt;-深入分析.html</code></td>
+<td>仅当根因分析对后续开发有长期参考价值时保留，否则结论写进任务备注后删除</td>
+</tr>
+<tr>
+<td>测试代码</td>
+<td><code>test/&lt;模块&gt;/</code></td>
+<td>vitest 用例（node 环境 + window 桩），见 <a href="../../client/build/vitest.config.ts">client/build/vitest.config.ts</a></td>
+</tr>
+</tbody>
+</table>
+<h2>模块索引</h2>
+<table>
+<thead>
+<tr>
+<th>模块</th>
+<th>文档</th>
+<th>状态</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>获客执行台</td>
+<td><a href="获客执行台/获客执行台测试规划3.0.html">测试规划 3.0</a></td>
+<td>B 端六步流水线静态核查 ✅，真机项 ⏳</td>
+</tr>
+<tr>
+<td>其余模块</td>
+<td>以 <code>test/b2b/</code>、<code>test/ops/</code> 自动化用例为准（214 用例）</td>
+<td><code>npm test</code> 全绿即回归通过</td>
+</tr>
+</tbody>
+</table>
+<h2>与其他文档的关系</h2>
+<ul>
+<li>测试口径与硬门槛：<a href="../需求文档/03-开发工作流.html">03-开发工作流</a>（⑦ 验证收口）</li>
+<li>验收矩阵唯一来源：PRD v0.3 §11</li>
+<li>进度唯一打勾事实源：<a href="../需求文档/01-工作清单.html">01-工作清单</a></li>
+</ul>
+<footer>智客 DTC · 文档系统 · 统一入口 <a href="../README.html">docs/README.html</a></footer>
+</div>
+</body>
+</html>

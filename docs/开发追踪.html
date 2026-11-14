@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>智客 DTC · 开发追踪｜智客 DTC 文档</title>
+<style>
+  :root{--paper:#F7F8FA;--card:#FFFFFF;--ink:#14263D;--soft:#5C6978;--line:#D7DEE6;--red:#D67A2F;--red-deep:#B4631F;}
+  *{margin:0;padding:0;box-sizing:border-box;}
+  body{font-family:"PingFang SC","Microsoft YaHei",sans-serif;background:var(--paper);color:var(--ink);line-height:1.8;}
+  .page{max-width:920px;margin:0 auto;padding:32px 24px 64px;}
+  .topline{border-top:3px solid var(--ink);margin-bottom:4px;}
+  h1{font-size:26px;font-weight:900;border-bottom:2px solid var(--ink);padding:10px 0 12px;margin-bottom:6px;letter-spacing:1px;}
+  h2{font-size:19px;font-weight:900;margin:30px 0 10px;display:flex;align-items:center;gap:10px;}
+  h2::before{content:"";width:10px;height:10px;background:var(--red);flex-shrink:0;}
+  h3{font-size:15.5px;margin:20px 0 8px;color:var(--red-deep);}
+  p{margin:8px 0;font-size:14px;}
+  li{font-size:14px;margin:4px 0;}
+  table{width:100%;border-collapse:collapse;font-size:13.5px;background:var(--card);margin:12px 0;box-shadow:0 2px 10px rgba(20,38,61,.08);}
+  th{background:var(--ink);color:#fff;padding:8px 12px;text-align:left;font-size:13px;}
+  td{padding:8px 12px;border-top:1px solid var(--line);vertical-align:top;}
+  tr td:first-child{background:#F0F3F7;font-weight:700;white-space:nowrap;}
+  code{font-family:Menlo,Consolas,monospace;font-size:12px;background:#EEF1F5;padding:1px 6px;border-radius:3px;}
+  pre{background:#EEF1F5;border:1px solid var(--line);padding:14px 16px;overflow-x:auto;margin:12px 0;}
+  pre code{background:none;padding:0;}
+  blockquote{background:#FFF7EC;border:1px solid var(--red);border-left-width:4px;padding:12px 18px;margin:14px 0;font-size:13.5px;color:#8A4B12;}
+  blockquote p{margin:4px 0;color:inherit;}
+  a{color:var(--red-deep);text-decoration:none;font-weight:600;}
+  a:hover{text-decoration:underline;}
+  hr{border:none;border-top:1px solid var(--line);margin:24px 0;}
+  strong{color:var(--ink);}
+  footer{text-align:center;color:var(--soft);font-size:12px;margin-top:36px;border-top:2px solid var(--ink);padding-top:12px;}
+  @media print{body{background:#fff;}}
+</style>
+</head>
+<body>
+<div class="page">
+<div class="topline"></div>
+<h1>智客 DTC · 开发追踪</h1>
+
+<blockquote>
+<p>状态：现行 · 负责人：开发 · 最后更新：2026-11-14</p>
+<p>缺陷与开发过程的<strong>唯一记录位置</strong>（追加式，只增不删，关闭写状态不删行）。启动入口见 <a href="README.html">docs/README.html</a>。</p>
+</blockquote>
+<h2>使用规则</h2>
+<ul>
+<li><strong>何时记录</strong>：⑥ 开发中发现的缺陷/卡点（随手记）、⑦ 验证失败项（门槛未过时）、真机验证遗留项、关键决策（改口径/改方案）</li>
+<li><strong>编号规则</strong>：缺陷 <code>BUG-NNN</code>（三位顺延），决策/遗留 <code>LOG-NNN</code></li>
+<li><strong>状态</strong>：<code>开放</code> → <code>修复中</code> → <code>待回归</code> → <code>已关闭</code>（回归=对应 vitest 用例绿 + dev 冒烟）</li>
+<li><strong>关联</strong>：缺陷必须挂一个 T 项（01-工作清单）或 FR 编号；回归口径固化为 <code>test/</code> 用例后填用例路径</li>
+<li>历史记录不落盘归档，由 git 历史追溯</li>
+</ul>
+<h2>缺陷追踪表</h2>
+<table>
+<thead>
+<tr>
+<th>编号</th>
+<th>日期</th>
+<th>阶段/模块</th>
+<th>T 项/FR</th>
+<th>描述</th>
+<th>根因</th>
+<th>修复</th>
+<th>回归用例</th>
+<th>状态</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>（示例行，首个真实缺陷录入时删除）</td>
+<td>BUG-001</td>
+<td>2026-11-14</td>
+<td>⑥/T4-FR-A6</td>
+<td>xxx</td>
+<td>yyy</td>
+<td>zzz</td>
+<td>test/ops/xxx.test.ts</td>
+<td>已关闭</td>
+</tr>
+</tbody>
+</table>
+<h2>开发过程追踪</h2>
+<blockquote>
+<p>按时间倒序，一次提交/一个 T 项一行；与 01-工作清单勾选互为印证（清单=结果，本表=过程）。</p>
+</blockquote>
+<table>
+<thead>
+<tr>
+<th>日期</th>
+<th>T 项/提交</th>
+<th>内容摘要</th>
+<th>缺陷/决策</th>
+<th>状态</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>2026-11-14</td>
+<td>—</td>
+<td>文档体系重构：统一入口 + 开发追踪表建立</td>
+<td>LOG-001 追踪机制启用</td>
+<td>已关闭</td>
+</tr>
+</tbody>
+</table>
+<footer>智客 DTC · 文档系统 · 统一入口 <a href="README.html">docs/README.html</a></footer>
+</div>
+</body>
+</html>
