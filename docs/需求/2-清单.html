@@ -153,7 +153,7 @@
 <ul>
 <li>✅ T-07-001 前置盘点：迁移靠手工列探测无版本判定、迁移前无备份失败无处理；五类数据仅 browse logs 有清理，digest/会话/检查点/证据/审计均无保留期；无统一审计表（ops-agent 审计散在渲染层 JSON）；备份全缺（2026-11-14，结论入 9-数据一致性 §一）</li>
 <li>✅ T-07-002 设计出稿：ADR-0015 版本化迁移（migrations 注册表 + user_version + 迁移前备份 + fail-closed）/ ADR-0016 生命周期统一服务（五类策略表 + 到期提示确认后清理）/ ADR-0017 管线分阶段（复用 W6 检查点账本 + digest process_version + 单阶段重算）/ ADR-0018 统一审计（audit_log append-only + 主进程执行层落库 + maskPII）/ ADR-0019 备份恢复（db.backup + AES-256-GCM + 每日/每周/迁移前三档 + 恢复演练）+ T-07-003~009 拆解（2026-11-14）</li>
-<li>☐ T-07-003 备份核心服务（ADR-0019）：backup.ts（db.backup 封装 + AES-256-GCM 加密 + 每日/每周/迁移前档位调度与保留）</li>
+<li>✅ T-07-003 备份核心服务（ADR-0019）：backup.ts（db.backup WAL 安全快照 + AES-256-GCM 加密，密钥 32B 托管 secure-store）+ daily/weekly/pre-migrate 三档位（保留 7/4/3 份，文件名即幂等键同档同日覆盖）+ maybeRunScheduledBackups 调度（daily >24h 且有写变更按 mtime 判定、weekly >7 天）+ restoreBackupTo（auth tag 校验）+ main.ts 启动/每日调度点（2026-11-14，提交 98ececc；8 用例：加密非明文/恢复往返值一致/篡改与非法头拒绝/档位保留/pre-migrate 同日不覆盖/调度判定/清点列表；typecheck 零错误、全量 366 用例全绿）</li>
 <li>☐ T-07-004 版本化迁移框架（ADR-0015）：migrations.ts + user_version 判定 + 迁移前备份 + fail-closed 失败处理 + 存量迁移收编</li>
 <li>☐ T-07-005 数据生命周期（ADR-0016）：lifecycle.ts 五类策略表 + purgeExpired + 到期提示 IPC（确认后清理）+ 会话/检查点级联 + evidence 文件清理 + b2bBlogPurge 收编</li>
 <li>☐ T-07-006 AI 管线分阶段（ADR-0017）：digest process_version 列 + b2b:digestRecompute 单阶段重跑 + 派生可重算验证</li>
