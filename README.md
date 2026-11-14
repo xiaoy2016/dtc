@@ -41,8 +41,10 @@ frontend/
   lib/              桥接与工具函数
   types.ts          业务数据类型
 docs/
-  需求文档/         活跃文档（版本规划 / 工作清单 / PRD / 开发工作流与工程规范 / Agent 设计）
-  测试文档/         现行测试规划与索引
+  README.md         文档统一入口（启动入口：每次开发从工作流进入）
+  开发追踪.md       缺陷与开发过程记录（BUG/LOG 追加式）
+  需求文档/         工作流阶段产物（版本规划 / 工作清单 / PRD / 工作流与规范 / Agent 设计）
+  测试文档/         验证阶段产物（现行测试规划与索引）
 test/
   b2b/              B2B 获客 vitest 测试（npm test）
   ops/              运营模块 vitest 测试（npm test）
