@@ -1,0 +1,246 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title>卡片03 · 获客执行台</title>
+<style>
+  * { margin:0; padding:0; box-sizing:border-box; }
+  :root {
+    --navy:#16324f; --ink:#243b55; --ink2:#5a6b82; --ink3:#8b99ad;
+    --blue:#3b7cf6; --blue-d:#2563eb; --blue-soft:#eaf2fe;
+    --orange:#f5811f; --orange-d:#ef6c00; --orange-soft:#fef1e4;
+    --purple:#7c5cf5; --purple-d:#6d4ef0; --purple-soft:#f0ecfe;
+    --green:#12b981; --green-d:#0ea371; --green-soft:#e6f7f0;
+  }
+  body { font-family:"PingFang SC","Hiragino Sans GB","Microsoft YaHei",-apple-system,sans-serif; background:#dbe2ec; display:flex; justify-content:center; padding:24px 0; }
+  .card { width:1080px; height:1440px; background:linear-gradient(180deg,#eef2f9 0%,#e9eef7 100%);
+    position:relative; overflow:hidden; display:flex; flex-direction:column; padding:42px 46px 0;
+    box-shadow:0 20px 60px rgba(20,30,60,.18); }
+  .card::before { content:""; position:absolute; width:420px; height:420px; border-radius:50%;
+    background:radial-gradient(circle,rgba(59,124,246,.10),transparent 70%); top:-140px; right:-120px; }
+  .card::after { content:""; position:absolute; width:380px; height:380px; border-radius:50%;
+    background:radial-gradient(circle,rgba(124,92,245,.08),transparent 70%); bottom:60px; left:-140px; }
+
+  .brow { display:flex; justify-content:space-between; align-items:center; margin-bottom:18px; position:relative; z-index:2; }
+  .brow-brand { display:flex; align-items:center; gap:11px; }
+  .brow-logo { width:38px; height:38px; border-radius:11px; background:linear-gradient(135deg,#4b93ff,#2563eb);
+    display:flex; align-items:center; justify-content:center; font-size:21px; box-shadow:0 4px 12px rgba(37,99,235,.30); }
+  .brow-name { font-size:20px; font-weight:900; color:var(--navy); letter-spacing:1px; }
+  .brow-name i { font-style:normal; color:var(--blue); }
+  .brow-tag { margin-left:12px; font-size:13px; color:#fff; background:linear-gradient(90deg,#7ea6f8,#5b8df7);
+    padding:4px 14px; border-radius:999px; letter-spacing:2px; }
+  .brow-num { font-size:15px; color:var(--ink2); font-weight:700; }
+  .brow-num b { color:var(--blue); font-size:22px; }
+
+  .hero { text-align:center; margin-bottom:22px; position:relative; z-index:2; }
+  .hero-title { font-size:50px; font-weight:900; color:var(--navy); letter-spacing:2px; }
+  .hero-title em { font-style:normal; background:linear-gradient(90deg,#2f7bf6,#7c5cf5);
+    -webkit-background-clip:text; background-clip:text; -webkit-text-fill-color:transparent; }
+  .spark { font-size:30px; margin:0 14px; vertical-align:8px; }
+  .hero-sub { margin-top:11px; display:inline-flex; align-items:center; gap:14px; }
+  .hero-sub-t { font-size:19px; color:var(--ink2); font-weight:600; }
+  .hero-sub-t b { color:var(--ink); }
+  .hero-dots { width:52px; height:3px; border-radius:2px; background:linear-gradient(90deg,#4b93ff,#a78bfa); }
+
+  .band { background:#fff; border-radius:22px; box-shadow:0 8px 24px rgba(35,64,110,.07);
+    padding:21px 26px 19px; margin-bottom:13px; position:relative; z-index:2;
+    flex:1; display:flex; flex-direction:column; justify-content:center; }
+  .band > .pill { align-self:flex-start; flex:none; }
+  .pill { display:inline-flex; align-items:center; gap:10px; color:#fff; font-size:18.5px; font-weight:800;
+    letter-spacing:.5px; padding:8px 24px 8px 16px; border-radius:12px 999px 999px 12px; margin-bottom:14px; }
+  .pill-no { width:26px; height:26px; border-radius:8px; background:rgba(255,255,255,.28);
+    display:flex; align-items:center; justify-content:center; font-size:15px; font-weight:900; }
+  .pill-en { margin-left:6px; font-size:11.5px; font-weight:600; opacity:.85; letter-spacing:2px; }
+  .b1 .pill { background:linear-gradient(90deg,#3b7cf6,#6aa2ff); box-shadow:0 6px 14px rgba(59,124,246,.28); }
+  .b2 .pill { background:linear-gradient(90deg,#f5811f,#f9a94e); box-shadow:0 6px 14px rgba(245,129,31,.28); }
+  .b3 .pill { background:linear-gradient(90deg,#7c5cf5,#a78bfa); box-shadow:0 6px 14px rgba(124,92,245,.28); }
+  .b4 .pill { background:linear-gradient(90deg,#12b981,#3ecf9a); box-shadow:0 6px 14px rgba(18,185,129,.28); }
+
+  /* ===== 带1 平台覆盖 ===== */
+  .plats { display:flex; gap:9px; margin-bottom:11px; }
+  .plat { flex:1; display:flex; flex-direction:column; align-items:center; gap:5px; background:#f7fafe;
+    border:1.5px solid #e6eefb; border-radius:13px; padding:11px 2px 9px; }
+  .plat-ico { width:38px; height:38px; border-radius:11px; background:linear-gradient(135deg,#4b93ff,#2563eb);
+    display:flex; align-items:center; justify-content:center; font-size:19px; box-shadow:0 4px 10px rgba(37,99,235,.22); }
+  .plat-t { font-size:13.5px; font-weight:800; color:var(--ink); }
+  .plat-note { display:flex; gap:10px; }
+  .plat-note-item { flex:1; display:flex; align-items:center; gap:8px; background:#f6fcf9;
+    border:1.5px dashed #cdeee0; border-radius:11px; padding:7px 12px; font-size:12.5px; color:var(--ink2); }
+  .plat-note-item b { color:var(--green-d); }
+  .pnd { width:7px; height:7px; border-radius:50%; background:#2bbb8c; flex:none; }
+
+  /* ===== 带2 巡航链路 ===== */
+  .chain { display:flex; align-items:stretch; gap:4px; }
+  .chain-step { flex:1; background:linear-gradient(180deg,#fff7ee,#fdeedd); border:1.5px solid #f8e2c8;
+    border-radius:13px; padding:11px 3px 10px; text-align:center; position:relative; }
+  .chain-ico { width:37px; height:37px; margin:0 auto; border-radius:11px; background:linear-gradient(135deg,#f9a94e,#ef6c00);
+    display:flex; align-items:center; justify-content:center; font-size:18px; box-shadow:0 4px 10px rgba(239,108,0,.22); }
+  .chain-ico.ai { background:linear-gradient(135deg,#7c5cf5,#6d4ef0); box-shadow:0 4px 10px rgba(109,78,240,.25); }
+  .chain-t { margin-top:6px; font-size:13px; font-weight:800; color:var(--ink); line-height:1.35; }
+  .chain-no { position:absolute; top:-8px; left:50%; transform:translateX(-50%); font-size:10.5px; font-weight:800;
+    color:#fff; background:#f5a04a; padding:2px 9px; border-radius:999px; letter-spacing:.5px; }
+  .chain-arrow { align-self:center; flex:none; width:13px; text-align:center; color:#f0b070; font-size:14px; font-weight:900; }
+  .ai-dot { position:absolute; top:-9px; left:auto; right:7px; transform:none;
+    background:linear-gradient(90deg,#f5811f,#f9a94e); color:#fff; font-size:10.5px; font-weight:900;
+    padding:2px 10px; border-radius:999px; letter-spacing:1px; box-shadow:0 3px 8px rgba(245,129,31,.30); white-space:nowrap; }
+  .chain-note { margin-top:11px; display:flex; gap:9px; }
+  .chain-note-item { flex:1; display:flex; align-items:center; gap:8px; background:#fffaf4;
+    border:1.5px dashed #f3d9b8; border-radius:11px; padding:7px 12px; font-size:12.5px; color:var(--ink2); }
+  .chain-note-item b { color:var(--orange-d); }
+  .cnd { width:7px; height:7px; border-radius:50%; background:#f5a04a; flex:none; }
+
+  /* ===== 带3 阶段状态机 ===== */
+  .stage { display:flex; align-items:center; gap:7px; }
+  .st { flex:1; border-radius:12px; padding:11px 4px 10px; text-align:center; }
+  .st1 { background:#f2f6fc; border:1.5px solid #dbe6f5; }
+  .st2 { background:#eef4ff; border:1.5px solid #d5e5fc; }
+  .st3 { background:#eaf2ff; border:1.5px solid #ccdef9; }
+  .st4 { background:#e6f7f0; border:1.5px solid #c8ecdd; }
+  .st-t { font-size:14.5px; font-weight:900; color:var(--ink); }
+  .st-d { margin-top:3px; font-size:11px; color:var(--ink2); }
+  .st-arrow { flex:none; color:#b9c6da; font-size:14px; font-weight:900; }
+  .st-dead { flex:0 0 110px; background:#f4f6f9; border:1.5px dashed #d4dbe4; border-radius:12px; padding:11px 4px 10px; text-align:center; }
+
+  /* ===== 带4 L0/L1/L2 ===== */
+  .levels { display:flex; gap:13px; }
+  .lv { flex:1; border-radius:16px; padding:15px 17px 13px; position:relative; }
+  .lv0 { background:linear-gradient(180deg,#f4f6f9,#fbfcfd); border:1.5px solid #dfe5ec; }
+  .lv1 { background:linear-gradient(180deg,#eef4ff,#f7faff); border:1.5px solid #dbe8fc; }
+  .lv2 { background:linear-gradient(180deg,#eafaf4,#f6fdfa); border:1.5px solid #d2f0e3; }
+  .lv-head { display:flex; align-items:center; gap:10px; margin-bottom:8px; }
+  .lv-badge { width:42px; height:42px; border-radius:13px; display:flex; align-items:center; justify-content:center;
+    font-size:15px; font-weight:900; color:#fff; }
+  .lv0 .lv-badge { background:linear-gradient(135deg,#8b99ad,#5a6b82); }
+  .lv1 .lv-badge { background:linear-gradient(135deg,#4b93ff,#2563eb); box-shadow:0 4px 10px rgba(37,99,235,.25); }
+  .lv2 .lv-badge { background:linear-gradient(135deg,#34c08c,#0ea371); box-shadow:0 4px 10px rgba(14,163,113,.25); }
+  .lv-t { font-size:17.5px; font-weight:800; color:var(--ink); }
+  .lv-d { margin-top:2px; font-size:11.5px; color:var(--ink3); font-weight:600; }
+  .lv-line { font-size:13px; color:var(--ink2); line-height:1.65; }
+  .lv-line b { color:var(--ink); }
+
+  .footer { margin-top:auto; margin-bottom:32px; flex:none; position:relative; z-index:2;
+    background:linear-gradient(120deg,#1d3a63 0%,#2563eb 70%,#4b93ff 100%);
+    border-radius:20px; padding:21px 30px; display:flex; align-items:center; gap:24px;
+    box-shadow:0 12px 30px rgba(29,58,99,.32); }
+  .quote { font-size:19px; font-weight:800; color:#fff; line-height:1.6; letter-spacing:.5px; flex:1; }
+  .quote em { font-style:normal; color:#ffc98a; }
+  .quote-sub { font-size:12.5px; color:rgba(255,255,255,.72); margin-top:5px; letter-spacing:1px; font-weight:500; }
+  .f-chips { flex:none; display:flex; gap:9px; }
+  .f-chip { background:rgba(255,255,255,.14); border:1px solid rgba(255,255,255,.30); color:#fff;
+    font-size:12.5px; font-weight:700; padding:7px 13px; border-radius:999px; white-space:nowrap; }
+</style>
+</head>
+<body>
+<div class="card">
+
+  <div class="brow">
+    <div class="brow-brand">
+      <div class="brow-logo">🎯</div>
+      <div class="brow-name">小<i>Y</i>智客</div>
+      <div class="brow-tag">经销商 DTC 增长工作台</div>
+    </div>
+    <div class="brow-num"><b>03</b> / 10</div>
+  </div>
+
+  <div class="hero">
+    <div class="hero-title"><span class="spark">✨</span>你刷视频找客户，它替你<em>盯评论区</em><span class="spark">✨</span></div>
+    <div class="hero-sub">
+      <div class="hero-dots"></div>
+      <div class="hero-sub-t"><b>巡航 → 采集 → OCR → AI 分析 → 分级建联</b>，全流程留证据</div>
+      <div class="hero-dots"></div>
+    </div>
+  </div>
+
+  <!-- 带1 平台覆盖 -->
+  <div class="band b1">
+    <div class="pill"><span class="pill-no">1</span>平台覆盖 · 7 大平台采集器<span class="pill-en">COLLECTORS</span></div>
+    <div class="plats">
+      <div class="plat"><div class="plat-ico">🎵</div><div class="plat-t">抖音</div></div>
+      <div class="plat"><div class="plat-ico">🎬</div><div class="plat-t">快手</div></div>
+      <div class="plat"><div class="plat-ico">📕</div><div class="plat-t">小红书</div></div>
+      <div class="plat"><div class="plat-ico">📺</div><div class="plat-t">视频号</div></div>
+      <div class="plat"><div class="plat-ico">💬</div><div class="plat-t">公众号</div></div>
+      <div class="plat"><div class="plat-ico">🔵</div><div class="plat-t">知乎</div></div>
+      <div class="plat"><div class="plat-ico">🧵</div><div class="plat-t">贴吧</div></div>
+    </div>
+    <div class="plat-note">
+      <div class="plat-note-item"><span class="pnd"></span><b>自有模式</b>：盯自己账号的评论区，粉丝互动不漏接</div>
+      <div class="plat-note-item"><span class="pnd"></span><b>公域模式</b>：关键词搜索全平台，主动找陌生客户</div>
+    </div>
+  </div>
+
+  <!-- 带2 巡航链路 -->
+  <div class="band b2">
+    <div class="pill"><span class="pill-no">2</span>巡航盯盘六步链路<span class="pill-en">CRUISE PIPELINE</span></div>
+    <div class="chain">
+      <div class="chain-step"><div class="chain-no">01</div><div class="chain-ico">🛰️</div><div class="chain-t">启动巡航</div></div>
+      <div class="chain-arrow">➜</div>
+      <div class="chain-step"><div class="chain-no">02</div><div class="chain-ico">🕷️</div><div class="chain-t">采集评论<br>作者/互动数</div></div>
+      <div class="chain-arrow">➜</div>
+      <div class="chain-step"><div class="chain-no">03</div><div class="chain-ico">📸</div><div class="chain-t">截图队列<br>压缩入队</div></div>
+      <div class="chain-arrow">➜</div>
+      <div class="chain-step"><div class="ai-dot">AI</div><div class="chain-no">04</div><div class="chain-ico ai">🤖</div><div class="chain-t">OCR 盯盘<br>意向分析</div></div>
+      <div class="chain-arrow">➜</div>
+      <div class="chain-step"><div class="chain-no">05</div><div class="chain-ico">🗂️</div><div class="chain-t">评论线索池<br>New 待处理</div></div>
+      <div class="chain-arrow">➜</div>
+      <div class="chain-step"><div class="chain-no">06</div><div class="chain-ico">📨</div><div class="chain-t">建联执行<br>回复+私信</div></div>
+    </div>
+    <div class="chain-note">
+      <div class="chain-note-item"><span class="cnd"></span>验证码/登录墙 <b>自动暂停</b>，处理后恢复</div>
+      <div class="chain-note-item"><span class="cnd"></span>每条线索 <b>截图落盘</b> 为证，执行轨迹可回查</div>
+      <div class="chain-note-item"><span class="cnd"></span>阶段推进 <b>主进程守卫</b>，渲染层只读不可越权</div>
+    </div>
+  </div>
+
+  <!-- 带3 阶段状态机 -->
+  <div class="band b3" style="padding-bottom:17px">
+    <div class="pill"><span class="pill-no">3</span>线索阶段状态机 · 主进程统一推进<span class="pill-en">STAGE FLOW</span></div>
+    <div class="stage">
+      <div class="st st1"><div class="st-t">New</div><div class="st-d">待处理</div></div>
+      <div class="st-arrow">➜</div>
+      <div class="st st2"><div class="st-t">Replied</div><div class="st-d">已公屏回复</div></div>
+      <div class="st-arrow">➜</div>
+      <div class="st st3"><div class="st-t">Messaged</div><div class="st-d">已私信</div></div>
+      <div class="st-arrow">➜</div>
+      <div class="st st4" style="background:#e6f7f0;border:1.5px solid #c8ecdd"><div class="st-t">Contacted</div><div class="st-d">已建联·拿到联系方式</div></div>
+      <div class="st-arrow">➜</div>
+      <div class="st st4" style="background:#dcf5ea;border:1.5px solid #b5e5d2"><div class="st-t">Imported</div><div class="st-d">已转入 CRM 线索</div></div>
+      <div class="st-arrow">/</div>
+      <div class="st-dead"><div class="st-t" style="color:var(--ink3)">Discarded</div><div class="st-d">弃用</div></div>
+    </div>
+  </div>
+
+  <!-- 带4 分级自动化 -->
+  <div class="band b4">
+    <div class="pill"><span class="pill-no">4</span>L0 / L1 / L2 · 激进程度你自己定<span class="pill-en">AUTOMATION</span></div>
+    <div class="levels">
+      <div class="lv lv0">
+        <div class="lv-head"><div class="lv-badge">L0</div><div><div class="lv-t">只挖不联</div><div class="lv-d">纯观察模式</div></div></div>
+        <div class="lv-line">AI 只分析入库，<b>不自动发任何消息</b>，适合起步试探</div>
+      </div>
+      <div class="lv lv1">
+        <div class="lv-head"><div class="lv-badge">L1</div><div><div class="lv-t">人工确认</div><div class="lv-d">逐条把关</div></div></div>
+        <div class="lv-line">AI 起稿进<b>确认队列</b>，你看一条发一条，话术可改</div>
+      </div>
+      <div class="lv lv2">
+        <div class="lv-head"><div class="lv-badge">L2</div><div><div class="lv-t">守卫自动发</div><div class="lv-d">全自动建联</div></div></div>
+        <div class="lv-line">守卫通过后<b>自动发送</b>，快人一步抢占意向客户</div>
+      </div>
+    </div>
+  </div>
+
+  <div class="footer">
+    <div class="quote">
+      每条线索都有<em>截图为证、有轨迹可查</em>——获客不是玄学，是流水线
+      <div class="quote-sub">XIAOY ZHIKE DTC · 获客执行台</div>
+    </div>
+    <div class="f-chips">
+      <div class="f-chip">7 平台</div>
+      <div class="f-chip">L0/L1/L2</div>
+      <div class="f-chip">证据链</div>
+    </div>
+  </div>
+
+</div>
+</body>
+</html>

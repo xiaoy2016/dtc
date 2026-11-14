@@ -1,0 +1,220 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title>卡片09 · LTC转化×运营看板</title>
+<style>
+  * { margin:0; padding:0; box-sizing:border-box; }
+  :root {
+    --navy:#16324f; --ink:#243b55; --ink2:#5a6b82; --ink3:#8b99ad;
+    --blue:#3b7cf6; --blue-d:#2563eb; --blue-soft:#eaf2fe;
+    --orange:#f5811f; --orange-d:#ef6c00; --orange-soft:#fef1e4;
+    --purple:#7c5cf5; --purple-d:#6d4ef0; --purple-soft:#f0ecfe;
+    --green:#12b981; --green-d:#0ea371; --green-soft:#e6f7f0;
+  }
+  body { font-family:"PingFang SC","Hiragino Sans GB","Microsoft YaHei",-apple-system,sans-serif; background:#dbe2ec; display:flex; justify-content:center; padding:24px 0; }
+  .card { width:1080px; height:1440px; background:linear-gradient(180deg,#eef2f9 0%,#e9eef7 100%);
+    position:relative; overflow:hidden; display:flex; flex-direction:column; padding:42px 46px 0;
+    box-shadow:0 20px 60px rgba(20,30,60,.18); }
+  .card::before { content:""; position:absolute; width:420px; height:420px; border-radius:50%;
+    background:radial-gradient(circle,rgba(59,124,246,.10),transparent 70%); top:-140px; right:-120px; }
+  .card::after { content:""; position:absolute; width:380px; height:380px; border-radius:50%;
+    background:radial-gradient(circle,rgba(124,92,245,.08),transparent 70%); bottom:60px; left:-140px; }
+
+  .brow { display:flex; justify-content:space-between; align-items:center; margin-bottom:18px; position:relative; z-index:2; }
+  .brow-brand { display:flex; align-items:center; gap:11px; }
+  .brow-logo { width:38px; height:38px; border-radius:11px; background:linear-gradient(135deg,#4b93ff,#2563eb);
+    display:flex; align-items:center; justify-content:center; font-size:21px; box-shadow:0 4px 12px rgba(37,99,235,.30); }
+  .brow-name { font-size:20px; font-weight:900; color:var(--navy); letter-spacing:1px; }
+  .brow-name i { font-style:normal; color:var(--blue); }
+  .brow-tag { margin-left:12px; font-size:13px; color:#fff; background:linear-gradient(90deg,#7ea6f8,#5b8df7);
+    padding:4px 14px; border-radius:999px; letter-spacing:2px; }
+  .brow-num { font-size:15px; color:var(--ink2); font-weight:700; }
+  .brow-num b { color:var(--blue); font-size:22px; }
+
+  .hero { text-align:center; margin-bottom:26px; position:relative; z-index:2; }
+  .hero-title { font-size:50px; font-weight:900; color:var(--navy); letter-spacing:2px; }
+  .hero-title em { font-style:normal; background:linear-gradient(90deg,#f5811f,#12b981);
+    -webkit-background-clip:text; background-clip:text; -webkit-text-fill-color:transparent; }
+  .spark { font-size:30px; margin:0 14px; vertical-align:8px; }
+  .hero-sub { margin-top:11px; display:inline-flex; align-items:center; gap:14px; }
+  .hero-sub-t { font-size:19px; color:var(--ink2); font-weight:600; }
+  .hero-sub-t b { color:var(--ink); }
+  .hero-dots { width:52px; height:3px; border-radius:2px; background:linear-gradient(90deg,#4b93ff,#a78bfa); }
+
+  .band { background:#fff; border-radius:22px; box-shadow:0 8px 24px rgba(35,64,110,.07);
+    padding:21px 26px 19px; margin-bottom:13px; position:relative; z-index:2;
+    flex:1; display:flex; flex-direction:column; justify-content:center; }
+  .band > .pill { align-self:flex-start; flex:none; }
+  .pill { display:inline-flex; align-items:center; gap:10px; color:#fff; font-size:18.5px; font-weight:800;
+    letter-spacing:.5px; padding:8px 24px 8px 16px; border-radius:12px 999px 999px 12px; margin-bottom:14px; }
+  .pill-no { width:26px; height:26px; border-radius:8px; background:rgba(255,255,255,.28);
+    display:flex; align-items:center; justify-content:center; font-size:15px; font-weight:900; }
+  .pill-en { margin-left:6px; font-size:11.5px; font-weight:600; opacity:.85; letter-spacing:2px; }
+  .b1 .pill { background:linear-gradient(90deg,#f5811f,#f9a94e); box-shadow:0 6px 14px rgba(245,129,31,.28); }
+  .b2 .pill { background:linear-gradient(90deg,#3b7cf6,#6aa2ff); box-shadow:0 6px 14px rgba(59,124,246,.28); }
+  .b3 .pill { background:linear-gradient(90deg,#12b981,#3ecf9a); box-shadow:0 6px 14px rgba(18,185,129,.28); }
+
+  /* ===== 带1 合同管理 ===== */
+  .ct { display:flex; gap:13px; }
+  .ct-item { flex:1; display:flex; align-items:center; gap:13px; background:#fffaf4;
+    border:1.5px solid #f8e2c8; border-radius:16px; padding:18px 16px; }
+  .ct-ico { width:48px; height:48px; border-radius:14px; flex:none; display:flex; align-items:center; justify-content:center; font-size:23px;
+    background:linear-gradient(135deg,#f9a94e,#ef6c00); box-shadow:0 5px 12px rgba(239,108,0,.25); }
+  .ct-ico.c2 { background:linear-gradient(135deg,#4b93ff,#2563eb); box-shadow:0 5px 12px rgba(37,99,235,.25); }
+  .ct-ico.c3 { background:linear-gradient(135deg,#34c08c,#0ea371); box-shadow:0 5px 12px rgba(14,163,113,.25); }
+  .ct-ico.c4 { background:linear-gradient(135deg,#9b7bff,#6d4ef0); box-shadow:0 5px 12px rgba(109,78,240,.25); }
+  .ct-t { font-size:17px; font-weight:800; color:var(--ink); }
+  .ct-d { margin-top:4px; font-size:12.5px; color:var(--ink2); line-height:1.5; }
+  .ct-d b { color:var(--orange-d); }
+
+  /* ===== 带2 看板指标 ===== */
+  .dash { display:flex; gap:12px; }
+  .d-card { flex:1; border-radius:16px; padding:19px 14px 17px; text-align:center; }
+  .d1 { background:linear-gradient(180deg,#eef4ff,#f7faff); border:1.5px solid #dbe8fc; }
+  .d2 { background:linear-gradient(180deg,#f2eeff,#f9f7ff); border:1.5px solid #e4dcfc; }
+  .d3 { background:linear-gradient(180deg,#eafaf4,#f6fdfa); border:1.5px solid #d2f0e3; }
+  .d4 { background:linear-gradient(180deg,#fff7ee,#fffaf4); border:1.5px solid #f8e2c8; }
+  .d-ico { width:46px; height:46px; margin:0 auto; border-radius:13px; display:flex; align-items:center; justify-content:center; font-size:22px; }
+  .d1 .d-ico { background:linear-gradient(135deg,#4b93ff,#2563eb); box-shadow:0 4px 10px rgba(37,99,235,.22); }
+  .d2 .d-ico { background:linear-gradient(135deg,#9b7bff,#6d4ef0); box-shadow:0 4px 10px rgba(109,78,240,.22); }
+  .d3 .d-ico { background:linear-gradient(135deg,#34c08c,#0ea371); box-shadow:0 4px 10px rgba(14,163,113,.22); }
+  .d4 .d-ico { background:linear-gradient(135deg,#f9a94e,#ef6c00); box-shadow:0 4px 10px rgba(239,108,0,.22); }
+  .d-t { margin-top:9px; font-size:16px; font-weight:800; color:var(--ink); }
+  .d-line { margin-top:6px; text-align:left; display:flex; gap:7px; font-size:12.3px; color:var(--ink2); line-height:1.75; }
+  .d-line::before { content:"●"; font-size:7px; margin-top:6px; }
+  .d1 .d-line::before { color:#2563eb; } .d2 .d-line::before { color:#6d4ef0; }
+  .d3 .d-line::before { color:#0ea371; } .d4 .d-line::before { color:#ef6c00; }
+  .d-line b { color:var(--ink); }
+
+  /* ===== 带3 消息中心 ===== */
+  .msg { display:flex; gap:13px; align-items:stretch; }
+  .m-card { flex:1; border-radius:16px; padding:18px 17px 16px; }
+  .m1 { background:linear-gradient(180deg,#eafaf4,#f6fdfa); border:1.5px solid #d2f0e3; }
+  .m2 { background:linear-gradient(180deg,#f2eeff,#f9f7ff); border:1.5px solid #e4dcfc; }
+  .m-head { display:flex; align-items:center; gap:10px; margin-bottom:8px; }
+  .m-ico { width:40px; height:40px; border-radius:12px; display:flex; align-items:center; justify-content:center; font-size:19px; }
+  .m1 .m-ico { background:linear-gradient(135deg,#34c08c,#0ea371); }
+  .m2 .m-ico { background:linear-gradient(135deg,#9b7bff,#6d4ef0); }
+  .m-t { font-size:16.5px; font-weight:800; color:var(--ink); }
+  .m-d { font-size:13px; color:var(--ink2); line-height:1.8; }
+  .m-d b { color:var(--ink); }
+  .m-arrow { flex:none; align-self:center; color:#9db9e8; font-size:18px; font-weight:900; }
+
+  .footer { margin-top:auto; margin-bottom:32px; flex:none; position:relative; z-index:2;
+    background:linear-gradient(120deg,#1d3a63 0%,#2563eb 70%,#4b93ff 100%);
+    border-radius:20px; padding:21px 30px; display:flex; align-items:center; gap:24px;
+    box-shadow:0 12px 30px rgba(29,58,99,.32); }
+  .quote { font-size:19px; font-weight:800; color:#fff; line-height:1.6; letter-spacing:.5px; flex:1; }
+  .quote em { font-style:normal; color:#ffc98a; }
+  .quote-sub { font-size:12.5px; color:rgba(255,255,255,.72); margin-top:5px; letter-spacing:1px; font-weight:500; }
+  .f-chips { flex:none; display:flex; gap:9px; }
+  .f-chip { background:rgba(255,255,255,.14); border:1px solid rgba(255,255,255,.30); color:#fff;
+    font-size:12.5px; font-weight:700; padding:7px 13px; border-radius:999px; white-space:nowrap; }
+</style>
+</head>
+<body>
+<div class="card">
+
+  <div class="brow">
+    <div class="brow-brand">
+      <div class="brow-logo">🎯</div>
+      <div class="brow-name">小<i>Y</i>智客</div>
+      <div class="brow-tag">经销商 DTC 增长工作台</div>
+    </div>
+    <div class="brow-num"><b>09</b> / 10</div>
+  </div>
+
+  <div class="hero">
+    <div class="hero-title"><span class="spark">✨</span>签单不是终点，数据<em>回到看板</em><span class="spark">✨</span></div>
+    <div class="hero-sub">
+      <div class="hero-dots"></div>
+      <div class="hero-sub-t"><b>合同 → CDS 交付 → 指标回流</b> → 明天的决策</div>
+      <div class="hero-dots"></div>
+    </div>
+  </div>
+
+  <!-- 带1 合同管理 -->
+  <div class="band b1">
+    <div class="pill"><span class="pill-no">1</span>LTC 转化 · 合同全生命周期<span class="pill-en">CONTRACTS</span></div>
+    <div class="ct">
+      <div class="ct-item">
+        <div class="ct-ico">📝</div>
+        <div><div class="ct-t">合同管理</div><div class="ct-d">新建 / 编辑 / <b>状态推进</b><br>明细抽屉一目了然</div></div>
+      </div>
+      <div class="ct-item">
+        <div class="ct-ico c2">🔗</div>
+        <div><div class="ct-t">线索联动</div><div class="ct-d">Converted 终态闭环<br><b>线索到合同</b>一条线</div></div>
+      </div>
+      <div class="ct-item">
+        <div class="ct-ico c3">📦</div>
+        <div><div class="ct-t">CDS 交付编号</div><div class="ct-d">合同关联 <b>CDS 编号</b><br>交付履约可追溯</div></div>
+      </div>
+      <div class="ct-item">
+        <div class="ct-ico c4">🔖</div>
+        <div><div class="ct-t">台账视图</div><div class="ct-d">金额 / 状态 / 编号<br><b>列表检索</b>全支持</div></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 带2 运营看板 -->
+  <div class="band b2">
+    <div class="pill"><span class="pill-no">2</span>运营看板 · 实时聚合非静态报表<span class="pill-en">DASHBOARD</span></div>
+    <div class="dash">
+      <div class="d-card d1">
+        <div class="d-ico">📊</div>
+        <div class="d-t">KPI 概览</div>
+        <div class="d-line">线索 / 工单 / 合同<b>核心指标</b></div>
+        <div class="d-line">经营健康度一屏掌握</div>
+      </div>
+      <div class="d-card d2">
+        <div class="d-ico">🫗</div>
+        <div class="d-t">LTC 转化漏斗</div>
+        <div class="d-line">跟进 → 预约 → <b>转化</b>逐级</div>
+        <div class="d-line">哪一层在流失看得见</div>
+      </div>
+      <div class="d-card d3">
+        <div class="d-ico">📈</div>
+        <div class="d-t">线索趋势</div>
+        <div class="d-line">新增线索<b>时间曲线</b></div>
+        <div class="d-line">获客发动机劲不劲一目了然</div>
+      </div>
+      <div class="d-card d4">
+        <div class="d-ico">🍩</div>
+        <div class="d-t">渠道分布</div>
+        <div class="d-line">各平台<b>线索占比</b></div>
+        <div class="d-line">钱和精力该往哪投</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 带3 消息中心 -->
+  <div class="band b3" style="padding-bottom:16px">
+    <div class="msg">
+      <div class="m-card m1">
+        <div class="m-head"><div class="m-ico">🔔</div><div class="m-t">消息中心 · 今日待办</div></div>
+        <div class="m-d">运营工单「<b>今日待完成</b>」自动同步消息中心，打开就知道今天干什么</div>
+      </div>
+      <div class="m-arrow">➜</div>
+      <div class="m-card m2">
+        <div class="m-head"><div class="m-ico">🖥️</div><div class="m-t">系统级通知</div></div>
+        <div class="m-d">关键事项推送<b>系统通知</b>，不靠事后翻记录——事前提醒，事后留痕</div>
+      </div>
+    </div>
+  </div>
+
+  <div class="footer">
+    <div class="quote">
+      从第一条评论到一纸合同，<em>每个数字都能在看板上找到来路</em>
+      <div class="quote-sub">XIAOY ZHIKE DTC · LTC 转化 × 运营看板</div>
+    </div>
+    <div class="f-chips">
+      <div class="f-chip">合同台账</div>
+      <div class="f-chip">四大指标</div>
+      <div class="f-chip">今日待办</div>
+    </div>
+  </div>
+
+</div>
+</body>
+</html>

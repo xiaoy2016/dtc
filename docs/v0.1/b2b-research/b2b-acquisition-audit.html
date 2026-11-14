@@ -1,0 +1,782 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>B 端获客工作流代码审查报告</title>
+<style>
+  :root {
+    --bg: #0f1117;
+    --card: #1a1d28;
+    --card-hover: #20232f;
+    --border: #2d3142;
+    --text: #e6e8f0;
+    --text-dim: #8b90a5;
+    --accent: #5b8def;
+    --red: #f56565;
+    --orange: #ed8936;
+    --green: #48bb78;
+    --yellow: #ecc94b;
+    --code-bg: #14161e;
+  }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", "Microsoft YaHei", sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    line-height: 1.7;
+    padding: 0;
+  }
+  .container { max-width: 1100px; margin: 0 auto; padding: 40px 24px 80px; }
+  header {
+    text-align: center;
+    padding: 56px 24px 40px;
+    background: linear-gradient(135deg, #161922 0%, #1a1f2e 100%);
+    border-bottom: 1px solid var(--border);
+  }
+  header h1 { font-size: 28px; font-weight: 700; margin-bottom: 8px; }
+  header .subtitle { color: var(--text-dim); font-size: 15px; }
+  header .meta { margin-top: 16px; display: flex; justify-content: center; gap: 24px; flex-wrap: wrap; }
+  header .meta span { color: var(--text-dim); font-size: 13px; }
+  header .meta b { color: var(--accent); }
+  h2 {
+    font-size: 22px;
+    font-weight: 700;
+    margin: 48px 0 20px;
+    padding-bottom: 10px;
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  h2 .icon { font-size: 18px; }
+  h3 { font-size: 16px; font-weight: 600; margin: 28px 0 12px; color: var(--accent); }
+  p { margin-bottom: 10px; color: var(--text); }
+  .lead { color: var(--text-dim); font-size: 15px; }
+  /* Stats grid */
+  .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; margin: 28px 0; }
+  .stat {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 20px;
+    text-align: center;
+  }
+  .stat .num { font-size: 32px; font-weight: 700; }
+  .stat .label { font-size: 13px; color: var(--text-dim); margin-top: 4px; }
+  .stat.high .num { color: var(--red); }
+  .stat.mid .num { color: var(--orange); }
+  .stat.low .num { color: var(--yellow); }
+  .stat.theme .num { color: var(--accent); }
+  /* Problem cards */
+  .problem {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 20px 24px;
+    margin-bottom: 16px;
+    transition: background 0.2s;
+  }
+  .problem:hover { background: var(--card-hover); }
+  .problem-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; margin-bottom: 10px; flex-wrap: wrap; }
+  .problem-title { font-size: 15px; font-weight: 600; }
+  .badge {
+    font-size: 11px;
+    font-weight: 700;
+    padding: 3px 10px;
+    border-radius: 20px;
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+    white-space: nowrap;
+  }
+  .badge.high { background: rgba(245,101,101,0.15); color: var(--red); border: 1px solid rgba(245,101,101,0.3); }
+  .badge.mid { background: rgba(237,137,54,0.15); color: var(--orange); border: 1px solid rgba(237,137,54,0.3); }
+  .badge.low { background: rgba(236,201,75,0.15); color: var(--yellow); border: 1px solid rgba(236,201,75,0.3); }
+  .badge.theme { background: rgba(91,141,239,0.15); color: var(--accent); border: 1px solid rgba(91,141,239,0.3); }
+  .problem-body { font-size: 14px; color: var(--text-dim); }
+  .problem-body strong { color: var(--text); }
+  .file-ref {
+    display: inline-block;
+    background: var(--code-bg);
+    color: #c792ea;
+    font-family: "SF Mono", Menlo, Consolas, monospace;
+    font-size: 12px;
+    padding: 2px 8px;
+    border-radius: 4px;
+    margin: 2px 4px 2px 0;
+  }
+  .impact {
+    margin-top: 10px;
+    padding: 10px 14px;
+    background: rgba(245,101,101,0.06);
+    border-left: 3px solid var(--red);
+    border-radius: 4px;
+    font-size: 13px;
+  }
+  .impact.mid { background: rgba(237,137,54,0.06); border-left-color: var(--orange); }
+  .impact.low { background: rgba(236,201,75,0.06); border-left-color: var(--yellow); }
+  .impact b { color: var(--text); }
+  /* Theme sections */
+  .theme-box {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-left: 4px solid var(--accent);
+    border-radius: 8px;
+    padding: 20px 24px;
+    margin-bottom: 16px;
+  }
+  .theme-box h4 { font-size: 15px; font-weight: 600; margin-bottom: 8px; }
+  .theme-box p { font-size: 14px; color: var(--text-dim); }
+  /* Architecture diagram */
+  .arch {
+    background: var(--code-bg);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 24px;
+    margin: 20px 0;
+    overflow-x: auto;
+    font-family: "SF Mono", Menlo, Consolas, monospace;
+    font-size: 13px;
+    line-height: 1.6;
+    white-space: pre;
+    color: #9aa5d4;
+  }
+  .arch .hl { color: var(--green); }
+  .arch .warn { color: var(--orange); }
+  .arch .danger { color: var(--red); }
+  .arch .accent { color: var(--accent); }
+  /* Priority roadmap */
+  .roadmap-step {
+    display: flex;
+    gap: 16px;
+    margin-bottom: 16px;
+    align-items: flex-start;
+  }
+  .roadmap-num {
+    flex-shrink: 0;
+    width: 32px;
+    height: 32px;
+    background: var(--accent);
+    color: #fff;
+    border-radius: 50%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-weight: 700;
+    font-size: 14px;
+  }
+  .roadmap-content { flex: 1; }
+  .roadmap-content h4 { font-size: 15px; font-weight: 600; margin-bottom: 4px; }
+  .roadmap-content p { font-size: 14px; color: var(--text-dim); }
+  .toggle-btn {
+    cursor: pointer;
+    background: var(--code-bg);
+    border: 1px solid var(--border);
+    color: var(--accent);
+    padding: 6px 16px;
+    border-radius: 6px;
+    font-size: 13px;
+    margin-bottom: 16px;
+    display: inline-block;
+  }
+  .toggle-btn:hover { background: var(--card-hover); }
+  .collapsible { overflow: hidden; transition: max-height 0.4s ease; }
+  footer { text-align: center; padding: 40px 0; color: var(--text-dim); font-size: 13px; border-top: 1px solid var(--border); margin-top: 48px; }
+  @media (max-width: 768px) {
+    .stats { grid-template-columns: repeat(2, 1fr); }
+    .problem-head { flex-direction: column; align-items: flex-start; }
+  }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>B 端获客工作流 · 代码审查报告</h1>
+  <div class="subtitle">智客 DTC — Electron 桌面 CRM · 获客引擎全链路审查</div>
+  <div class="meta">
+    <span>审查范围：<b>巡航引擎 / 挖掘互动 / 前端 IPC</b></span>
+    <span>审查日期：<b>2026-09-28</b></span>
+  </div>
+</header>
+
+<div class="container">
+
+<!-- ===== 概述 ===== -->
+<h2><span class="icon">📋</span> 审查概览</h2>
+<p class="lead">本次审查覆盖 B 端获客工作流的三个层面：<strong>主进程巡航引擎</strong>（b2b.ts / cruise-engine.ts / b2b-v3.ts）、<strong>挖掘互动与线索提取</strong>（mining/ / lead-extractor / ai-summarizer）、<strong>前端 store 与 IPC 契约</strong>（store/b2b / store/mining / preload / main）。共发现 <b>53</b> 个问题，按严重程度和主题归类如下。</p>
+
+<div class="stats">
+  <div class="stat high"><div class="num">13</div><div class="label">高严重度</div></div>
+  <div class="stat mid"><div class="num">21</div><div class="label">中严重度</div></div>
+  <div class="stat low"><div class="num">19</div><div class="label">低严重度</div></div>
+  <div class="stat theme"><div class="num">7</div><div class="label">主题维度</div></div>
+</div>
+
+<!-- ===== 工作流架构 ===== -->
+<h2><span class="icon">🏗️</span> 工作流架构全景</h2>
+<p class="lead">B 端获客存在 <strong>两套并行系统</strong>，采集方式、数据结构、存储路径各不相同，且未打通。</p>
+
+<div class="arch"><span class="warn">┌─────────────────────────────────────────────────────────────────┐</span>
+<span class="warn">│                    V2 路径 (b2b.ts 64KB · 旧版仍被调用)          │</span>
+<span class="warn">│  main.ts: b2b:cruise → b2bService.b2bCruise                      │</span>
+<span class="warn">│                                                                   │</span>
+<span class="warn">│  用户启动 → findGuestWebContents → assertLoggedIn(硬错误)          │</span>
+<span class="warn">│    → 循环: 滚动 → GUEST_TEXT_SCRIPT_V2 提取文本 → AI 摘要          │</span>
+<span class="warn">│    → aiExtractLeads → buildCompanyRows → b2bCompanyUpsertBatch     │</span>
+<span class="warn">│    → pickNextLinks → 同源导航继续                                  │</span>
+<span class="warn">│                                                                   │</span>
+<span class="warn">│  输出: b2b_company 表 (企业线索)                                   │</span>
+<span class="warn">└─────────────────────────────────────────────────────────────────┘</span>
+
+<span class="accent">┌─────────────────────────────────────────────────────────────────┐</span>
+<span class="accent">│              V3 路径 (cruise-engine.ts 45KB · 新引擎)            │</span>
+<span class="accent">│  main.ts: b2b:session.start → b2b-v3.ts → CruiseEngine.start     │</span>
+<span class="accent">│                                                                   │</span>
+<span class="accent">│  start → 构建站点队列 → runLoop 主循环:                            │</span>
+<span class="accent">│    entering(登录+风控探测) → reading(拟人滚动+摘要)               │</span>
+<span class="accent">│    → summarizing(AI三段式) → linking(线索提取+选下一页)           │</span>
+<span class="accent">│    → 事件通道推送进度                                              │</span>
+<span class="accent">│                                                                   │</span>
+<span class="accent">│  输出: b2b_company 表 (企业线索) + 结构化事件流                    │</span>
+<span class="accent">└─────────────────────────────────────────────────────────────────┘</span>
+
+<span class="hl">┌─────────────────────────────────────────────────────────────────┐</span>
+<span class="hl">│              Mining 路径 (mining/ · 社交渠道获客)                │</span>
+<span class="hl">│  main.ts: mining:cruise → miningService.cruise                   │</span>
+<span class="hl">│                                                                   │</span>
+<span class="hl">│  用户选平台 → 执行窗拟人浏览 → 截图 → shot-queue → OCR            │</span>
+<span class="hl">│    → AI 分析 → MiningCandidate → comment_leads 表                 │</span>
+<span class="hl">│                                                                   │</span>
+<span class="hl">│  输出: comment_leads 表 (评论线索) — 与 b2b_company 无关联         │</span>
+<span class="hl">└─────────────────────────────────────────────────────────────────┘</span>
+
+<span class="danger">⚠ 关键问题：V2 与 V3 并行存在、行为不一致；Mining 与 B2B 双表隔离无关联</span></div>
+
+<h3>核心调用链（前端 → 主进程）</h3>
+<div class="arch"><span class="accent">src/store/b2b.ts</span> startSession()
+  → <span class="hl">bridge.b2bSession.start(input)</span>
+  → <span class="hl">preload.ts</span>: b2b:session.start
+  → <span class="hl">main.ts</span>: guard(() => b2bV3.sessionStart(input))
+  → <span class="hl">b2b-v3.ts</span>: cruiseStart(...)
+  → <span class="hl">cruise-engine.ts</span>: engine.start(input)
+
+<span class="warn">src/store/b2b.ts</span> cruise()  <span class="danger">← 旧路径</span>
+  → <span class="warn">bridge.b2b.cruise(opts)</span>
+  → <span class="warn">preload.ts</span>: b2b:cruise
+  → <span class="warn">main.ts</span>: guard(() => b2bService.b2bCruise(opts))
+  → <span class="warn">b2b.ts</span>: b2bCruise(...)  <span class="danger">← 循环依赖 cruise-engine.buildCompanyRows</span></div>
+
+<!-- ===== 主题维度 ===== -->
+<h2><span class="icon">🎯</span> 七大问题主题</h2>
+
+<div class="theme-box">
+  <h4>① V2/V3 双路径并行（架构层）</h4>
+  <p>b2b.ts (V2) 和 cruise-engine.ts (V3) 并行存在，main.ts 同时暴露两套 IPC。导航方式（点击 a 标签 vs loadURL）、滚动策略（简单滚动 vs ease-in-out 回滚）、AI 摘要时机（批次结束 vs 每页）、登录墙策略（硬错误 vs 柔性换站）均不一致。前端 store 需同时处理两套路径的进度事件和状态刷新。</p>
+</div>
+
+<div class="theme-box">
+  <h4>② 状态持久化与恢复缺失（可靠性）</h4>
+  <p>Mining 运行状态（currentRunId、abortRequested、cruiseStatus）全内存变量，崩溃后无法恢复。V3 引擎 resume() 时 siteCursor 重置为 0，从队列开头重跑。截图丢弃计数、验证码状态、AI 摘要缓存、路径经验均不持久化。前端加载错误时 flag 误设为完成态。</p>
+</div>
+
+<div class="theme-box">
+  <h4>③ 资源泄漏（稳定性）</h4>
+  <p>humanNavigate 的 did-navigate 监听器未清理（多次导航累积）；事件节流 Map 无上限不清理（长会话内存占用）；前端事件监听器在浏览器未就绪时泄漏；模块级定时器（minScoreTimer、轮询 interval）无统一清理入口。</p>
+</div>
+
+<div class="theme-box">
+  <h4>④ 错误处理与用户反馈断档（可用性）</h4>
+  <p>stopCruise() 是 fire-and-forget，无错误处理、不更新 cruising 状态。OCR 失败仅 toast 提示不中断批次（用户看到"完成"但无线索）。批量入表失败后 pushing 状态未清除（按钮永久 disabled）。会话状态刷新失败被 .catch(()=>{}) 静默吞掉。事件文案用 includes('巡航结束') 硬编码判断 UI 跳转。</p>
+</div>
+
+<div class="theme-box">
+  <h4>⑤ 数据一致性风险（质量）</h4>
+  <p>截图附件写盘与 SQLite 入库非原子事务（有图无记录 / 有记录无图）。mining-state.json 读写无文件锁（计数与队列不一致）。评论线索转线索后前端 items 未与 importAsLead 返回对齐。comment_leads 与 b2b_company 两表无关联字段。负面列表 includes 子串匹配误杀合法话术。</p>
+</div>
+
+<div class="theme-box">
+  <h4>⑥ 类型安全不足（代码质量）</h4>
+  <p>IPC 事件参数局部强断言（p as {...}）；b2b-v3.ts 用 as unknown as 绕过类型；isCompany 判定不严谨（null 视为 true）；calculatePending async 返回值未 await 时为 undefined；多处 options 参数未标注类型。</p>
+</div>
+
+<div class="theme-box">
+  <h4>⑦ 死代码与冗余（可维护性）</h4>
+  <p>GUEST_LINKS_SCRIPT 旧版本仍存在（实际用 V2）；loadUrlWithTimeout 与 loadWcUrl 功能重复；scanShots/scanText 是空函数（待实现）；scanShots 未完成 OCR 分析但队列已入队；10 个平台采集器标注 TODO-SELECTOR 悬置。</p>
+</div>
+
+<!-- ===== 高严重度 ===== -->
+<h2><span class="icon">🔴</span> 高严重度问题（13 项）</h2>
+<p class="lead">这些问题直接影响获客工作流的可用性、数据可靠性和系统稳定性，建议优先修复。</p>
+
+<div class="problem">
+  <div class="problem-head">
+    <div class="problem-title">H1. V2/V3 循环依赖 + SQLite 同步查询阻塞主进程</div>
+    <span class="badge high">架构 · 阻塞</span>
+  </div>
+  <div class="problem-body">
+    <span class="file-ref">b2b.ts:19,591-593</span><span class="file-ref">cruise-engine.ts:36</span><span class="file-ref">sqlite.ts:2565</span>
+    <p>b2b.ts 依赖 V3 子模块（ai-summarizer、guest-scripts、reader/*），cruise-engine.ts 依赖 b2b.ts 的 buildCompanyRows。形成循环依赖。更关键的是 buildCompanyRows 内部调用 b2bIcpGet()，在 SQLite 中通过同步 get() 查询，在单线程主进程中会阻塞事件循环。巡航等待 executeJavaScript / loadURL / 定时器等异步回调期间被阻塞，造成卡顿。</p>
+  </div>
+  <div class="impact"><b>影响：</b>巡航每页处理线索时调用 b2bIcpGet()，SQLite 查询期间阻塞导航、滚动、AI 等待，表现为巡航卡顿。</div>
+</div>
+
+<div class="problem">
+  <div class="problem-head">
+    <div class="problem-title">H2. humanNavigate 的 did-navigate 监听器泄漏</div>
+    <span class="badge high">资源泄漏</span>
+  </div>
+  <div class="problem-body">
+    <span class="file-ref">b2b.ts:538-542</span>
+    <p>humanNavigate 使用 wc.on('did-navigate', onNav) 注册导航回调，但外层不存储监听器引用，失败时不主动 wc.off。每次导航产生闭包回调，多次启动/停止巡航后监听器累积。</p>
+  </div>
+  <div class="impact"><b>影响：</b>页面反复打开/关闭或反复导航时事件监听器累积，内存泄漏。</div>
+</div>
+
+<div class="problem">
+  <div class="problem-head">
+    <div class="problem-title">H3. V2/V3 大量重复代码且行为不一致</div>
+    <span class="badge high">架构 · 维护</span>
+  </div>
+  <div class="problem-body">
+    <span class="file-ref">b2b.ts:517-820</span><span class="file-ref">cruise-engine.ts:676-1025</span>
+    <p>两套代码各实现巡航核心能力（导航/登录探测/滚动/文本提取/AI摘要/线索提取/选页/入库），行为不一致：导航方式（点击 a vs loadURL）、滚动策略（简单 vs ease-in-out 回滚）、AI 时机（批次结束 vs 每页）、线索提取（aiExtractLeads vs lead-extractor.extractLeads）、登录墙（硬错误 vs 柔性换站）。</p>
+  </div>
+  <div class="impact"><b>影响：</b>双路径源码不一致导致维护成本高；同一网站在不同路径下表现不同，测试和故障排查困难。</div>
+</div>
+
+<div class="problem">
+  <div class="problem-head">
+    <div class="problem-title">H4. Mining 运行状态全内存，崩溃后无法恢复</div>
+    <span class="badge high">可靠性</span>
+  </div>
+  <div class="problem-body">
+    <span class="file-ref">run-state.ts:9-21</span>
+    <p>currentRunId、abortRequested、cruiseStatus 全部是内存变量，应用重启后全部丢失。B2B 巡航引擎有 B2bSessionApi.start/pause/resume/stop/status 持久化 API，Mining 无类似机制。</p>
+  </div>
+  <div class="impact"><b>影响：</b>崩溃/重启后用户不知道 Mining 批次是否还在运行，无法恢复中断的批次。</div>
+</div>
+
+<div class="problem">
+  <div class="problem-head">
+    <div class="problem-title">H5. 截图队列超限静默丢弃，shotsDropped 不持久化</div>
+    <span class="badge high">数据丢失</span>
+  </div>
+  <div class="problem-body">
+    <span class="file-ref">shot-queue.ts:14-16,62-69</span>
+    <p>shotQueue 上限 40，满队列时直接 shift() 丢弃最旧截图，shotsDropped 只存在于内存。截图是 OCR/AI 分析的唯一数据源和证据来源。</p>
+  </div>
+  <div class="impact"><b>影响：</b>OCR/AI 分析可能丢失重要评论线索，渲染层无法感知丢弃，无法统计或告警。</div>
+</div>
+
+<div class="problem">
+  <div class="problem-head">
+    <div class="problem-title">H6. 验证码状态内存丢失，无恢复机制</div>
+    <span class="badge high">可靠性</span>
+  </div>
+  <div class="problem-body">
+    <span class="file-ref">cruise.ts:98-115,359-412</span>
+    <p>captchaState、captchaUserConfirmed、captchaSeq 是内存变量，验证码现场含截图、OCR 文本、重试计数等上下文。等待循环依赖这些内存状态，无持久化。</p>
+  </div>
+  <div class="impact"><b>影响：</b>主进程在验证码等待期间崩溃后，用户无法看到现场截图、OCR 结果或当前验证码次数。</div>
+</div>
+
+<div class="problem">
+  <div class="problem-head">
+    <div class="problem-title">H7. 截图附件写入与 SQLite 入库非原子事务</div>
+    <span class="badge high">数据一致性</span>
+  </div>
+  <div class="problem-body">
+    <span class="file-ref">evidence.ts:31-59</span>
+    <p>evidenceAttach 先 fs.writeFileSync 落盘，再 evidenceInsert 入库。入库失败后删除已写盘文件（第 54-57 行），但文件写入和数据库写入不是同一事务，异常路径下仍可能不一致。</p>
+  </div>
+  <div class="impact"><b>影响：</b>截图附件与证据记录长期脱节，后续证据追溯出现有图无记录或有记录无图。</div>
+</div>
+
+<div class="problem">
+  <div class="problem-head">
+    <div class="problem-title">H8. 负面列表 includes 子串匹配误杀</div>
+    <span class="badge high">逻辑错误</span>
+  </div>
+  <div class="problem-body">
+    <span class="file-ref">negative-list.ts:17-46</span>
+    <p>DIVERT_WORDS 含"加v"、"加V"、"加微"等词，guardContent 使用 normalized.includes(word) 做子串匹配。"加价值观"、"加分"、"诚意"等词可能误判。</p>
+  </div>
+  <div class="impact"><b>影响：</b>L1/L2 自动回复或确认发送被错误拦截，用户无法通过关键词边界控制，沟通效率下降。</div>
+</div>
+
+<div class="problem">
+  <div class="problem-head">
+    <div class="problem-title">H9. AI 摘要内存缓存不持久化，重启全部失效</div>
+    <span class="badge high">成本浪费</span>
+  </div>
+  <div class="problem-body">
+    <span class="file-ref">ai-summarizer.ts:182-206</span>
+    <p>summaryCache 是内存 Map（最多 500 条，TTL 7 天），应用重启后全部丢失。同一会话连续浏览同一 URL 时重启后无法复用缓存。</p>
+  </div>
+  <div class="impact"><b>影响：</b>重启后无法复用本地缓存结果，增加 LLM 调用成本。</div>
+</div>
+
+<div class="problem">
+  <div class="problem-head">
+    <div class="problem-title">H10. 前端事件监听器在浏览器未就绪时泄漏</div>
+    <span class="badge high">资源泄漏</span>
+  </div>
+  <div class="problem-body">
+    <span class="file-ref">store/b2b.ts:523-575</span>
+    <p>startSession 等待 webContentsId 时最多轮询 50 次（约 7.5s），超时后 return。但此时尚未触发 bridge.on('b2b:progress')，无 offProgress 清理函数。若渲染层仍持有旧监听器，留下无法清理的监听器。</p>
+  </div>
+  <div class="impact"><b>影响：</b>页面卸载、切换模块或重复操作时出现常驻监听器，长周期应用内存泄漏。</div>
+</div>
+
+<div class="problem">
+  <div class="problem-head">
+    <div class="problem-title">H11. 评论线索转线索后前端 items 未对齐</div>
+    <span class="badge high">数据断裂</span>
+  </div>
+  <div class="problem-body">
+    <span class="file-ref">store/mining.ts:436-459</span><span class="file-ref">main.ts:592-594</span><span class="file-ref">contract.ts:963-967</span>
+    <p>toLead 调用 importAsLead 完成原子链路（新建 leads → 推进 Imported → 回写 imported_lead_id），但 store 成功后仅 get().load() 刷新列表，未使用返回的 CommentLeadRecord 更新当前 items。</p>
+  </div>
+  <div class="impact"><b>影响：</b>已导入的评论线索未及时显示 imported_lead_id 或 Imported 状态，用户无法确认转线索已闭环。</div>
+</div>
+
+<div class="problem">
+  <div class="problem-head">
+    <div class="problem-title">H12. cruise/cruiseHumanStep 未监听 V3 事件通道</div>
+    <span class="badge high">反馈断档</span>
+  </div>
+  <div class="problem-body">
+    <span class="file-ref">store/b2b.ts:658-789</span><span class="file-ref">main.ts:537-540</span>
+    <p>main.ts 已通过 setCruiseEventSender 向渲染层广播 b2b:cruise-event，pushCruiseEvent 能处理 phase=done 并刷新。但 cruise 和 cruiseHumanStep 只监听 b2b:progress，未监听 b2b:cruise-event。</p>
+  </div>
+  <div class="impact"><b>影响：</b>V3 引擎结束后进度可能停留在"浏览中/分析中"，UI 无法及时进入线索池或浏览日志。</div>
+</div>
+
+<div class="problem">
+  <div class="problem-head">
+    <div class="problem-title">H13. stopCruise 无全局取消能力 + fire-and-forget</div>
+    <span class="badge high">可用性</span>
+  </div>
+  <div class="problem-body">
+    <span class="file-ref">store/b2b.ts:654-656</span><span class="file-ref">main.ts:499-511</span>
+    <p>stopCruise() 只调用 bridge.b2b.cruiseStop()，无错误处理，不更新 cruising 状态。旧版 b2b:cruise 支持 mode=auto 多页循环，stopCruise 是 fire-and-forget，失败时 UI 不知道停止是否生效。</p>
+  </div>
+  <div class="impact"><b>影响：</b>用户点击"停止"后状态可能仍停留在巡航中；主进程控制未生效时形成"假停止"。</div>
+</div>
+
+<!-- ===== 中严重度 ===== -->
+<button class="toggle-btn" onclick="toggleSection('mid-section')">▼ 展开/收起 中严重度问题（21 项）</button>
+<div id="mid-section" class="collapsible" style="max-height:0;">
+
+<div class="problem">
+  <div class="problem-head"><div class="problem-title">M1. V3 恢复粒度粗，siteCursor 重置为 0</div><span class="badge mid">可靠性</span></div>
+  <div class="problem-body"><span class="file-ref">cruise-engine.ts:263-270,384-407</span><p>persistRuntime 仅保存 siteQueue、currentSiteId、stats，不保存当前 URL、摘要池、详情队列、keyword 搜索进度。resume() 时 siteCursor = 0，从站点队列重新逐站开始。</p></div>
+  <div class="impact mid"><b>影响：</b>会话恢复后无法精确接续到当前页，通常从下一站开头重跑。</div>
+</div>
+
+<div class="problem">
+  <div class="problem-head"><div class="problem-title">M2. 事件节流 Map 无上限，会话结束未清理</div><span class="badge mid">资源泄漏</span></div>
+  <div class="problem-body"><span class="file-ref">cruise-engine.ts:100-109</span><p>eventThrottleMap 用 Map 存储事件键与时间戳，仅按 phase+level 去重，Map 不会自动清理。长会话或多轮巡航后保留大量键值。</p></div>
+  <div class="impact mid"><b>影响：</b>长期运行或多次巡航后存在内存占用。</div>
+</div>
+
+<div class="problem">
+  <div class="problem-head"><div class="problem-title">M3. 每日频次计数器竞态</div><span class="badge mid">逻辑</span></div>
+  <div class="problem-body"><span class="file-ref">cruise-engine.ts:122-134,320,452</span><p>dailyCount 读 b2bMetaGet，bumpDaily 写 b2bMetaSet。引擎启动时过滤超频站点，主循环中仍调用 bumpDaily。多巡航会话并行时读-写短窗口竞态。</p></div>
+  <div class="impact mid"><b>影响：</b>单日频次上限可能无法严格按 3 次控制。</div>
+</div>
+
+<div class="problem">
+  <div class="problem-head"><div class="problem-title">M4. 搜索框填词后未验证结果页</div><span class="badge mid">逻辑</span></div>
+  <div class="problem-body"><span class="file-ref">cruise-engine.ts:913-930</span><p>搜索框填词成功后只检查 wc.getURL() 是否非空，未验证是否跳转到结果页。搜索框仅输入文本但未提交时，cleanUrl 返回当前页，巡航可能把首页误判为搜索结果。</p></div>
+  <div class="impact mid"><b>影响：</b>巡航误判首页为搜索结果，降低线索产出质量。</div>
+</div>
+
+<div class="problem">
+  <div class="problem-head"><div class="problem-title">M5. AI 摘要上限 V2/V3 不一致</div><span class="badge mid">一致性</span></div>
+  <div class="problem-body"><span class="file-ref">b2b.ts:715</span><span class="file-ref">pool.ts:7</span><p>b2b.ts 的 AI_DIGEST_MAX = 80，V3 pool 的 POOL_MAX = 200。V2 路径 AI 整理只取前 80 条，V3 摘要池容量 200。</p></div>
+  <div class="impact mid"><b>影响：</b>同一批次巡航内容在不同路径下 AI 整理规模不同，产出不一致。</div>
+</div>
+
+<div class="problem">
+  <div class="problem-head"><div class="problem-title">M6. loadUrlWithTimeout 与 loadWcUrl 功能重复</div><span class="badge mid">冗余</span></div>
+  <div class="problem-body"><span class="file-ref">b2b.ts:302-310,507-515</span><p>两函数都实现 loadURL 超时包装，逻辑相同仅超时值不同（30s vs 25s）。</p></div>
+  <div class="impact mid"><b>影响：</b>代码冗余，修改超时逻辑时容易遗漏一处。</div>
+</div>
+
+<div class="problem">
+  <div class="problem-head"><div class="problem-title">M7. withTimeout 缺少定时器取消机制</div><span class="badge mid">资源</span></div>
+  <div class="problem-body"><span class="file-ref">cruise-engine.ts:1027-1032</span><p>withTimeout 用 Promise.race，原始 Promise 成功时超时 Promise 的 setTimeout 不会立即清理，超时时间到达后触发一次无效 reject。</p></div>
+  <div class="impact mid"><b>影响：</b>定时器未取消的轻微资源泄漏。</div>
+</div>
+
+<div class="problem">
+  <div class="problem-head"><div class="problem-title">M8. 登录墙策略 V2/V3 不一致</div><span class="badge mid">一致性</span></div>
+  <div class="problem-body"><span class="file-ref">b2b.ts:545-571</span><span class="file-ref">cruise-engine.ts:503-510,970-999</span><p>b2b.ts 的 assertLoggedIn 在 logged-out 时抛硬错误阻止巡航。cruise-engine.ts 使用 b2b-login.ts 的柔性路由 routeOnLoginWall，未登录时先试公共页再换站。</p></div>
+  <div class="impact mid"><b>影响：</b>用户在不同路径下体验不一致，部分登录墙站点在 V2 直接停止，V3 柔性换站。</div>
+</div>
+
+<div class="problem">
+  <div class="problem-head"><div class="problem-title">M9. mining-state.json 写盘竞态无事务保护</div><span class="badge mid">数据一致性</span></div>
+  <div class="problem-body"><span class="file-ref">mining/index.ts:164-191</span><p>loadState() 与 saveState() 直接读写 JSON 文件，无文件锁、原子写入或 SQLite 事务。miningRunEngagement 在 L2 自动发送后更新 sentToday 和 pending 队列并落盘（第 285-288 行），进程崩溃时计数与队列可能不一致。</p></div>
+  <div class="impact mid"><b>影响：</b>连续发送、中止、重启后今日发送计数或待确认队列可能丢失。</div>
+</div>
+
+<div class="problem">
+  <div class="problem-head"><div class="problem-title">M10. Mining 状态值命名不统一</div><span class="badge mid">可维护性</span></div>
+  <div class="problem-body"><span class="file-ref">contract.ts:1146-1157,1112-1124</span><p>MiningRunSummary.status 用 'Running'|'Paused'|'Done'|'Aborted'，MiningCruiseStatus.phase 用 'idle'|'loading'|'cruising'|'drilling'|'captcha'|'analyzing'|'done'|'aborted'。同一批次两种状态视图命名风格不统一。</p></div>
+  <div class="impact mid"><b>影响：</b>渲染层需根据不同接口判断批次状态，容易导致状态展示或操作按钮错乱。</div>
+</div>
+
+<div class="problem">
+  <div class="problem-head"><div class="problem-title">M11. calculatePending async 返回值未 await 时为 undefined</div><span class="badge mid">类型安全</span></div>
+  <div class="problem-body"><span class="file-ref">mining/index.ts:313-403</span><p>miningRunEngagement 是 async 函数返回 { attempted, sent, queued, skipped, failures }。渲染层调用时忘记 await 会得到 Promise，后续读取字段为 undefined。</p></div>
+  <div class="impact mid"><b>影响：</b>控制台或 UI 误报"发送/排队数量为 undefined"。</div>
+</div>
+
+<div class="problem">
+  <div class="problem-head"><div class="problem-title">M12. L1 确认队列未按 platform 去重</div><span class="badge mid">逻辑</span></div>
+  <div class="problem-body"><span class="file-ref">mining/index.ts:345-370</span><p>L1 向 state.pending 写入确认项时只检查 commentLeadId === lead.id && kind === 'reply'，未同时检查 platform。同一线索在不同平台组合下重新进入 L1 队列时可能出现重复待确认项。</p></div>
+  <div class="impact mid"><b>影响：</b>用户看到重复回复确认，增加手动确认负担。</div>
+</div>
+
+<div class="problem">
+  <div class="problem-head"><div class="problem-title">M13. extractJson 正则回溯性能风险</div><span class="badge mid">性能</span></div>
+  <div class="problem-body"><span class="file-ref">ai-summarizer.ts:59-66</span><p>extractJson 在解析失败时使用 match(/\{[\s\S]*\}/) 截取 JSON。[\s\S]* 整体匹配范围较大，异常响应较长时存在正则回溯开销。</p></div>
+  <div class="impact mid"><b>影响：</b>LLM 返回超长畸形文本时摘要提取耗时增加。</div>
+</div>
+
+<div class="problem">
+  <div class="problem-head"><div class="problem-title">M14. infoScore 权重硬编码不可配置</div><span class="badge mid">可维护性</span></div>
+  <div class="problem-body"><span class="file-ref">reader/digest-builder.ts:29-43</span><p>公司信息、金额、日期、长度、噪音密度等权重是硬编码常量，不可配置。不同业务场景下权重可能不同。</p></div>
+  <div class="impact mid"><b>影响：</b>难以针对不同行业调优摘要排序，重点内容被噪音行挤到后面。</div>
+</div>
+
+<div class="problem">
+  <div class="problem-head"><div class="problem-title">M15. pool 去重键只取前 8 字符，碰撞风险</div><span class="badge mid">数据</span></div>
+  <div class="problem-body"><span class="file-ref">reader/pool.ts:16-32</span><p>addDigestToPool 使用 h:${text.slice(0, 8)}:${text.length} 作为键。不同文本前 8 字符相同且长度相同时误判为重复。</p></div>
+  <div class="impact mid"><b>影响：</b>不同摘要段可能丢失，会话总览信息不完整。</div>
+</div>
+
+<div class="problem">
+  <div class="problem-head"><div class="problem-title">M16. 负面词表不可配置，需改代码重新打包</div><span class="badge mid">运维</span></div>
+  <div class="problem-body"><span class="file-ref">negative-list.ts:17-34</span><p>DIVERT_WORDS、ABSOLUTE_WORDS、EXAGGERATION_WORDS 全部硬编码在文件内，不能通过配置或管理界面维护。</p></div>
+  <div class="impact mid"><b>影响：</b>负面词表变更需改代码重新打包，运维成本高。</div>
+</div>
+
+<div class="problem">
+  <div class="problem-head"><div class="problem-title">M17. 前端加载错误时 flag 误设完成态</div><span class="badge mid">可用性</span></div>
+  <div class="problem-body"><span class="file-ref">store/b2b.ts:398-406,791-802</span><p>loadSites 在 catch 中执行 set({ sitesLoadedV3: true })，loadCompanies 在 catch 中执行 set({ companiesLoaded: true })。错误时 flag 仍表示加载完成。</p></div>
+  <div class="impact mid"><b>影响：</b>加载失败时步骤条/按钮/空态 UI 误以为数据已完成，用户无法感知数据不可用。</div>
+</div>
+
+<div class="problem">
+  <div class="problem-head"><div class="problem-title">M18. pushAll 失败后 pushing 未清除</div><span class="badge mid">可用性</span></div>
+  <div class="problem-body"><span class="file-ref">store/b2b.ts:880-899</span><p>pushAll 在 try 开始时设 pushing=true，catch 分支只显示错误 toast，没有在 finally 中重置 pushing。</p></div>
+  <div class="impact mid"><b>影响：</b>批量入表失败后入表按钮永久 disabled，用户无法重试。</div>
+</div>
+
+<div class="problem">
+  <div class="problem-head"><div class="problem-title">M19. OCR 失败仅局部提示，不中断批次</div><span class="badge mid">可用性</span></div>
+  <div class="problem-body"><span class="file-ref">store/mining.ts:163-169</span><p>drainShots 中 OCR 失败时只 toast.error 和 set progressText，不中断批次也不中止巡航。用户可能看到"批次完成"但评论线索没有通过 OCR 分析入库。</p></div>
+  <div class="impact mid"><b>影响：</b>OCR 不可用严重影响批次可验证性，用户误以为成功。</div>
+</div>
+
+<div class="problem">
+  <div class="problem-head"><div class="problem-title">M20. crawlControl 与内嵌浏览器职责边界不清</div><span class="badge mid">架构</span></div>
+  <div class="problem-body"><span class="file-ref">browser-control/controller.ts:37-179</span><span class="file-ref">browser-control/index.ts:35-81</span><span class="file-ref">store/embed-browser.ts:46-84</span><p>browser-control 已封装会话注册表和 IPC 路由，embed-browser.ts 又在渲染层维护 webContentsId、engineDriven、adoptUrl 等状态并直接同步。两类能力边界不清。</p></div>
+  <div class="impact mid"><b>影响：</b>渲染层状态与主进程会话控制不一致，增加调试和维护成本。</div>
+</div>
+
+<div class="problem">
+  <div class="problem-head"><div class="problem-title">M21. sessionInfo 更新失败被静默吞掉</div><span class="badge mid">可用性</span></div>
+  <div class="problem-body"><span class="file-ref">store/b2b.ts:613-627</span><p>收到 phase=done 且消息含"巡航结束"时调用 bridge.b2bSession.status() 更新会话状态，但 .catch(() => {}) 静默忽略错误。</p></div>
+  <div class="impact mid"><b>影响：</b>会话状态刷新失败时 UI 仍停留在浏览中，用户无法区分"状态未更新"和"会话仍在运行"。</div>
+</div>
+
+</div>
+
+<!-- ===== 低严重度 ===== -->
+<button class="toggle-btn" onclick="toggleSection('low-section')">▼ 展开/收起 低严重度问题（19 项）</button>
+<div id="low-section" class="collapsible" style="max-height:0;">
+
+<div class="problem">
+  <div class="problem-head"><div class="problem-title">L1. isCompany 判定不严谨</div><span class="badge low">类型</span></div>
+  <div class="problem-body"><span class="file-ref">b2b.ts:803-820</span><p>const isCompany = l.isCompany !== false; 中 undefined 和 null 都被视为 true。模型返回 isCompany: null 时代码认为它是真实企业。</p></div>
+  <div class="impact low"><b>影响：</b>低置信或不明确线索可能被纳入 AI 线索处理。</div>
+</div>
+
+<div class="problem">
+  <div class="problem-head"><div class="problem-title">L2. nextSite 全墙判定不完整</div><span class="badge low">逻辑</span></div>
+  <div class="problem-body"><span class="file-ref">cruise-engine.ts:1010-1024</span><p>全墙判定仅检查 reason.startsWith('wall') || reason === 'risk'。其他原因导致无法换站时不触发全墙收尾。</p></div>
+  <div class="impact low"><b>影响：</b>部分异常路径下巡航不会明确告知"站点池全部不可看"。</div>
+</div>
+
+<div class="problem">
+  <div class="problem-head"><div class="problem-title">L3. 搜索 fallback 只用第一个关键词</div><span class="badge low">逻辑</span></div>
+  <div class="problem-body"><span class="file-ref">b2b.ts:1089,1214-1224</span><p>searchFallbackUsed 是全局布尔值，media 站点链接稀疏时只构造一次站内搜索页。即使有多个关键词也只用第一个。</p></div>
+  <div class="impact low"><b>影响：</b>搜索结果不足导致巡航提前结束。</div>
+</div>
+
+<div class="problem">
+  <div class="problem-head"><div class="problem-title">L4. GUEST_LINKS_SCRIPT 旧版本死代码</div><span class="badge low">死代码</span></div>
+  <div class="problem-body"><span class="file-ref">b2b.ts:612-627,591</span><p>同时定义 GUEST_LINKS_SCRIPT（40 条限制）和从 guest-scripts.ts 导入的 GUEST_LINKS_SCRIPT_V2（60 条限制）。b2bCruise 实际用 V2，旧脚本仍存在。</p></div>
+  <div class="impact low"><b>影响：</b>死代码增加维护负担。</div>
+</div>
+
+<div class="problem">
+  <div class="problem-head"><div class="problem-title">L5. meta 键命名不统一</div><span class="badge low">可读性</span></div>
+  <div class="problem-body"><span class="file-ref">cruise-engine.ts:122-125,180</span><p>dailyKey 用 cruise_daily_${siteId}_${ymd}，pathKeyOf 用 cruise_path_${siteId}，b2b-sites.ts 用 sites_default_deleted_ids。</p></div>
+  <div class="impact low"><b>影响：</b>meta 键命名不统一，后续维护时容易混淆。</div>
+</div>
+
+<div class="problem">
+  <div class="problem-head"><div class="problem-title">L6. scanShots 与 scanText 是空函数</div><span class="badge low">未实现</span></div>
+  <div class="problem-body"><span class="file-ref">cruise.ts:802-821</span><p>scanShots 和 scanText 定义为空函数，实际只写日志，未对截图或文本执行 OCR/AI 分析。</p></div>
+  <div class="impact low"><b>影响：</b>渲染层错误报告"解析失败"，截图只入队未完成实际分析。</div>
+</div>
+
+<div class="problem">
+  <div class="problem-head"><div class="problem-title">L7. buildSnapshotScript querySelectorAll('*') 性能</div><span class="badge low">性能</span></div>
+  <div class="problem-body"><span class="file-ref">debug.ts:28-45</span><p>在页面内遍历所有 DOM 节点统计含 comment 的 class，长页面可能较耗性能。</p></div>
+  <div class="impact low"><b>影响：</b>诊断模式在长页面滚动时增加额外开销。</div>
+</div>
+
+<div class="problem">
+  <div class="problem-head"><div class="problem-title">L8. 公域到自有平台映射手动维护</div><span class="badge low">扩展性</span></div>
+  <div class="problem-body"><span class="file-ref">engagers/index.ts:24-32</span><p>PUBLIC_TO_OWNED 映射 PublicDouyin→TikTok 等，新增公域平台时需同步修改映射表。</p></div>
+  <div class="impact low"><b>影响：</b>新平台容易忘记配置映射导致自动互动失效。</div>
+</div>
+
+<div class="problem">
+  <div class="problem-head"><div class="problem-title">L9. 视频ID正则可能匹配非视频资源</div><span class="badge low">逻辑</span></div>
+  <div class="problem-body"><span class="file-ref">collectors/public-douyin.ts:69-93</span><p>/\d{4,}/ 只求数字长度，可能匹配非视频详情页 ID。</p></div>
+  <div class="impact low"><b>影响：</b>下钻队列出现无效 URL，loadURL 失败并计入 failed。</div>
+</div>
+
+<div class="problem">
+  <div class="problem-head"><div class="problem-title">L10. 10个平台采集器标注 TODO-SELECTOR 悬置</div><span class="badge low">未实现</span></div>
+  <div class="problem-body"><span class="file-ref">collectors/*.ts</span><p>选择器完全基于 CSS class 前缀匹配如 [class*="comment"]，极易因平台改版失效。没有选择器健康检查机制。</p></div>
+  <div class="impact low"><b>影响：</b>平台改版后采集器静默失效。</div>
+</div>
+
+<div class="problem">
+  <div class="problem-head"><div class="problem-title">L11. minScoreTimer 模块级定时器无统一清理</div><span class="badge low">资源</span></div>
+  <div class="problem-body"><span class="file-ref">store/b2b.ts:116-117,849-854</span><p>minScoreTimer 是模块级变量，只在 setMinScore 中覆盖或清除，工作流重置时没有清理。</p></div>
+  <div class="impact low"><b>影响：</b>快速切换/重置/卸载后旧定时器仍触发 loadCompanies()。</div>
+</div>
+
+<div class="problem">
+  <div class="problem-head"><div class="problem-title">L12. 轮询 interval 在 abort 时未显式清除</div><span class="badge low">资源</span></div>
+  <div class="problem-body"><span class="file-ref">store/mining.ts:246-269,378-385</span><p>abort 只调用 bridge.mining.abort() 并 toast，没有显式 clearInterval(poll)。runSelfTest 轮询无 abort 入口。</p></div>
+  <div class="impact low"><b>影响：</b>长期存在时残留无意义轮询调用。</div>
+</div>
+
+<div class="problem">
+  <div class="problem-head"><div class="problem-title">L13. progressText 被过早清空</div><span class="badge low">可用性</span></div>
+  <div class="problem-body"><span class="file-ref">store/b2b.ts:729,781,787</span><p>setTimeout 回调中条件是 s.cruising ? s : { progressText: '' }。如果 finally 已把 cruising 设为 false，定时器会把进度文案置空。</p></div>
+  <div class="impact low"><b>影响：</b>进度文案可能被过早清空，用户看不到最终状态。</div>
+</div>
+
+<div class="problem">
+  <div class="problem-head"><div class="problem-title">L14. toggleSource/toggleSite 回滚可能覆盖后端真实状态</div><span class="badge low">一致性</span></div>
+  <div class="problem-body"><span class="file-ref">store/b2b.ts:378-391,434-447</span><p>乐观更新后后端保存失败时回滚到操作前的 target.enabled。但如果后端已更新为其他值，回滚可能丢失主进程真实状态。</p></div>
+  <div class="impact low"><b>影响：</b>并发保存或网络异常场景中渲染层与主进程不一致。</div>
+</div>
+
+<div class="problem">
+  <div class="problem-head"><div class="problem-title">L15. confirmSiteLogin 去重逻辑 bug</div><span class="badge low">逻辑</span></div>
+  <div class="problem-body"><span class="file-ref">store/b2b.ts:811-814</span><p>includes 先执行，条件分支把"已包含时保留原数组"和"未包含时追加"合并到同一表达式。结果等于每次都追加，导致重复 ID。</p></div>
+  <div class="impact low"><b>影响：</b>loginConfirmedIds 出现重复站点 ID，影响登录确认判断。</div>
+</div>
+
+<div class="problem">
+  <div class="problem-head"><div class="problem-title">L16. b2b-v3.ts 用 as unknown as 绕过类型</div><span class="badge low">类型安全</span></div>
+  <div class="problem-body"><span class="file-ref">b2b-v3.ts:74-85</span><p>blogList 将 queryLogs 返回的 items 先转为 B2bBrowseLog[]，再转 unknown as Array<Record<string, unknown>> 传给导出函数。</p></div>
+  <div class="impact low"><b>影响：</b>类型安全性下降，导出格式绑定在隐式转换上。</div>
+</div>
+
+<div class="problem">
+  <div class="problem-head"><div class="problem-title">L17. b2b:progress 事件参数局部强断言</div><span class="badge low">类型安全</span></div>
+  <div class="problem-body"><span class="file-ref">store/b2b.ts:677-679</span><p>事件参数 p 是 unknown，代码写 const prog = p as { current: number; total: number; ... }。主进程发送异常字段时渲染层可能读到空值但不抛错。</p></div>
+  <div class="impact low"><b>影响：</b>异常字段时渲染层读到空值或异常值。</div>
+</div>
+
+<div class="problem">
+  <div class="problem-head"><div class="problem-title">L18. pushCruiseEvent 依赖硬编码字符串判断 done 语义</div><span class="badge low">可维护性</span></div>
+  <div class="problem-body"><span class="file-ref">store/b2b.ts:606-633</span><p>done 事件触发刷新后，通过 ev.message.includes('巡航开始')、includes('巡航结束')、includes('巡航已暂停') 判断 UI 跳转。消息文案变动时 UI 行为会失效。</p></div>
+  <div class="impact low"><b>影响：</b>应按 phase 或统一事件字段处理，而非字符串匹配。</div>
+</div>
+
+<div class="problem">
+  <div class="problem-head"><div class="problem-title">L19. setCruiseMode 与 V3 startSession 配置来源不同步</div><span class="badge low">一致性</span></div>
+  <div class="problem-body"><span class="file-ref">store/b2b.ts:199,269,553-560</span><p>setCruiseMode 只是本地更新 cruiseMode，V3 startSession 实际使用的配置来自 useSettingsStore 的 settings，没有读取 cruiseMode。</p></div>
+  <div class="impact low"><b>影响：</b>渲染层状态与主进程实际执行配置存在差异，切换模式后看不到 V3 引擎行为变化。</div>
+</div>
+
+</div>
+
+<!-- ===== 修复优先级 ===== -->
+<h2><span class="icon">🗺️</span> 修复优先级路线图</h2>
+<p class="lead">建议按以下顺序分阶段修复，每阶段聚焦一个主题维度，降低跨模块影响。</p>
+
+<div class="roadmap-step">
+  <div class="roadmap-num">1</div>
+  <div class="roadmap-content">
+    <h4>止血：资源泄漏与状态泄漏（1-2 天）</h4>
+    <p>修复 H2（did-navigate 监听器清理）、H10（前端监听器泄漏）、M2（节流 Map 清理）、M18（pushAll finally 重置 pushing）、L11/L12（定时器统一清理）。这些改动小、风险低、效果立竿见影。</p>
+  </div>
+</div>
+
+<div class="roadmap-step">
+  <div class="roadmap-num">2</div>
+  <div class="roadmap-content">
+    <h4>可靠：状态持久化与恢复（3-5 天）</h4>
+    <p>修复 H4（Mining 运行状态持久化）、H5（截图丢弃计数持久化 + 上限可配置）、H6（验证码状态持久化）、H9（AI 摘要缓存落盘）、M1（V3 恢复粒度细化）。让崩溃后可恢复，丢失可感知。</p>
+  </div>
+</div>
+
+<div class="roadmap-step">
+  <div class="roadmap-num">3</div>
+  <div class="roadmap-content">
+    <h4>一致：数据与逻辑一致性（2-3 天）</h4>
+    <p>修复 H7（证据写入原子事务）、H8（负面列表改正则/边界匹配）、M9（mining-state 原子写入）、M12（L1 队列按 platform 去重）、M10（状态值统一命名）、L15（confirmSiteLogin 去重 bug）。</p>
+  </div>
+</div>
+
+<div class="roadmap-step">
+  <div class="roadmap-num">4</div>
+  <div class="roadmap-content">
+    <h4>打通：V2/V3 统一与事件通道（5-8 天）</h4>
+    <p>修复 H1（循环依赖解耦，buildCompanyRows 改异步）、H12（cruise 接入 V3 事件通道）、H13（stopCruise 错误处理 + 状态同步）、M5/M8（V2/V3 摘要上限和登录墙策略统一）、M21（sessionInfo 错误不静默）。评估废弃 V2 b2bCruise 的可行性。</p>
+  </div>
+</div>
+
+<div class="roadmap-step">
+  <div class="roadmap-num">5</div>
+  <div class="roadmap-content">
+    <h4>清理：死代码与类型安全（1-2 天）</h4>
+    <p>清理 L4（GUEST_LINKS_SCRIPT 死代码）、L6（scanShots/scanText 空函数）、M6（重复超时函数）、L16/L17（类型断言改类型守卫）、L18（硬编码字符串改枚举字段）。</p>
+  </div>
+</div>
+
+</div>
+
+<footer>
+  智客 DTC · B 端获客工作流代码审查报告 · 2026-09-28<br>
+  审查范围：electron/services/b2b/ · electron/services/mining/ · src/store/ · electron/main.ts · electron/preload.ts
+</footer>
+
+<script>
+function toggleSection(id) {
+  const el = document.getElementById(id);
+  if (el.style.maxHeight === '0px' || el.style.maxHeight === '') {
+    el.style.maxHeight = el.scrollHeight + 'px';
+  } else {
+    el.style.maxHeight = '0px';
+  }
+}
+</script>
+
+</body>
+</html>
