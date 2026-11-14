@@ -89,6 +89,17 @@ export function getDb() {
 }
 
 /**
+ * 关闭共享连接并置空单例（T-07-008，ADR-0019 恢复编排用）：
+ * 恢复流程须先关连接再替换库文件，下次 getDb() 重新打开并跑迁移。
+ */
+export function closeDb(): void {
+  if (db) {
+    try { db.close(); } catch { /* 已损坏的库 close 可能抛错，忽略——单例仍需置空 */ }
+    db = null;
+  }
+}
+
+/**
  * 基线 schema（v1 baseline，ADR-0015 收编）：全量 CREATE TABLE IF NOT EXISTS +
  * 幂等列探测 + 存量迁移事务 + CHECK 扩展表重建。
  * 由 migrations.ts 的 v1 条目调用；此后的结构变更一律追加迁移条目，不再改本函数。

@@ -73,6 +73,13 @@ const fallback: BridgeApi = {
     // 浏览器模式无本地审计日志
     query: async () => [],
   },
+  backup: {
+    // 浏览器模式无本地库与备份
+    list: async () => [],
+    restore: async () => {
+      throw new Error('浏览器模式不支持备份恢复，请使用桌面端');
+    },
+  },
   store: webStore,
   secure: {
     get: async () => ({ configured: false, preview: '' }),

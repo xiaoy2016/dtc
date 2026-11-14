@@ -2042,6 +2042,16 @@ export interface BridgeApi {
       result: string; errorCode: string;
     }>>;
   };
+  /** T-07-008 备份与恢复（ADR-0019）：清点 + 恢复（主进程确认卡二次确认） */
+  readonly backup: {
+    list(): Promise<Array<{ file: string; kind: string; bytes: number; createdAt: string }>>;
+    restore(file: string): Promise<{
+      cancelled?: boolean;
+      restoredFrom?: string;
+      brokenFile?: string;
+      migratedToVersion?: number;
+    }>;
+  };
   readonly store: StoreApi;
   readonly secure: SecureStoreApi;
   readonly notify: NotifyApi;

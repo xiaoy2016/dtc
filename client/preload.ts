@@ -11,6 +11,10 @@ const bridge: BridgeApi = {
   audit: {
     query: (query) => ipcRenderer.invoke('app:auditQuery', query),
   },
+  backup: {
+    list: () => ipcRenderer.invoke('app:backupList'),
+    restore: (file) => ipcRenderer.invoke('app:restoreBackup', file),
+  },
   notify: {
     push: (options) => ipcRenderer.invoke('notify:push', options),
   },

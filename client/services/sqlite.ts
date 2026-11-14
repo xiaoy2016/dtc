@@ -8,8 +8,9 @@
  *   leads → contracts；comment-leads → leads
  */
 
-export { getDb, getDbPath } from './db/connection';
+export { getDb, getDbPath, closeDb } from './db/connection';
 export * from './db/backup';
+export * from './db/restore';
 export * from './db/ops';
 export * from './db/leads';
 export * from './db/lead-dupes';

@@ -98,6 +98,8 @@ import * as b2bService from './services/b2b';
 import * as b2bV3 from './services/b2b-v3';
 import { lifecyclePreview, purgeExpired, type LifecyclePreview } from './services/db/lifecycle';
 import { auditQuery } from './services/db/audit';
+import { listBackups } from './services/db/backup';
+import { restoreBackupFile } from './services/db/restore';
 import { setCruiseEventSender } from './services/b2b/cruise-engine';
 
 // ── 证书容错：仅放行已知平台域名，不全局放行 ──
@@ -644,6 +646,25 @@ function registerIpc() {
   ipcMain.handle('app:lifecyclePreview', guard(() => lifecyclePreview()));
   ipcMain.handle('app:lifecyclePurge', guard(() => purgeExpired()));
   ipcMain.handle('app:auditQuery', guard((_e, q) => auditQuery(q ?? {})));
+  ipcMain.handle('app:backupList', guard(() => listBackups()));
+  ipcMain.handle('app:restoreBackup', guard(async (_e: any, backupFile: string) => {
+    // 影响确认卡（ADR-0019 §3.3）：恢复动作不可逆性高，原生 dialog 二次确认
+    const choice = dialog.showMessageBoxSync(mainWindow!, {
+      type: 'warning',
+      buttons: ['取消', '确认恢复'],
+      defaultId: 0,
+      cancelId: 0,
+      title: '确认从备份恢复',
+      message: `将从备份档恢复数据库：${backupFile.split(/[\\/]/).pop()}`,
+      detail:
+        '当前数据库将改名 .broken 留证（可用于回退）；\n' +
+        '恢复以该备份档生成时刻为准，其后的新增数据不会找回；\n' +
+        '恢复前请确保巡航与采集任务已停止。',
+    });
+    if (choice !== 1) return { cancelled: true };
+    const result = await restoreBackupFile(backupFile);
+    return { cancelled: false, ...result };
+  }));
   void promptLifecyclePurge(mainWindow);
 
   // 备份调度（T-07-003，ADR-0019）：启动时检查每日/每周档位是否到期，失败不阻塞启动
