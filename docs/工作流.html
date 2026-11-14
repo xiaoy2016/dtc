@@ -137,13 +137,65 @@
     <p>一份功能从需求提出到版本收口的完整流水线：共 <b>8 个阶段</b>，每个阶段明确「做什么、产出什么、事实源在哪、怎么验收」。流水线之外沉淀<b>五大规范</b>——架构规范、代码拆分规范、标准 IPC 接口规范、前端规范——它们是所有阶段共享的工程地基：①~⑤ 阶段产出需求与设计时按规范划定边界，⑥⑦ 阶段写代码与验收时按规范落地检查。所有规则唯一事实源，避免口头约定。</p>
   </header>
   <div class="dateline">
-    <span class="no">第 9 版 · v0.3 口径</span>
-    <span>2026-11-14 五大工程规范 + 原子化工作流 + 文档体系定稿（需求/测试 目录归一）· 缺陷随任务记录 · 历史版本由 git 追溯（不落盘归档）</span>
+    <span class="no">第 10 版 · v0.3 口径</span>
+    <span>2026-11-14 入口并入工作流（docs 单文件体系：入口+规范+运行态）· 缺陷随任务记录 · 历史版本由 git 追溯（不落盘归档）</span>
     <span class="meta">
       <span>⚙️ 8 个阶段</span>
       <span>📐 5 部规范</span>
       <span class="hot">🔌 标准 IPC 契约</span>
     </span>
+  </div>
+
+  <!-- ================= 00 入口 ================= -->
+  <div class="chap" id="entry">
+    <span class="sq"></span><span class="t">入口 · 启动与文档地图</span>
+    <span class="no">ENTRY</span>
+    <span class="rule"></span>
+  </div>
+  <div class="v4">
+    <div class="v4-head"><span class="n">E-1</span><h2>启动流程（断点续作：每次开发都从这里开始）</h2><span class="f">6 步</span></div>
+    <div class="v4-body"><ul>
+      <li><b>① 看断点</b>：本文「运行态 L-1 当前断点」区——上次 closed 到哪个原子任务、doing 中断在哪一步、下一步动作、复现环境。<b>不凭记忆，从断点继续</b></li>
+      <li><b>② 定位任务</b>：从 <a href="需求/01-工作清单.html">01-工作清单</a> 取当前 T 项，读清验收口径（PRD §11）；按原子三条件（一次提交可完成 / 一次门槛可验证 / 可独立回滚）拆成原子步 <code>T-NNN-sN</code> 并 <b>open</b> 登记</li>
+      <li><b>③ 按规范开发</b>：架构 / 代码拆分 / IPC / 前端 / 文档五大规范都在本文 SPEC A~F 对照执行；架构变更先走原子架构步（ADR-NNN，先 ADR 后代码）</li>
+      <li><b>④ 过程留痕</b>：缺陷（BUG-NNN）、卡点、决策随手记入本文运行态执行日志，不留口头记忆</li>
+      <li><b>⑤ 验证</b>：硬门槛全绿（typecheck / npm test / dev 冒烟 / §11 对照），回归固化为 <code>test/</code> 用例</li>
+      <li><b>⑥ close + 更新断点</b>：原子步 <b>closed</b> 并回填六环链接（需求 FR / 设计 / 提交 / 用例）→ 勾选工作清单 → git 提交（<code>feat(模块): 主题（关联 FR）</code>）→ 收工前更新 L-1 断点区。<b>五环齐备（任务/设计/提交/用例/收口）才算交付</b></li>
+    </ul></div>
+    <div class="v4-head"><span class="n">E-2</span><h2>工作流主干 × 文档地图</h2><span class="f">一阶段一文档</span></div>
+    <div class="v4-body">
+      <table><tbody>
+        <tr><td class="k">① 需求收集</td><td><a href="需求/00-背景与版本规划.html">00-背景与版本规划</a>（第一部分 版本规划 / 第二部分 技术现状盘点）</td></tr>
+        <tr><td class="k">② PRD 修订</td><td><a href="需求/02-产品需求文档-v0.3.html">02-产品需求文档-v0.3.html</a>（FR/NFR/§11 验收矩阵，口径唯一来源）</td></tr>
+        <tr><td class="k">③ 开放问题决议</td><td>同上（PRD §9 决议清单，决议落档才开工）</td></tr>
+        <tr><td class="k">④ 设计定稿</td><td><a href="需求/03-运营Agent设计.html">03-运营Agent设计</a>（先设计后开工，五件套 + T 拆解）</td></tr>
+        <tr><td class="k">⑤ 任务拆解</td><td><a href="需求/01-工作清单.html">01-工作清单</a>（T1…Tn）</td></tr>
+        <tr><td class="k">⑥ 开发实现</td><td>本文五大规范；过程与缺陷记入本文 <a href="#ops-log">运行态执行日志</a></td></tr>
+        <tr><td class="k">⑦ 验证收口</td><td>本文硬门槛表；测试口径 <a href="测试/获客执行台测试规划3.0.html">测试规划 3.0</a>；回归用例 <code>test/</code>（vitest）</td></tr>
+        <tr><td class="k">⑧ 版本收口</td><td><a href="需求/01-工作清单.html">01-工作清单</a> 勾选 + 本文 <a href="#ops-log">运行态</a>过程补记</td></tr>
+      </tbody></table>
+    </div>
+    <div class="v4-head"><span class="n">E-3</span><h2>约定</h2><span class="f">写作 · 测试</span></div>
+    <div class="v4-body"><ul>
+      <li><b>唯一入口</b>：全库只暴露 <code>docs/工作流.html</code> 一个入口文件（E-1 启动 / E-2 地图 / SPEC A~F 规范 / 运行态日志，四合一），子目录一律不放 README；任何文档必须在 E-2 文档地图登记其服务的工作流阶段</li>
+      <li><b>写作</b>：文件名「序号-中文名.html」，序号决定阅读顺序；每篇文档头部注明状态、负责人、最后更新日期；通用约束只写一份，其余引用（命名细节见 SPEC F）</li>
+      <li><b>测试规划</b>：<code>&lt;主题&gt;测试规划[N.N].html</code>，检查项矩阵（✅ 已修复 / ✔ 核查通过 / ⏳ 待真机验证）；升版即删旧，git 历史追溯。现行版：<a href="测试/获客执行台测试规划3.0.html">获客执行台测试规划 3.0</a></li>
+      <li><b>缺陷记录</b>：本文运行态执行日志（BUG-NNN / LOG-NNN，追加式），回归固化为 vitest 用例</li>
+      <li><b>专项分析</b>：<code>&lt;主题&gt;-深入分析.html</code>，仅当根因分析有长期参考价值时保留</li>
+    </ul></div>
+    <div class="v4-head"><span class="n">E-4</span><h2>文档目录与三条铁律</h2><span class="f">7 个文件</span></div>
+    <div class="v4-body">
+<pre style="background:var(--paper);border:1px solid var(--line);padding:12px 14px;font-size:12.5px;line-height:1.7;overflow-x:auto;"><code>docs/
+├── 工作流.html                        本文件：唯一入口 + 规范 + 运行态
+├── 需求/                              阶段①-⑤⑧产物（序号即阅读顺序）
+│   ├── 00-背景与版本规划.html         第一部分 版本规划 · 第二部分 技术现状盘点
+│   ├── 01-工作清单.html               唯一打勾事实源
+│   ├── 02-产品需求文档-v0.3.html      现行 PRD（升版改名）
+│   └── 03-运营Agent设计.html          设计结论（NN-主题设计，序号顺延）
+└── 测试/                              阶段⑦产物（平铺）
+    └── 获客执行台测试规划3.0.html     现行测试口径</code></pre>
+      <div class="note"><b>三条铁律：</b>① 唯一入口文件——任何开发动作从本页进入，不跳过工作流；② 其他文档都是服务工作流的——一阶段一文档，不在流程外维护第二份「事实」；③ 过程可追溯——每条需求走完「需求 → 任务 → 设计 → 开发 → 验证 → 收口」六环（TRACE 章），缺陷与决策当天记入运行态日志，提交前不留未记录项。</div>
+    </div>
   </div>
 
   <!-- ================= 01 流水线总览 ================= -->
@@ -488,7 +540,7 @@ type BrowserCtlResult&lt;T&gt; =
     <div class="v4-body">
       <table><tbody>
         <tr><td class="k">格式</td><td>文档一律 HTML 单文件自包含（内联 CSS、无外部依赖、无构建步骤）；<b>禁止新建 .md 文档</b>，历史版本由 git 追溯</td></tr>
-        <tr><td class="k">统一入口</td><td><code>docs/README.html</code>（固定名，不编序号）；每页页脚带统一入口回链</td></tr>
+        <tr><td class="k">统一入口</td><td><code>docs/工作流.html</code>（固定名，不编序号：入口 + 规范 + 运行态四合一）；其他文档页脚回链指向它</td></tr>
         <tr><td class="k">需求</td><td><code>docs/需求/NN-中文名.html</code>（00 背景与版本规划 / 01 工作清单 / NN 主题设计）；PRD 带版本号 <code>02-产品需求文档-vX.Y.html</code>，升版即改名并更新入口链接</td></tr>
         <tr><td class="k">设计 / 测试</td><td>测试 <code>docs/测试/&lt;主题&gt;测试规划[N.N].html</code>、<code>&lt;主题&gt;-深入分析.html</code>（平铺不建模块子目录）；ADR 编号记入对应设计文档架构决策节</td></tr>
         <tr><td class="k">工作流</td><td><code>docs/工作流.html</code>（固定名：流程规范 + 运行态日志合一，全库唯一工作流文件，不随版本改名）</td></tr>
@@ -497,9 +549,9 @@ type BrowserCtlResult&lt;T&gt; =
     <div class="v4-head"><span class="n">F-2</span><h2>创建流程（五步）</h2><span class="f">template → mount → verify</span></div>
     <div class="v4-body">
       <ul>
-        <li><b>① 选模板</b>：规范/流程类用精排报纸风（本文件为范本）；记录/清单类用通用文档模板（docs/README.html 同款 CSS：冷白底 --paper:#F7F8FA / 深蓝 --ink:#14263D / 琥珀 --red:#D67A2F）</li>
+        <li><b>① 选模板</b>：规范/流程类用精排报纸风（本文件为范本）；记录/清单类用通用文档模板（同款 CSS：冷白底 --paper:#F7F8FA / 深蓝 --ink:#14263D / 琥珀 --red:#D67A2F）</li>
         <li><b>② 按命名落盘</b>：对照 F-1 命名表，中文序号命名，落对应目录</li>
-        <li><b>③ 挂链</b>：页脚加统一入口回链（层级按目录深度）＋ 在 docs/README.html 文档地图登记该文档服务哪个阶段 ＋ 相关文档互链</li>
+        <li><b>③ 挂链</b>：页脚加统一入口回链（层级按目录深度）＋ 在本文 E-2 文档地图登记该文档服务哪个阶段 ＋ 相关文档互链</li>
         <li><b>④ 复验</b>：全库链接检查（相对路径、无 .md 残留、无死链），修复后才提交</li>
         <li><b>⑤ 提交</b>：<code>docs(模块): 主题</code> 格式，升版类需同步 dateline 与版本标注</li>
       </ul>
@@ -567,11 +619,11 @@ type BrowserCtlResult&lt;T&gt; =
     <span class="rule"></span>
   </div>
   <p style="font-size:13.5px;color:var(--soft);margin:8px 0 4px;">
-    缺陷与开发过程记录唯一位置：本文「运行态 · 执行日志」章（<code>BUG-NNN</code> / <code>LOG-NNN</code>，追加式）；回归口径固化为 vitest 用例（<code>test/</code>）；测试规划维护于 docs/测试/（现行版 <a href="测试/获客执行台测试规划3.0.html" style="color:var(--red-deep);font-weight:700;">测试规划 3.0</a>），只保留现行版，升版即删旧（git 历史追溯）。每次开发从<a href="README.html" style="color:var(--red-deep);font-weight:700;">docs/README.html 统一入口</a>进入工作流。
+    缺陷与开发过程记录唯一位置：本文「运行态 · 执行日志」章（<code>BUG-NNN</code> / <code>LOG-NNN</code>，追加式）；回归口径固化为 vitest 用例（<code>test/</code>）；测试规划维护于 docs/测试/（现行版 <a href="测试/获客执行台测试规划3.0.html" style="color:var(--red-deep);font-weight:700;">测试规划 3.0</a>），只保留现行版，升版即删旧（git 历史追溯）。每次开发从本文 <b>ENTRY 章</b>（启动与文档地图）进入工作流。
   </p>
 
   <footer>
-    智客 DTC · 开发工作流与工程规范 · 第 9 版 · 2026-11-14 · 文档事实源：docs/需求/（00 版本规划 · 01 工作清单 · 02 PRD）
+    智客 DTC · 开发工作流与工程规范 · 第 10 版 · 2026-11-14 · 文档事实源：docs/需求/（00 版本规划 · 01 工作清单 · 02 PRD）
   </footer>
 </div>
 </body>
