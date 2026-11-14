@@ -608,7 +608,7 @@ type BrowserCtlResult&lt;T&gt; =
     <div class="v4-head"><span class="n">L-2</span><h2>FLOW 状态</h2><span class="f">one flow at a time</span></div>
     <div class="v4-body">
       <table><tbody>
-        <tr><td class="k">FLOW-001</td><td><span class="chip">OPEN</span>　智客 v0.3（范围以 <a href="需求/1-规划.html">1-规划</a> 为准）　<b>已完成</b>：W1 看板下线 + 运营 Agent 对话闭环（M1/M3 ✅）；W3 的 A6 全六项 + A7.3/A7.5 落地（运营域）；W6 断点恢复全包（F1~F4 ✅）；W7 数据一致性/生命周期/备份恢复全包（T-07-001~009 ✅，ADR-0015~0019）；W9 核心发布链路全包（T-W9-001~006 ✅，ADR-0020：Agent 可配置公众号渠道并发文到草稿箱，工厂模式预留扩展）　<b>进行中</b>：W3 剩余（B2B/mining 接入统一校验层、A7.1/7.2/7.4）+ W4 线索质量治理 / W5 注入防护　<b>挂起</b>：W8 NFR 收口（用户拍板往后放）　<b>仅方案</b>：2A/2B 海外工作流（M7，P1）</td></tr>
+        <tr><td class="k">FLOW-001</td><td><span class="chip">OPEN</span>　智客 v0.3（范围以 <a href="需求/1-规划.html">1-规划</a> 为准）　<b>已完成</b>：W1 看板下线 + 运营 Agent 对话闭环（M1/M3 ✅）；W3 的 A6 全六项 + A7.3/A7.5 落地（运营域）；W6 断点恢复全包（F1~F4 ✅）；W7 数据一致性/生命周期/备份恢复全包（T-07-001~009 ✅，ADR-0015~0019）；W9 核心发布链路全包（T-W9-001~006 ✅，ADR-0020：Agent 可配置公众号渠道并发文到草稿箱，工厂模式预留扩展）　<b>进行中</b>：W3 剩余（B2B/mining 接入统一校验层、A7.1/7.2/7.4）+ W4 线索质量治理 / W5 注入防护　<b>挂起</b>：W8 NFR 收口（用户拍板往后放）　<b>决议</b>：LOG-001 交互架构 Agent-first 总纲（L-1B 常驻；新 FR 验收默认含「Agent 可完成」）　<b>仅方案</b>：2A/2B 海外工作流（M7，P1）</td></tr>
       </tbody></table>
       <p style="font-size:13px;color:var(--soft);">FLOW close 条件 = 范围内原子任务全部 closed + §11 验收矩阵全过 + 清单全部勾选。</p>
     </div>
@@ -667,9 +667,20 @@ type BrowserCtlResult&lt;T&gt; =
         <tr><td class="k">T-DOC-001-s1</td><td><span class="pass">CLOSED</span> 交付　开发工作流文档化（v1~v4）　·　提交：8e60a5b / 388ec3f / 91a4f17　·　2026-11-14</td></tr>
       </tbody></table>
     </div>
+    <div class="v4-head"><span class="n">L-1B</span><h2>交互架构原则 · Agent-first（常驻 · 产品/交互总纲）</h2><span class="f">agent as the front door</span></div>
+    <div class="v4-body">
+      <table><tbody>
+        <tr><td class="k">主入口</td><td><b>一切「创建 / 发起 / 执行」类动作，需求尽量从 Agent 对话入口发起</b>（意图 → 工具 → 确认卡 → 执行回执）——Agent 是「需求 → 执行」的默认路径；用户不学习各页面深层的表单入口。页面上的同类按钮可保留，但定位为快捷方式而非唯一入口</td></tr>
+        <tr><td class="k">页面角色</td><td>其他页面 = <b>记录</b>（查看 / 追溯：排期日历、发布记录、线索列表、工单台账、复盘报告）+ <b>修改调整</b>（对已有实体人工微调 / 纠偏 / 补录：编辑文章内容、拖拽改期、改工单备注）——<b>不承担新动作的主创建入口</b>。「看」靠页面，「做」靠 Agent</td></tr>
+        <tr><td class="k">判定标准</td><td>新增任何页面按钮 / 表单前先问：<b>「这个动作的 Agent 写工具在哪？」</b>——没有则优先补 Agent 写工具（四件套约定见 L-1A），页面仅保留只读展示与既有实体编辑；纯查看类页面（记录/台账）无需对应工具</td></tr>
+        <tr><td class="k">现状覆盖</td><td>Agent 写工具 12 项已覆盖：排期增删改 / 运营计划应用 / 内容生成 / 复盘生成 / 工单创建与流转 / 指标补录 / 视图导航 / 渠道配置 / 发文草稿箱。<b>已知差距（后续按需拆任务，暂不立包）</b>：① 线索域无写工具（标记无效 / 添加跟进 followups / 线索归属调整——获客域高频动作）② 渠道账号删除与手动重验工具 ③ 内容人工编辑保存走 UI（属「修改调整」，合规）</td></tr>
+        <tr><td class="k">设计纪律</td><td>① 新 FR 的验收口径默认含「Agent 可完成此动作」；② Agent 回执话术引导下一步（如发文后提示去公众号后台群发）；③ 工具不足时宁可扩工具，不在页面层堆平行入口——<b>避免页面与 Agent 双主入口漂移</b>（同 ADR-0020 反双事实源思想）</td></tr>
+      </tbody></table>
+    </div>
     <div class="v4-head"><span class="n">L-4</span><h2>缺陷追踪</h2><span class="f">BUG-NNN · LOG-NNN</span></div>
     <div class="v4-body">
       <table><tbody>
+        <tr><td class="k">LOG-001</td><td><span class="chip ghost">决议</span>　用户拍板交互架构总纲：<b>Agent-first——需求尽量从 Agent 入口</b>（对话→工具→确认卡），其他页面定位为「记录查看 + 修改调整」，不承担新动作主创建入口；新增按钮先问「Agent 写工具在哪」，缺则优先补工具。原则落入 L-1B 常驻块；已知差距：线索域写工具（标记无效/跟进）、渠道账号删除/重验工具（后续按需拆任务）。2026-11-15</td></tr>
         <tr><td class="k">BUG-001（示例）</td><td><span class="chip ghost">已关闭</span>　（示例行，首个真实缺陷录入时替换）描述 · 根因 · 修复 · 回归用例 <code>test/ops/xxx.test.ts</code></td></tr>
       </tbody></table>
     </div>
