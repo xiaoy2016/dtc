@@ -84,6 +84,7 @@ import {
   followupComplete,
   followupRemove,
   b2bResetWorkflow,
+  maybeRunScheduledBackups,
 } from './services/sqlite';
 import { evidenceAttach, evidenceList, evidenceRemove } from './services/mining/evidence';
 import * as miningService from './services/mining';
@@ -580,6 +581,12 @@ function registerIpc() {
   try { purgeOldBrowseLogs(B2B_LOG_RETENTION_DAYS); } catch { /* 启动清理失败不阻塞 */ }
   setInterval(() => {
     try { purgeOldBrowseLogs(B2B_LOG_RETENTION_DAYS); } catch { /* 定时清理失败等下轮 */ }
+  }, 24 * 3600 * 1000).unref?.();
+
+  // 备份调度（T-07-003，ADR-0019）：启动时检查每日/每周档位是否到期，失败不阻塞启动
+  maybeRunScheduledBackups().catch(() => undefined);
+  setInterval(() => {
+    maybeRunScheduledBackups().catch(() => undefined);
   }, 24 * 3600 * 1000).unref?.();
 
   /* ---------- Channel 渠道集成 ---------- */
