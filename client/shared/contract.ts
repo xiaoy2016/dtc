@@ -618,6 +618,14 @@ export interface B2bBlogApi {
   stats(query?: { siteId?: string }): Promise<{ actionCounts: Record<string, number>; total: number }>;
   /** 用户反馈：该页内容相关（up）/不相关（down），驱动 ICP 调优（T-07-009/010） */
   feedback(id: string, feedback: 'up' | 'down' | null): Promise<void>;
+  /** digest 单阶段重算（T-07-006，ADR-0017）：凭原始 blocks 重建摘要，同 id UPSERT */
+  digestRecompute(
+    digestId: string,
+    ai: B2bCruiseAiConfig
+  ): Promise<{
+    summary: AiPageSummary;
+    processVersion: { model?: string; promptVer?: string; ruleVer?: string };
+  }>;
 }
 
 /** 巡航会话 API（引擎控制台数据源；WP-08 实装） */

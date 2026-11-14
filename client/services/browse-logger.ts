@@ -32,6 +32,12 @@ import {
   type B2bSessionRow,
 } from './sqlite';
 
+/**
+ * digest 构建规则版本（T-07-006，ADR-0017）：标题/正文块/实体/关键词抽取规则变更时递增，
+ * 与 PROMPT_VER（WP-06 AI 摘要）共同构成 process_version，派生可追溯/可重算。
+ */
+export const DIGEST_RULE_VER = 'v3-digest-1';
+
 const uid = (prefix: string) =>
   `${prefix}_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
 
@@ -225,6 +231,7 @@ export function saveDigest(input: {
       entities: input.entities ?? {},
       keywordsHit: input.keywordsHit ?? [],
       relevancePre: input.relevancePre ?? 0,
+      processVersion: { ruleVer: DIGEST_RULE_VER },
       createdAt: new Date().toISOString(),
     };
     b2bDigestInsert(row);
@@ -238,9 +245,13 @@ export function getDigest(id: string): B2bDigestRow | undefined {
   return b2bDigestGet(id);
 }
 
-/** WP-06：AI 摘要挂载（AiPageSummary JSON 1:1） */
-export function attachSummary(digestId: string, summary: Record<string, unknown>): void {
-  try { b2bDigestSetSummary(digestId, summary); } catch (e) { console.warn('[browse-logger] 摘要挂载失败:', (e as Error).message); }
+/** WP-06：AI 摘要挂载（AiPageSummary JSON 1:1，含处理版本 T-07-006/ADR-0017） */
+export function attachSummary(
+  digestId: string,
+  summary: Record<string, unknown>,
+  meta?: { model?: string; promptVer?: string }
+): void {
+  try { b2bDigestSetSummary(digestId, summary, meta); } catch (e) { console.warn('[browse-logger] 摘要挂载失败:', (e as Error).message); }
 }
 
 /* ---------- 查询/清理（T-03-009..013/038..040） ---------- */

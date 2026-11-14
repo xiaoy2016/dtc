@@ -213,6 +213,9 @@ const fallback: BridgeApi = {
     purge: async () => ({ removed: 0 }),
     stats: async () => ({ actionCounts: {}, total: 0 }),
     feedback: async () => {},
+    digestRecompute: async () => {
+      throw new Error('浏览器模式不支持摘要重算，请在客户端中使用');
+    },
   },
   b2bSession: {
     start: async () => {

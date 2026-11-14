@@ -71,6 +71,7 @@ import {
 import {
   summarizeBatch,
   summarizeSessionOverview,
+  PROMPT_VER,
   type AiSummaryConfig,
 } from './ai-summarizer';
 import { GUEST_TEXT_SCRIPT_V2, GUEST_LINKS_SCRIPT_V2, type GuestTextV2 } from './guest-scripts';
@@ -874,7 +875,12 @@ class CruiseEngine {
               const s = r.results[0]?.summary;
               if (s) {
                 this.aiFailStreak = 0;
-                try { attachSummary(digest.digestId, s as unknown as Record<string, unknown>); } catch { /* 摘要挂载失败不影响浏览 */ }
+                try {
+                  attachSummary(digest.digestId, s as unknown as Record<string, unknown>, {
+                    model: this.aiCfg?.model,
+                    promptVer: PROMPT_VER,
+                  });
+                } catch { /* 摘要挂载失败不影响浏览 */ }
                 this.pageSummaries.push(s);
                 relevance = s.relevance;
                 emitEvent({ phase: 'ai', level: s.relevance === 'noise' ? 'info' : 'success', message: `「${site.name}」${s.saw}｜${s.summary}` });

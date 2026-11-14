@@ -98,6 +98,7 @@ const bridge: BridgeApi = {
     purge: (retentionDays) => ipcRenderer.invoke('b2b:blog.purge', retentionDays),
     stats: (query) => ipcRenderer.invoke('b2b:blog.stats', query),
     feedback: (id, fb) => ipcRenderer.invoke('b2b:blog.feedback', id, fb),
+    digestRecompute: (digestId, ai) => ipcRenderer.invoke('b2b:digestRecompute', digestId, ai),
   },
   b2bSession: {
     start: (input) => ipcRenderer.invoke('b2b:session.start', input),

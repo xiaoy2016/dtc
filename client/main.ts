@@ -619,6 +619,8 @@ function registerIpc() {
   ipcMain.handle('b2b:blog.purge', guard((_e: any, days: number) => b2bV3.blogPurge(days)));
   ipcMain.handle('b2b:blog.stats', guard((_e: any, query: any) => b2bV3.blogStats(query)));
   ipcMain.handle('b2b:blog.feedback', guard((_e: any, id: string, fb: any) => b2bV3.blogFeedback(id, fb)));
+  // digest 单阶段重算（T-07-006，ADR-0017）：派生摘要凭原始 blocks 重建，同 id UPSERT
+  ipcMain.handle('b2b:digestRecompute', guard((_e: any, digestId: string, ai: any) => b2bV3.digestRecompute(digestId, ai)));
   ipcMain.handle('b2b:session.start', guard((_e: any, input: any) => b2bV3.sessionStart(input)));
   ipcMain.handle('b2b:session.pause', guard(() => b2bV3.sessionPause()));
   ipcMain.handle('b2b:session.resume', guard(() => b2bV3.sessionResume()));

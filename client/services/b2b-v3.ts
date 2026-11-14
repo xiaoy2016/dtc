@@ -16,12 +16,14 @@ import type {
   B2bBrowseLog,
   B2bBrowseLogQuery,
   B2bCruiseConfig,
+  B2bCruiseAiConfig,
   B2bCruiseSession,
   B2bLoginState,
   B2bRecoveryItem,
   B2bRecoveryMode,
   B2bSite,
   PageDigest,
+  LLMProviderId,
 } from '../shared/contract';
 import {
   siteListAll,
@@ -40,7 +42,11 @@ import {
   cruiseLoginStates,
 } from './b2b/cruise-engine';
 import { isInCooldown } from './b2b-login';
-import { b2bCkptListBySession } from './sqlite';
+import { b2bCkptListBySession, b2bDigestGet } from './sqlite';
+import { secureRead } from './secure-store';
+import { SECURE_KEY } from '../shared/secure-keys';
+import { summarizePage, PROMPT_VER } from './b2b/ai-summarizer';
+import { DIGEST_RULE_VER, attachSummary, logSummarized } from './browse-logger';
 import {
   queryLogs,
   getLogDetail,
@@ -143,6 +149,61 @@ export function blogFeedback(id: string, feedback: 'up' | 'down' | null): void {
     throw new Error('feedback 必须是 up / down / null');
   }
   setLogFeedback(id, feedback);
+}
+
+/**
+ * digest 单阶段重算（T-07-006，ADR-0017）：派生摘要可由原始内容重建——
+ * 凭 digest 内保留的 blocks（DOM 提取，180 天原始期 > 90 天派生期保证可重算窗口）
+ * 重新生成三段式摘要，同 id UPSERT（不新建 digest 行），追加一条 summarized 流水。
+ */
+export async function digestRecompute(
+  digestId: string,
+  ai: B2bCruiseAiConfig
+): Promise<{ summary: AiPageSummary; processVersion: { model?: string; promptVer?: string; ruleVer?: string } }> {
+  if (!digestId) throw new Error('缺少 digest id');
+  if (!ai?.model) throw new Error('缺少 AI 模型配置');
+  const row = b2bDigestGet(digestId);
+  if (!row) throw new Error('digest 不存在或已清理');
+  if (!row.blocks || row.blocks.length === 0) {
+    throw new Error('原始内容（blocks）缺失，超出可重算窗口——原始数据保留 180 天，派生数据 90 天');
+  }
+  const apiKey = await secureRead(SECURE_KEY.aiApiKey);
+  if (!apiKey) throw new Error('未配置 AI Key，无法重算摘要');
+
+  const digest: PageDigest = {
+    digestId: row.id,
+    url: row.url,
+    title: row.title,
+    headings: row.headings,
+    blocks: row.blocks,
+    entities: {
+      companies: row.entities.companies ?? [],
+      regions: row.entities.regions ?? [],
+      dates: row.entities.dates ?? [],
+      amounts: row.entities.amounts ?? [],
+    },
+    keywordsHit: row.keywordsHit,
+    relevancePre: row.relevancePre,
+    createdAt: row.createdAt,
+  };
+
+  const r = await summarizePage(
+    { provider: ai.provider as LLMProviderId, model: ai.model, baseUrl: ai.baseUrl, apiKey },
+    digest
+  );
+  if (!r.summary) {
+    throw new Error(`重算失败（${r.reason ?? 'unknown'}）：可稍后重试`);
+  }
+
+  const meta = { model: ai.model, promptVer: PROMPT_VER };
+  attachSummary(digestId, r.summary as unknown as Record<string, unknown>, meta);
+  // 重算流水：action='summarized'，session/site 置空（非巡航场景，手动触发）
+  logSummarized('', '', row.url, digestId, r.summary.relevance, r.summary.relevanceScore);
+
+  return {
+    summary: r.summary,
+    processVersion: { ...meta, ruleVer: row.processVersion?.ruleVer ?? DIGEST_RULE_VER },
+  };
 }
 
 /* ---------- 巡航会话（WP-08 已实装：引擎单例） ---------- */

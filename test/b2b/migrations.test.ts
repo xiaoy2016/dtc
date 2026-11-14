@@ -79,6 +79,7 @@ describe('迁移框架（ADR-0015）', () => {
     conn.prepare("INSERT INTO marks VALUES ('a', '1')").run();
 
     const failingVersion = latestVersion() + 1;
+    const lastGoodVersion = latestVersion(); // v1..vN（含 v2 digest 补列）全部成功后停在这里
     const failing: (typeof MIGRATIONS)[number] = {
       version: failingVersion,
       name: 'boom-migration',
@@ -105,7 +106,7 @@ describe('迁移框架（ADR-0015）', () => {
       // 回滚：半途插入的行不存在；user_version 停在迁移前
       const rows = (conn.prepare('SELECT COUNT(*) AS c FROM marks').get() as { c: number }).c;
       expect(rows).toBe(1);
-      expect(conn.pragma('user_version', { simple: true })).toBe(1); // 停在最后成功的 v1（baseline）
+      expect(conn.pragma('user_version', { simple: true })).toBe(lastGoodVersion); // 停在最后成功的版本
     } finally {
       MIGRATIONS.splice(saved);
       conn.close();

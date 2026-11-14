@@ -25,6 +25,20 @@ registerMigration({
   up: (d) => applyBaselineSchema(d),
 });
 
+// v2（T-07-006，ADR-0017）：digest 处理版本列（模型/提示词/规则版本 JSON），存量库补列
+registerMigration({
+  version: 2,
+  name: 'digest-process-version',
+  up: (d) => {
+    const cols = (d.prepare('PRAGMA table_info(b2b_page_digests)').all() as Array<{ name: string }>).map(
+      (c) => c.name
+    );
+    if (!cols.includes('process_version')) {
+      d.exec('ALTER TABLE b2b_page_digests ADD COLUMN process_version TEXT');
+    }
+  },
+});
+
 // ---------- 单例数据库 ----------
 
 let db: any = null;
@@ -370,6 +384,7 @@ export function applyBaselineSchema(d: any) {
       keywords_hit  TEXT NOT NULL DEFAULT '[]',
       relevance_pre INTEGER NOT NULL DEFAULT 0,
       summary_json  TEXT,
+      process_version TEXT,
       created_at    TEXT NOT NULL
     );
     CREATE INDEX IF NOT EXISTS idx_b2b_digests_url_hash ON b2b_page_digests(url_hash);

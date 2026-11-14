@@ -600,12 +600,24 @@ export interface B2bDigestRow {
   relevancePre: number;
   /** AiPageSummary JSON（1:1 挂载，WP-06 写入） */
   summary?: Record<string, unknown>;
+  /** 处理版本（T-07-006，ADR-0017）：{model, promptVer, ruleVer}——派生可追溯/可重算 */
+  processVersion?: DigestProcessVersion;
   createdAt: string;
+}
+
+export interface DigestProcessVersion {
+  /** 生成摘要的模型名（AI 摘要挂载时记录） */
+  model?: string;
+  /** 摘要提示词版本（PROMPT_VER） */
+  promptVer?: string;
+  /** digest 构建规则版本（WP-05 关键词/实体抽取规则） */
+  ruleVer?: string;
 }
 
 interface B2bDigestDbRow {
   id: string; url: string; url_hash: string; title: string; headings: string; blocks: string;
-  entities: string; keywords_hit: string; relevance_pre: number; summary_json: string | null; created_at: string;
+  entities: string; keywords_hit: string; relevance_pre: number; summary_json: string | null;
+  process_version: string | null; created_at: string;
 }
 
 function mapDigestRow(r: B2bDigestDbRow): B2bDigestRow {
@@ -616,6 +628,7 @@ function mapDigestRow(r: B2bDigestDbRow): B2bDigestRow {
     keywordsHit: safeParse<string[]>(r.keywords_hit, []),
     relevancePre: r.relevance_pre,
     summary: r.summary_json ? safeParse<Record<string, unknown>>(r.summary_json, {}) : undefined,
+    processVersion: r.process_version ? safeParse<DigestProcessVersion>(r.process_version, {}) : undefined,
     createdAt: r.created_at,
   };
 }
@@ -624,9 +637,9 @@ export function b2bDigestInsert(row: B2bDigestRow): void {
   getDb()
     .prepare(
       `INSERT INTO b2b_page_digests
-         (id, url, url_hash, title, headings, blocks, entities, keywords_hit, relevance_pre, summary_json, created_at)
+         (id, url, url_hash, title, headings, blocks, entities, keywords_hit, relevance_pre, summary_json, process_version, created_at)
        VALUES
-         (@id, @url, @urlHash, @title, @headings, @blocks, @entities, @keywordsHit, @relevancePre, @summaryJson, @createdAt)`
+         (@id, @url, @urlHash, @title, @headings, @blocks, @entities, @keywordsHit, @relevancePre, @summaryJson, @processVersion, @createdAt)`
     )
     .run({
       ...row,
@@ -635,6 +648,7 @@ export function b2bDigestInsert(row: B2bDigestRow): void {
       entities: JSON.stringify(row.entities ?? {}),
       keywordsHit: JSON.stringify(row.keywordsHit ?? []),
       summaryJson: row.summary ? JSON.stringify(row.summary) : null,
+      processVersion: row.processVersion ? JSON.stringify(row.processVersion) : null,
     });
 }
 
@@ -653,10 +667,30 @@ export function b2bDigestGetByUrlHash(urlHash: string): B2bDigestRow | undefined
   return row ? mapDigestRow(row) : undefined;
 }
 
-export function b2bDigestSetSummary(id: string, summary: Record<string, unknown>): void {
-  getDb()
-    .prepare('UPDATE b2b_page_digests SET summary_json = ? WHERE id = ?')
-    .run(JSON.stringify(summary), id);
+/** 摘要挂载（含处理版本，T-07-006/ADR-0017）：同 id UPSERT，不新建行；meta 合并进既有 process_version（保留 ruleVer） */
+export function b2bDigestSetSummary(
+  id: string,
+  summary: Record<string, unknown>,
+  meta?: DigestProcessVersion
+): void {
+  const d = getDb();
+  let processVersion: string | null = null;
+  if (meta) {
+    const row = d.prepare('SELECT process_version FROM b2b_page_digests WHERE id = ?').get(id) as
+      | { process_version: string | null }
+      | undefined;
+    const merged = {
+      ...(row?.process_version ? safeParse<DigestProcessVersion>(row.process_version, {}) : {}),
+      ...meta,
+    };
+    processVersion = JSON.stringify(merged);
+  }
+  d.prepare(
+    `UPDATE b2b_page_digests
+       SET summary_json = ?
+         ${meta ? ', process_version = ?' : ''}
+       WHERE id = ?`
+  ).run(...(meta ? [JSON.stringify(summary), processVersion, id] : [JSON.stringify(summary), id]));
 }
 
 export interface B2bCompanyRow {
