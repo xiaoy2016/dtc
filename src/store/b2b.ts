@@ -400,7 +400,6 @@ export const useB2bStore = create<B2bState>()((set, get) => ({
       const sites = await bridge.b2bSites.list();
       set({ sites, sitesLoadedV3: true });
     } catch (e) {
-      set({ sitesLoadedV3: true });
       toast.error((e as Error).message || '网站池加载失败');
     }
   },
@@ -623,7 +622,9 @@ export const useB2bStore = create<B2bState>()((set, get) => ({
             set({ step: hasLeads ? 'companies' : 'logs' });
           });
         }
-      }).catch(() => {});
+      }).catch((e) => {
+        toast.error(`会话状态刷新失败：${(e as Error).message || '未知错误'}`);
+      });
     }
     // 暂停 → 直接进入下一步看成果（用户决策 2026-09-28）
     if (ev.phase === 'done' && typeof ev.message === 'string' && ev.message.includes('巡航已暂停')) {
@@ -651,8 +652,14 @@ export const useB2bStore = create<B2bState>()((set, get) => ({
     useEmbedBrowser.getState().openUrl(src.url, src.name);
   },
 
-  stopCruise: () => {
-    void bridge.b2b.cruiseStop();
+  stopCruise: async () => {
+    try {
+      await bridge.b2b.cruiseStop();
+      set({ cruising: false, progress: null, progressText: '巡航已停止' });
+    } catch (e) {
+      toast.error((e as Error).message || '停止失败');
+      set({ cruising: false });
+    }
   },
 
   cruise: async (rounds, maxPages) => {
@@ -796,7 +803,6 @@ export const useB2bStore = create<B2bState>()((set, get) => ({
       });
       set({ companies, companiesLoaded: true });
     } catch (e) {
-      set({ companiesLoaded: true });
       toast.error((e as Error).message || '线索池加载失败');
     }
   },
@@ -815,6 +821,7 @@ export const useB2bStore = create<B2bState>()((set, get) => ({
 
   /** 重置工作流：清库 + 渲染层状态复位 + 重建干净默认站点池 */
   resetWorkflow: async () => {
+    if (minScoreTimer) { clearTimeout(minScoreTimer); minScoreTimer = null; }
     try {
       await bridge.b2b.resetWorkflow();
       set({

@@ -24,6 +24,8 @@ export interface ContractState {
   reload: () => Promise<void>;
   insert: (item: ContractInsertInput) => Promise<string>;
   update: (id: string, patch: ContractPatchInput) => Promise<void>;
+  /** 状态推进（主进程状态机守卫）：省略 toStatus 按线性下一状态，仅可显式 'Terminated' 终止 */
+  advance: (id: string, toStatus?: 'Terminated') => Promise<ContractRecord>;
   remove: (id: string) => Promise<void>;
   clear: () => Promise<void>;
   count: () => Promise<number>;
@@ -67,6 +69,14 @@ export const useContractsStore = create<ContractState>()((set, get) => ({
           : c
       ),
     }));
+  },
+
+  advance: async (id, toStatus) => {
+    const row = await bridge.contract.advance(id, toStatus);
+    set((s) => ({
+      items: s.items.map((c) => (c.id === id ? row : c)),
+    }));
+    return row;
   },
 
   remove: async (id) => {

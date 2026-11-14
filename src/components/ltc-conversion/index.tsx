@@ -1,14 +1,26 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useContractsStore } from '@/store/contracts';
 import type { ContractRecord } from '../../../electron/shared/contract';
-import { FileText, CheckCircle, Clock, PenTool, Search, Filter, Plus, Loader2 } from 'lucide-react';
-import { motion } from 'motion/react';
+import { FileText, CheckCircle, Clock, PenTool, Search, Plus, Loader2 } from 'lucide-react';
+import { AnimatePresence, motion } from 'motion/react';
 import { formatCurrency } from '@/lib/utils';
 import { StatusBadge as BaseStatusBadge } from '@/components/ui/StatusBadge';
-import { CONTRACT_STATUS_META, CONTRACT_STATUS_LABELS as STATUS_LABELS } from '@/lib/labels';
+import {
+  CONTRACT_STATUS_FLOW,
+  CONTRACT_STATUS_META,
+  CONTRACT_STATUS_LABELS as STATUS_LABELS,
+} from '@/lib/labels';
+import { toast } from '@/components/ui/Toast';
+import ContractFormModal from './parts/ContractFormModal';
+import ContractDetailDrawer from './parts/ContractDetailDrawer';
 
-/** 合同状态 → 徽标映射；样式来自 labels 唯一来源，渲染实现复用 ui/StatusBadge */
-const STATUS_ORDER: ContractRecord['status'][] = ['Quoted', 'Signed', 'Paid', 'Completed'];
+/** 合同状态 → 徽标映射；样式来自 labels 唯一来源，渲染实现复用 ui/StatusBadge。
+ *  流转顺序也来自 labels（末位 Terminated 仅供状态筛选下拉选择） */
+const STATUS_ORDER = CONTRACT_STATUS_FLOW;
+/** 线性流转路径（不含终态），行内推进按钮的目标状态文案用 */
+const LINEAR_FLOW: ContractRecord['status'][] = STATUS_ORDER.filter((s) => s !== 'Terminated');
+/** 终态：进入后不可再推进 */
+const TERMINAL_STATUS: ContractRecord['status'][] = ['Completed', 'Terminated'];
 
 const ContractStatusBadge = ({ status }: { status: ContractRecord['status'] }) => (
   <BaseStatusBadge
@@ -27,9 +39,12 @@ const fmtDate = (iso: string) => {
 };
 
 export default function LTCManagement() {
-  const { items, loaded, loading, load, update } = useContractsStore();
+  const { items, loaded, loading, load, advance } = useContractsStore();
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<ContractRecord['status'] | 'all'>('all');
+  const [formOpen, setFormOpen] = useState(false);
+  const [editing, setEditing] = useState<ContractRecord | null>(null);
+  const [detail, setDetail] = useState<ContractRecord | null>(null);
 
   useEffect(() => {
     if (!loaded) load();
@@ -46,19 +61,44 @@ export default function LTCManagement() {
   }, [items, search, statusFilter]);
 
   const stats = useMemo(() => {
-    const pendingSign = items.filter((c) => c.status === 'Quoted' || c.status === 'Signed').length;
-    const pendingPaid = items
+    // 已终止合同不参与经营统计
+    const active = items.filter((c) => c.status !== 'Terminated');
+    const pendingSign = active.filter((c) => c.status === 'Quoted' || c.status === 'Signed').length;
+    const pendingPaid = active
       .filter((c) => c.status === 'Signed')
       .reduce((sum, c) => sum + c.amount, 0);
-    const completed = items.filter((c) => c.status === 'Completed').length;
+    const completed = active.filter((c) => c.status === 'Completed').length;
     return { pendingSign, pendingPaid, completed };
   }, [items]);
 
-  const advanceStatus = (contract: ContractRecord) => {
-    const idx = STATUS_ORDER.indexOf(contract.status);
-    if (idx < 0 || idx >= STATUS_ORDER.length - 1) return;
-    const next = STATUS_ORDER[idx + 1];
-    update(contract.id, { status: next });
+  /**
+   * 状态推进（行内按钮 / 详情抽屉共用）。
+   * 省略 toStatus 由主进程状态机按线性下一状态推进；守卫失败时主进程抛中文错误。
+   * @returns 推进后的合同行（失败返回 null）
+   */
+  const advanceStatus = async (contract: ContractRecord, toStatus?: 'Terminated') => {
+    try {
+      const row = await advance(contract.id, toStatus);
+      if (toStatus === 'Terminated') {
+        toast.success('合同已终止');
+      } else {
+        toast.success(`已推进到「${STATUS_LABELS[row.status]}」`);
+      }
+      return row;
+    } catch (e) {
+      toast.error(`操作失败：${(e as Error).message}`);
+      return null;
+    }
+  };
+
+  const handleAdvanceFromDrawer = async (contract: ContractRecord) => {
+    const row = await advanceStatus(contract);
+    if (row) setDetail(row);
+  };
+
+  const handleTerminateFromDrawer = async (contract: ContractRecord) => {
+    const row = await advanceStatus(contract, 'Terminated');
+    if (row) setDetail(row);
   };
 
   return (
@@ -119,7 +159,13 @@ export default function LTCManagement() {
               </option>
             ))}
           </select>
-          <button className="flex items-center gap-2 px-4 py-2.5 bg-blue-600 text-white rounded-xl hover:bg-blue-700 transition-all text-sm font-medium">
+          <button
+            onClick={() => {
+              setEditing(null);
+              setFormOpen(true);
+            }}
+            className="flex items-center gap-2 px-4 py-2.5 bg-blue-600 text-white rounded-xl hover:bg-blue-700 transition-all text-sm font-medium"
+          >
             <Plus size={18} />
             <span>新建合同</span>
           </button>
@@ -183,16 +229,17 @@ export default function LTCManagement() {
                     <td className="px-6 py-4">
                       <div className="flex items-center gap-2 opacity-0 group-hover:opacity-100 transition-opacity">
                         <button
+                          onClick={() => setDetail(contract)}
                           className="p-2 text-blue-600 hover:bg-blue-50 rounded-lg transition-colors"
                           title="查看详情"
                         >
                           <FileText size={16} />
                         </button>
-                        {contract.status !== 'Completed' && (
+                        {!TERMINAL_STATUS.includes(contract.status) && (
                           <button
-                            onClick={() => advanceStatus(contract)}
+                            onClick={() => void advanceStatus(contract)}
                             className="p-2 text-emerald-600 hover:bg-emerald-50 rounded-lg transition-colors"
-                            title={`推进到「${STATUS_LABELS[STATUS_ORDER[STATUS_ORDER.indexOf(contract.status) + 1]]}」`}
+                            title={`推进到「${STATUS_LABELS[LINEAR_FLOW[LINEAR_FLOW.indexOf(contract.status) + 1]]}」`}
                           >
                             <CheckCircle size={16} />
                           </button>
@@ -206,6 +253,30 @@ export default function LTCManagement() {
           </div>
         )}
       </div>
+
+      {/* 详情抽屉 + 新建/编辑弹窗 */}
+      <AnimatePresence>
+        {detail && (
+          <ContractDetailDrawer
+            key={detail.id}
+            contract={detail}
+            onClose={() => setDetail(null)}
+            onAdvance={handleAdvanceFromDrawer}
+            onTerminate={handleTerminateFromDrawer}
+            onEdit={(c) => {
+              setDetail(null);
+              setEditing(c);
+              setFormOpen(true);
+            }}
+          />
+        )}
+      </AnimatePresence>
+      <ContractFormModal
+        open={formOpen}
+        editing={editing}
+        onClose={() => setFormOpen(false)}
+        onSaved={() => setFormOpen(false)}
+      />
     </div>
   );
 }

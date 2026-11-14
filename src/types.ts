@@ -29,7 +29,6 @@ export type ContentType = 'Video' | 'Article' | 'Campaign';
 export type CalendarViewMode = 'day' | 'week' | 'month';
 
 export type TicketType = 
-  | 'LeadFollowUp'           // 线索跟进
   | 'Appointment'            // 预约单
   | 'Reception'              // 到店接待
   | 'Measurement'            // 上门量尺

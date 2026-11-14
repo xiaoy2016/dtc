@@ -96,8 +96,12 @@ export default function LeadManagement() {
     const currentHistory = selectedLead.followUpHistory ?? [];
     const nextGrade = (updatedGrade || selectedLead.grade) as LeadGrade;
 
+    // 仅「跟进中/有效线索」随跟进置回 Following；已预约/已成交不回退
+    const resetStatus =
+      selectedLead.status === 'Following' || selectedLead.status === 'Valid';
+
     const patch = {
-      status: 'Following' as LeadStatus,
+      ...(resetStatus ? { status: 'Following' as LeadStatus } : {}),
       grade: nextGrade,
       nextFollowUp: nextFollowUpDate || selectedLead.nextFollowUp,
       followUpCount: (selectedLead.followUpCount ?? 0) + 1,
@@ -132,6 +136,7 @@ export default function LeadManagement() {
     if (!selectedLead) return;
     const now = new Date().toLocaleString();
     const currentHistory = selectedLead.followUpHistory ?? [];
+    const prevStatus = selectedLead.status;
 
     const patch = {
       status: 'Appointed' as LeadStatus,
@@ -148,34 +153,44 @@ export default function LeadManagement() {
 
     try {
       await updating(selectedLead.id, patch);
-
-      // 跨模块联动：预约确认 → 自动创建 Appointment 工单
-      try {
-        await createTicket({
-          type: 'Appointment',
-          status: 'Pending',
-          leadId: selectedLead.id,
-          customerName: selectedLead.name,
-          customerPhone: selectedLead.phone,
-          leadGrade: selectedLead.grade ?? null,
-          appointmentTime: `${appointmentData.date}T${appointmentData.time}`,
-          appointmentLocation: appointmentData.location,
-          contactPerson: selectedLead.name,
-          communicationNotes: appointmentData.notes,
-          demandPreference: selectedLead.demand,
-          budget: selectedLead.budget || undefined,
-        });
-      } catch (ticketErr) {
-        console.warn('[LeadManagement] Appointment 工单创建失败（不影响预约流程）:', ticketErr);
-      }
-
-      setIsAppointmentModalOpen(false);
-      setSelectedLead(null);
-      setAppointmentData(EMPTY_APPOINTMENT);
-      toast.success('预约已确认，客户档案已建立');
     } catch (e) {
       toast.error(`保存失败：${(e as Error).message}`);
+      return;
     }
+
+    // 跨模块联动：预约确认 → 自动创建 Appointment 工单。
+    // 工单创建失败必须回滚线索状态，否则出现「线索已预约但服务追踪无工单」的断链。
+    try {
+      await createTicket({
+        type: 'Appointment',
+        status: 'Pending',
+        leadId: selectedLead.id,
+        customerName: selectedLead.name,
+        customerPhone: selectedLead.phone,
+        leadGrade: selectedLead.grade ?? null,
+        appointmentTime: `${appointmentData.date}T${appointmentData.time}`,
+        appointmentLocation: appointmentData.location,
+        contactPerson: selectedLead.name,
+        communicationNotes: appointmentData.notes,
+        demandPreference: selectedLead.demand,
+        budget: selectedLead.budget || undefined,
+      });
+    } catch (ticketErr) {
+      try {
+        await updating(selectedLead.id, { status: prevStatus });
+      } catch {
+        /* 回滚失败时以错误提示为准，避免覆盖真实失败原因 */
+      }
+      toast.error(
+        `服务工单创建失败，已回滚预约状态：${(ticketErr as Error).message}`
+      );
+      return;
+    }
+
+    setIsAppointmentModalOpen(false);
+    setSelectedLead(null);
+    setAppointmentData(EMPTY_APPOINTMENT);
+    toast.success('预约已确认，客户档案已建立');
   };
 
   const handleUpdateStatus = async (status: LeadStatus) => {

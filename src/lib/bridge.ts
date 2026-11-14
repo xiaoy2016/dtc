@@ -259,6 +259,10 @@ const fallback: BridgeApi = {
     remove: async () => {},
     clear: async () => {},
     count: async () => 0,
+    // 浏览器模式不支持成交转化（涉及主进程事务与 SQLite），与评论线索推进同策略
+    convertToContract: async () => {
+      throw new Error('浏览器模式不支持线索成交转化，请使用桌面端');
+    },
   },
   commentLead: {
     list: async () => [],
@@ -324,6 +328,7 @@ const fallback: BridgeApi = {
       qualified: 0,
       failed: 0,
       shotsPending: 0,
+      shotsDropped: 0,
     }),
     pullShots: async () => [],
     abort: async () => {},
@@ -426,6 +431,9 @@ const fallback: BridgeApi = {
     get: async () => null,
     insert: async (item) => ({ id: item.id ?? 'web' }),
     update: async () => {},
+    advance: async () => {
+      throw new Error('浏览器模式不支持合同状态推进，请使用桌面端');
+    },
     remove: async () => {},
     clear: async () => {},
     count: async () => 0,

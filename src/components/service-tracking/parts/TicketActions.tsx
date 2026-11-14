@@ -1,6 +1,5 @@
 import {
   CheckCircle2,
-  Calendar,
   ArrowRight,
   Store,
   MessageSquare,
@@ -31,26 +30,6 @@ export default function TicketActions({ ticket, onAdvance }: Props) {
         </button>
       )}
 
-      {ticket.type === 'LeadFollowUp' &&
-        nextTicketStatuses(ticket.type, ticket.status).includes('ToBeAppointed') && (
-          <button
-            onClick={() => onAdvance(ticket.id, 'ToBeAppointed', '已完成初步沟通，等待预约')}
-            className="w-full py-3 bg-blue-600 text-white rounded-xl font-bold flex items-center justify-center gap-2 hover:bg-blue-700 transition-all"
-          >
-            <Calendar size={18} />
-            发起预约申请
-          </button>
-        )}
-      {ticket.type === 'LeadFollowUp' &&
-        nextTicketStatuses(ticket.type, ticket.status).includes('Appointed') && (
-          <button
-            onClick={() => onAdvance(ticket.id, 'Appointed', '客户已确认预约时间')}
-            className="w-full py-3 bg-purple-600 text-white rounded-xl font-bold flex items-center justify-center gap-2 hover:bg-purple-700 transition-all"
-          >
-            <Calendar size={18} />
-            确认预约成功
-          </button>
-        )}
       {ticket.type === 'Appointment' &&
         nextTicketStatuses(ticket.type, ticket.status).includes('Arrived') && (
           <button
@@ -64,7 +43,7 @@ export default function TicketActions({ ticket, onAdvance }: Props) {
       {ticket.status === 'Arrived' &&
         nextTicketStatuses(ticket.type, ticket.status).includes('Completed') && (
           <button
-            onClick={() => onAdvance(ticket.id, 'Completed', '接待完成，转入方案设计阶段')}
+            onClick={() => onAdvance(ticket.id, 'Completed', '接待完成，转入量尺阶段')}
             className="w-full py-3 bg-emerald-600 text-white rounded-xl font-bold flex items-center justify-center gap-2 hover:bg-emerald-700 transition-all"
           >
             <CheckCircle2 size={18} />
@@ -72,7 +51,6 @@ export default function TicketActions({ ticket, onAdvance }: Props) {
           </button>
         )}
       {ticket.status === 'InProgress' &&
-        ticket.type !== 'LeadFollowUp' &&
         nextTicketStatuses(ticket.type, ticket.status).includes('Completed') && (
           <button
             onClick={() => {

@@ -126,30 +126,15 @@ export const useLeadsStore = create<LeadState>()((set, get) => ({
   count: async () => bridge.lead.count(),
 
   convertToContract: async (leadId, amount, items) => {
+    // 原子链路：主进程同事务完成「建合同（Quoted）+ 线索标记 Converted」，
+    // 已成交/已存在合同会被主进程拒绝，杜绝两步 IPC 的中间态
+    const { contractId } = await bridge.lead.convertToContract(leadId, { amount, items });
     const lead = await bridge.lead.get(leadId);
-    if (!lead) throw new Error(`线索 ${leadId} 不存在`);
-
-    const { id: contractId } = await bridge.contract.insert({
-      leadId: lead.id,
-      customerName: lead.name,
-      amount: amount ?? lead.budget ?? 0,
-      status: 'Quoted',
-      items: items ?? [],
-    });
-
-    await bridge.lead.update(leadId, {
-      status: 'Converted',
-      isCustomerCreated: true,
-    });
-
     set((s) => ({
       items: s.items.map((i) =>
-        i.id === leadId
-          ? { ...i, status: 'Converted', isCustomerCreated: true, updatedAt: new Date().toISOString() }
-          : i
+        i.id === leadId && lead ? lead : { ...i, status: 'Converted', isCustomerCreated: true }
       ),
     }));
-
     return contractId;
   },
 

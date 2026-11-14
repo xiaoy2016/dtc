@@ -22,6 +22,7 @@ import { useTicketsStore, type TicketRecord, type TicketType, type TicketStatus 
 import { isTicketTerminal } from '../../../electron/shared/ticket-flow';
 import type { TicketPatchInput } from '@/store/tickets';
 import { toast } from '@/components/ui/Toast';
+import { bridge } from '@/lib/bridge';
 import { ticketTypeLabel, ticketStatusLabel } from '@/lib/labels';
 import TicketDetailDrawer from './parts/TicketDetailDrawer';
 import CreateTicketModal from './parts/CreateTicketModal';
@@ -38,7 +39,7 @@ const ServiceTracking: React.FC = () => {
 
   useEffect(() => {
     if (!loaded) {
-      void load({ excludeLeadFollowUp: true });
+      void load();
     }
   }, [loaded, load]);
 
@@ -50,6 +51,7 @@ const ServiceTracking: React.FC = () => {
     { id: 'Appointment', title: '已预约', icon: Calendar, color: 'text-purple-600', bg: 'bg-purple-50' },
     { id: 'Reception', title: '到店接待', icon: Store, color: 'text-amber-600', bg: 'bg-amber-50' },
     { id: 'Design', title: '方案/量尺', icon: Palette, color: 'text-indigo-600', bg: 'bg-indigo-50' },
+    { id: 'RequirementConfirmation', title: '需求确认', icon: FileText, color: 'text-cyan-600', bg: 'bg-cyan-50' },
     { id: 'Completed', title: '已完成', icon: CheckCircle2, color: 'text-emerald-600', bg: 'bg-emerald-50' }
   ];
 
@@ -59,6 +61,9 @@ const ServiceTracking: React.FC = () => {
     }
     if (columnId === 'Design') {
       return tickets.filter(t => (t.type === 'Design' || t.type === 'Measurement') && t.status !== 'Completed');
+    }
+    if (columnId === 'RequirementConfirmation') {
+      return tickets.filter(t => t.type === 'RequirementConfirmation' && t.status !== 'Completed');
     }
     return tickets.filter(t => t.type === columnId && t.status !== 'Completed');
   };
@@ -99,6 +104,25 @@ const ServiceTracking: React.FC = () => {
       toast.success(`状态更新为「${newStatus === 'Completed' ? '已完成' : newStatus}」`);
       if (result.nextTicket) {
         toast.info(`已自动生成后续工单：${result.nextTicket.type} #${result.nextTicket.id}`);
+      }
+      // LTC 转化完整化：需求确认完成 → 自动生成合同草稿（幂等：已有合同只提示不重复建）
+      if (result.ticket.type === 'RequirementConfirmation' && newStatus === 'Completed') {
+        const leadId = result.ticket.leadId;
+        if (!leadId) {
+          toast.info('需求确认完成，可前往线索管理将该线索标记为已成交');
+        } else {
+          const existing = await bridge.contract.list({ leadId });
+          if (existing.length === 0) {
+            await bridge.contract.insert({
+              leadId,
+              customerName: result.ticket.customerName,
+              status: 'Quoted',
+            });
+            toast.success('需求确认完成，已自动生成合同草稿，可前往 LTC 转化查看');
+          } else {
+            toast.info('需求确认完成，该客户已有合同，可前往 LTC 转化查看');
+          }
+        }
       }
       if (selectedTicket?.id === ticketId) {
         setSelectedTicket(result.ticket);
@@ -174,7 +198,7 @@ const ServiceTracking: React.FC = () => {
       </div>
 
       {viewMode === 'board' ? (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3 pb-6 min-h-[calc(100vh-200px)]">
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-3 pb-6 min-h-[calc(100vh-200px)]">
           {columns.map(column => (
             <div key={column.id} className="flex flex-col min-w-0">
               <div className="flex items-center justify-between mb-2.5 px-1">
@@ -205,7 +229,7 @@ const ServiceTracking: React.FC = () => {
                         {ticket.id}
                       </span>
                       <div className="flex gap-1">
-                        {ticket.type === 'LeadFollowUp' && ticket.leadGrade && (
+                        {ticket.leadGrade && (
                           <span className={`px-1 py-0.5 rounded text-[8px] font-bold ${
                             ticket.leadGrade === 'A' ? 'bg-red-50 text-red-600' :
                             ticket.leadGrade === 'B' ? 'bg-orange-50 text-orange-600' :
@@ -228,11 +252,6 @@ const ServiceTracking: React.FC = () => {
                     <h4 className="font-bold text-[13px] text-slate-900 leading-tight mb-0.5 truncate">{ticket.customerName}</h4>
                     <div className="flex items-center gap-1.5 mb-1.5">
                       <p className="text-[10px] text-slate-500">{ticket.customerPhone}</p>
-                      {ticket.type === 'LeadFollowUp' && (
-                        <span className="text-[8px] text-slate-400 bg-slate-50 px-1 py-0.5 rounded border border-slate-100">
-                          跟进
-                        </span>
-                      )}
                     </div>
 
                     {ticket.appointmentTime && (

@@ -46,6 +46,9 @@ export type { ReplySuggestion };
 
 export type RunStatus = 'idle' | 'running' | 'analyzing' | 'engaging';
 
+/** 活跃轮询 interval 引用（runPipeline / runSelfTest 创建，abort 清理） */
+let activePoll: ReturnType<typeof setInterval> | null = null;
+
 export interface MiningFilter {
   stage?: CommentLeadStage;
   sourceType?: 'owned' | 'public';
@@ -267,9 +270,11 @@ export const useMiningStore = create<MiningState>()((set, get) => {
         })
         .catch(() => {});
     }, 900);
+    activePoll = poll;
     try {
       const summary = await bridge.mining.run({ targets });
       clearInterval(poll);
+      activePoll = null;
       await drainShots(); // 批次结束后拉完残留截图
       set({ lastRun: summary, captcha: null });
 
@@ -304,6 +309,7 @@ export const useMiningStore = create<MiningState>()((set, get) => {
       await get().load();
     } catch (e) {
       clearInterval(poll);
+      activePoll = null;
       set({ captcha: null });
       // 批次异常中断也要拉完已产出截图，避免已采集内容丢失
       try {
@@ -355,9 +361,11 @@ export const useMiningStore = create<MiningState>()((set, get) => {
         })
         .catch(() => {});
     }, 700);
+    activePoll = poll;
     try {
       const result = await bridge.mining.runSelfTest();
       clearInterval(poll);
+      activePoll = null;
       await drain();
       await get().load();
       set({
@@ -370,14 +378,17 @@ export const useMiningStore = create<MiningState>()((set, get) => {
       else toast.error('巡航自检未通过，按报告条目排查');
     } catch (e) {
       clearInterval(poll);
+      activePoll = null;
       set({ runStatus: 'idle', captcha: null, progressText: '巡航自检失败' });
       toast.error((e as Error).message || '巡航自检失败');
     }
   },
 
   abort: async () => {
+    if (activePoll) { clearInterval(activePoll); activePoll = null; }
     try {
       await bridge.mining.abort();
+      set({ runStatus: 'idle', captcha: null });
       toast.info('已请求暂停，当前动作完成后停止');
     } catch (e) {
       toast.error((e as Error).message || '暂停失败');
