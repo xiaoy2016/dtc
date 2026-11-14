@@ -7,7 +7,7 @@
 
 import { getDb } from './connection';
 import { leadList, leadGet, leadUpdate, leadUpsert, type LeadInsert } from './leads';
-import { leadDupeInsert, leadDupeSetStatus, mergeLogInsert } from './lead-dupes';
+import { leadDupeInsert, leadDupeGet, leadDupeSetStatus, mergeLogInsert, mergeLogGetById } from './lead-dupes';
 import {
   leadDedupCheck,
   DEFAULT_DEDUP_RULE_CONFIG,
@@ -16,6 +16,7 @@ import {
   type DedupRuleConfig,
 } from '../../shared/lead-dedup';
 import type { LeadCandidate, LeadDuplicateMatch, MergeLogEntry } from '../../shared/contract';
+import { normalizePhone } from '../../shared/lead-normalize';
 
 /** 生成 id 用（dupe/merge 前缀；与 b2b/shared.uid 同构，db 层不反向依赖 b2b） */
 const uid = (prefix: string) =>
@@ -141,20 +142,23 @@ export function mergeLeadPair(
     }
     if (Object.keys(patch).length > 0) leadUpdate(masterId, patch);
 
-    // 关系迁移：指针全部迁往主记录，迁移明细留档（撤销回放依据）
-    const move = (table: string, column: string): { table: string; fromLeadId: string; toLeadId: string; rows: number } => {
-      const res = d
-        .prepare(`UPDATE ${table} SET ${column} = ? WHERE ${column} = ?`)
-        .run(masterId, slaveId);
-      return { table, fromLeadId: slaveId, toLeadId: masterId, rows: res.changes };
+    // 关系迁移：指针全部迁往主记录，迁移行 id 留档（撤销按 ids 精确回迁）
+    const move = (table: string, column: string) => {
+      const movedIds = (
+        d.prepare(`SELECT id FROM ${table} WHERE ${column} = ?`).all(slaveId) as Array<{ id: string }>
+      ).map((r) => r.id);
+      if (movedIds.length === 0) return null;
+      d.prepare(`UPDATE ${table} SET ${column} = ? WHERE ${column} = ?`).run(masterId, slaveId);
+      return { table, fromLeadId: slaveId, toLeadId: masterId, rows: movedIds.length, ids: movedIds };
     };
     const relationMoves = [
       move('tickets', 'lead_id'),
       move('contracts', 'lead_id'),
       move('comment_leads', 'imported_lead_id'),
-    ].filter((m) => m.rows > 0);
+    ].filter((m): m is NonNullable<typeof m> => m !== null);
 
     // 被并记录：保留行 + 指针 + 质量标签置 duplicate（评估/复核历史只读保留）
+    const slaveQualityLabel = slave.quality.label;
     const quality = { ...slave.quality, label: 'duplicate' as const };
     leadUpdate(slaveId, { mergedInto: masterId, quality });
 
@@ -165,6 +169,7 @@ export function mergeLeadPair(
       dupeId: opts.dupeId,
       fieldSources,
       relationMoves,
+      slaveQualityLabel,
       op: 'merge',
       by: opts.by ?? 'user',
       note: opts.note,
@@ -173,4 +178,87 @@ export function mergeLeadPair(
     return entry;
   });
   return run();
+}
+
+/**
+ * 撤销合并（ADR-0007 回放，单事务）：按 merge_log 的 merge 行恢复合并前关系——
+ * 指针按 ids 迁回、补写字段还原为空（合并时只补空，故撤销即清空）、被并记录
+ * merged_into 清除并恢复原质量标签、lead_dupes 回 pending；追加 undo 日志行。
+ */
+export function undoMerge(mergeId: string, opts: { by?: string; note?: string } = {}): MergeLogEntry {
+  const d = getDb();
+  const run = d.transaction((): MergeLogEntry => {
+    const merge = mergeLogGetById(mergeId);
+    if (!merge) throw new Error(`合并日志 ${mergeId} 不存在`);
+    if (merge.op !== 'merge') throw new Error('只能按 merge 日志行撤销');
+    const slave = leadGet(merge.slaveId);
+    if (!slave) throw new Error(`被并记录 ${merge.slaveId} 不存在`);
+    if (slave.mergedInto !== merge.masterId) throw new Error('该合并已被撤销或主被并关系已变更');
+
+    // 字段还原：合并时只补空，撤销即还原为空
+    const revertPatch: Record<string, unknown> = {};
+    for (const field of Object.keys(merge.fieldSources)) {
+      revertPatch[field] = field === 'budget' ? 0 : '';
+    }
+    if (Object.keys(revertPatch).length > 0) leadUpdate(merge.masterId, revertPatch);
+
+    // 指针精确回迁（按日志中的行 id）
+    const undoMoves = merge.relationMoves.map((m) => {
+      let rows = 0;
+      for (const rid of m.ids) {
+        const col = m.table === 'comment_leads' ? 'imported_lead_id' : 'lead_id';
+        const res = d.prepare(`UPDATE ${m.table} SET ${col} = ? WHERE id = ?`).run(m.fromLeadId, rid);
+        rows += res.changes;
+      }
+      return { ...m, rows, fromLeadId: m.toLeadId, toLeadId: m.fromLeadId };
+    });
+
+    // 被并记录恢复：清指针 + 恢复原质量标签
+    const quality = { ...slave.quality, label: merge.slaveQualityLabel ?? 'pending' };
+    leadUpdate(merge.slaveId, { mergedInto: null, quality });
+
+    const entry = mergeLogInsert({
+      id: uid('merge'),
+      masterId: merge.masterId,
+      slaveId: merge.slaveId,
+      dupeId: merge.dupeId,
+      fieldSources: merge.fieldSources,
+      relationMoves: undoMoves,
+      op: 'undo',
+      by: opts.by ?? 'user',
+      note: opts.note,
+    });
+    if (merge.dupeId) leadDupeSetStatus(merge.dupeId, 'pending');
+    return entry;
+  });
+  return run();
+}
+
+/**
+ * 检测队列处置：merge = 按候选建档（临时 id）并软合并进匹配主记录；dismiss = 误报忽略。
+ * 仅 pending 状态可处置。
+ */
+export function leadDupeResolve(id: string, action: 'merge' | 'dismiss'): void {
+  const dupe = leadDupeGet(id);
+  if (!dupe) throw new Error(`检测记录 ${id} 不存在`);
+  if (dupe.status !== 'pending') throw new Error(`检测记录已处置（${dupe.status}）`);
+  if (action === 'dismiss') {
+    leadDupeSetStatus(id, 'dismissed');
+    return;
+  }
+  const master = leadGet(dupe.matchedLeadId);
+  if (!master) throw new Error(`匹配主记录 ${dupe.matchedLeadId} 不存在`);
+  if (master.mergedInto) throw new Error(`匹配主记录已被并入 ${master.mergedInto}，请先撤销该合并`);
+  const phones = dupe.candidate.contacts.map(normalizePhone).filter((c) => /^\d+$/.test(c));
+  const row: LeadInsert = {
+    id: uid('dupelead'),
+    name: dupe.candidate.company,
+    phone: phones[0] ?? '',
+    source: 'manual',
+    grade: 'C',
+    demand: '',
+    budget: 0,
+    status: 'Following',
+  };
+  mergeLeadPair(dupe.matchedLeadId, leadUpsert(row), { dupeId: id, by: 'user', note: '复核队列确认合并' });
 }

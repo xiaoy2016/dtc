@@ -269,6 +269,15 @@ const fallback: BridgeApi = {
     },
     // 浏览器模式不支持去重复核队列（读 SQLite）
     dupeList: async () => [],
+    dupeResolve: async () => {
+      throw new Error('浏览器模式不支持去重复核处置，请使用桌面端');
+    },
+    merge: async () => {
+      throw new Error('浏览器模式不支持线索合并，请使用桌面端');
+    },
+    undoMerge: async () => {
+      throw new Error('浏览器模式不支持撤销合并，请使用桌面端');
+    },
   },
   commentLead: {
     list: async () => [],

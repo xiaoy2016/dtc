@@ -959,8 +959,10 @@ export interface MergeLogEntry {
   dupeId?: string;
   /** 字段来源：补写到主记录的字段 → 来源 leadId（FR-E9.2 字段来源可追溯） */
   fieldSources: Record<string, string>;
-  /** 关系迁移记录：tickets/contracts/comment_leads 指针迁移明细 */
-  relationMoves: Array<{ table: string; fromLeadId: string; toLeadId: string; rows: number }>;
+  /** 关系迁移记录：指针迁移明细（ids 为被迁移的行 id，撤销按此精确回迁） */
+  relationMoves: Array<{ table: string; fromLeadId: string; toLeadId: string; rows: number; ids: string[] }>;
+  /** 被并记录合并前的质量标签（撤销恢复用） */
+  slaveQualityLabel?: LeadQualityLabel;
   op: 'merge' | 'undo';
   by: string;
   at: string;
@@ -1009,6 +1011,12 @@ export interface LeadApi {
   reviewQuality(id: string, review: LeadQualityReviewInput): Promise<LeadRecord | null>;
   /** FR-E9 检测队列读取（去重复核 UI 数据源） */
   dupeList(query?: { status?: LeadDupeStatus }): Promise<LeadDupe[]>;
+  /** FR-E9 检测队列处置：merge = 按候选建档并软合并进匹配主记录；dismiss = 误报忽略 */
+  dupeResolve(id: string, action: 'merge' | 'dismiss'): Promise<void>;
+  /** FR-E9 人工合并：slave 软合并进 master（ADR-0007），留 merge_log 可撤销 */
+  merge(masterId: string, slaveId: string, opts?: { note?: string }): Promise<void>;
+  /** FR-E9 撤销合并：按 merge_log 回放恢复合并前关系（指针迁回、补写字段还原、dupe 回 pending） */
+  undoMerge(mergeId: string): Promise<void>;
 }
 
 /* ------------------------------ 评论线索（获客专题 v0.4） ------------------------------ */

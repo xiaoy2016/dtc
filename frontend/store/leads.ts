@@ -17,9 +17,11 @@ import type {
   LeadGrade,
   LeadFollowUpEntry,
   LeadQualityReviewInput,
+  LeadDupe,
+  LeadUpsertResult,
 } from '../../client/shared/contract';
 
-export type { LeadRecord, LeadListQuery, LeadInsertInput, LeadPatchInput, LeadStatus, LeadGrade, LeadFollowUpEntry, LeadQualityReviewInput };
+export type { LeadRecord, LeadListQuery, LeadInsertInput, LeadPatchInput, LeadStatus, LeadGrade, LeadFollowUpEntry, LeadQualityReviewInput, LeadDupe, LeadUpsertResult };
 
 export interface LeadState {
   items: LeadRecord[];
@@ -27,12 +29,23 @@ export interface LeadState {
   loading: boolean;
   lastError: string | null;
 
+  /** FR-E9 去重复核队列（pending 状态的检测记录） */
+  dupes: LeadDupe[];
+  dupesLoaded: boolean;
+  loadDupes: () => Promise<void>;
+  /** 复核处置：merge = 按候选建档并合并进主记录；dismiss = 误报忽略 */
+  resolveDupe: (id: string, action: 'merge' | 'dismiss') => Promise<void>;
+  /** 人工合并（被并记录保留行） */
+  mergeLeads: (masterId: string, slaveId: string) => Promise<void>;
+  /** 撤销合并（按 merge_log 回放恢复） */
+  undoMerge: (mergeId: string) => Promise<void>;
+
   /** 从 SQLite 拉取列表（带查询条件） */
   load: (query?: LeadListQuery) => Promise<void>;
   reload: () => Promise<void>;
 
-  /** 单条 upsert（id 冲突时覆盖基础字段） */
-  upsert: (item: LeadInsertInput) => Promise<string>;
+  /** 单条 upsert（id 冲突时覆盖基础字段）；FR-E9：新档过网关，命中返回 queued/autoMerged 元数据 */
+  upsert: (item: LeadInsertInput) => Promise<LeadUpsertResult>;
   /** 批量新增（INSERT OR IGNORE，不覆盖已存在） */
   batchInsert: (items: LeadInsertInput[]) => Promise<string[]>;
   update: (id: string, patch: LeadPatchInput) => Promise<void>;
@@ -66,6 +79,8 @@ export const useLeadsStore = create<LeadState>()((set, get) => ({
   loaded: false,
   loading: false,
   lastError: null,
+  dupes: [],
+  dupesLoaded: false,
 
   load: async (query) => {
     set({ loading: true, lastError: null });
@@ -85,8 +100,8 @@ export const useLeadsStore = create<LeadState>()((set, get) => ({
   },
 
   upsert: async (item) => {
-    const { id } = await bridge.lead.upsert(item);
-    const row = await bridge.lead.get(id);
+    const result = await bridge.lead.upsert(item);
+    const row = result.id ? await bridge.lead.get(result.id) : null;
     if (row) {
       set((s) => {
         const idx = s.items.findIndex((i) => i.id === row.id);
@@ -96,7 +111,8 @@ export const useLeadsStore = create<LeadState>()((set, get) => ({
         return { items: next };
       });
     }
-    return id;
+    void get().loadDupes();
+    return result;
   },
 
   batchInsert: async (items) => {
@@ -148,6 +164,27 @@ export const useLeadsStore = create<LeadState>()((set, get) => ({
     if (row) {
       set((s) => ({ items: s.items.map((i) => (i.id === id ? row : i)) }));
     }
+  },
+
+  loadDupes: async () => {
+    const dupes = await bridge.lead.dupeList({ status: 'pending' });
+    set({ dupes, dupesLoaded: true });
+  },
+
+  resolveDupe: async (id, action) => {
+    await bridge.lead.dupeResolve(id, action);
+    await get().loadDupes();
+    await get().reload();
+  },
+
+  mergeLeads: async (masterId, slaveId) => {
+    await bridge.lead.merge(masterId, slaveId);
+    await get().reload();
+  },
+
+  undoMerge: async (mergeId) => {
+    await bridge.lead.undoMerge(mergeId);
+    await get().reload();
   },
 
   migrateFromCapture: async (pool) => {

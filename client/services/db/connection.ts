@@ -176,6 +176,7 @@ function initSchema() {
       dupe_id       TEXT,
       field_sources TEXT NOT NULL DEFAULT '{}',
       relation_moves TEXT NOT NULL DEFAULT '[]',
+      slave_quality_label TEXT,
       op            TEXT NOT NULL CHECK (op IN ('merge','undo')),
       by            TEXT NOT NULL DEFAULT 'user',
       at            TEXT NOT NULL,
@@ -570,6 +571,12 @@ function initSchema() {
     d.exec(`ALTER TABLE leads ADD COLUMN identity TEXT NOT NULL DEFAULT '{}'`);
   }
   d.exec('CREATE INDEX IF NOT EXISTS idx_leads_merged ON leads(merged_into)');
+
+  // merge_log 补列（存量库升级）：被并记录合并前的质量标签（撤销恢复用）
+  const mergeLogCols = (d.prepare('PRAGMA table_info(merge_log)').all() as Array<{ name: string }>).map((c) => c.name);
+  if (mergeLogCols.length > 0 && !mergeLogCols.includes('slave_quality_label')) {
+    d.exec('ALTER TABLE merge_log ADD COLUMN slave_quality_label TEXT');
+  }
 
   // 存量库迁移：b2b_sources CHECK 约束补 'media' 类型（社媒/搜索：抖音/快手/百度）
   // CHECK 约束无法用 ALTER 修改，只能重建表；判定依据是建表 SQL 里是否已含 'media'

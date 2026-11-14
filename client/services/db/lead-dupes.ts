@@ -4,7 +4,7 @@
  */
 
 import { getDb, safeParse } from './connection';
-import type { LeadCandidate, LeadDupe, LeadDupeStatus, LeadDuplicateMatch, MergeLogEntry } from '../../shared/contract';
+import type { LeadCandidate, LeadDupe, LeadDupeStatus, LeadDuplicateMatch, LeadQualityLabel, MergeLogEntry } from '../../shared/contract';
 
 /* --------------------------- lead_dupes 检测队列 --------------------------- */
 
@@ -63,14 +63,15 @@ export function leadDupeGet(id: string): LeadDupe | null {
   return row ? mapDupeRow(row) : null;
 }
 
-/** 队列状态流转：pending → merged / dismissed；置终态时记 resolved_at */
-export function leadDupeSetStatus(id: string, status: Exclude<LeadDupeStatus, 'pending'>): void {
+/** 队列状态流转：pending → merged / dismissed 置 resolved_at；merged/dismissed → pending 撤销回队（清 resolved_at） */
+export function leadDupeSetStatus(id: string, status: LeadDupeStatus): void {
   const d = getDb();
+  const resolvedAt = status === 'pending' ? null : new Date().toISOString();
   const res = d
     .prepare(
       `UPDATE lead_dupes SET status = @status, resolved_at = @resolvedAt WHERE id = @id`
     )
-    .run({ id, status, resolvedAt: new Date().toISOString() });
+    .run({ id, status, resolvedAt });
   if (res.changes === 0) throw new Error(`检测记录 ${id} 不存在`);
 }
 
@@ -84,6 +85,7 @@ function mapLogRow(r: Record<string, unknown>): MergeLogEntry {
     dupeId: (r.dupe_id as string) || undefined,
     fieldSources: safeParse((r.field_sources as string) ?? '{}', {}),
     relationMoves: safeParse((r.relation_moves as string) ?? '[]', []),
+    slaveQualityLabel: (r.slave_quality_label as LeadQualityLabel) || undefined,
     op: r.op as 'merge' | 'undo',
     by: r.by as string,
     at: r.at as string,
@@ -96,8 +98,8 @@ export function mergeLogInsert(entry: Omit<MergeLogEntry, 'at'> & { at?: string 
   const d = getDb();
   const row: MergeLogEntry = { ...entry, at: entry.at ?? new Date().toISOString() };
   d.prepare(
-    `INSERT INTO merge_log (id, master_id, slave_id, dupe_id, field_sources, relation_moves, op, by, at, note)
-     VALUES (@id, @masterId, @slaveId, @dupeId, @fieldSources, @relationMoves, @op, @by, @at, @note)`
+    `INSERT INTO merge_log (id, master_id, slave_id, dupe_id, field_sources, relation_moves, slave_quality_label, op, by, at, note)
+     VALUES (@id, @masterId, @slaveId, @dupeId, @fieldSources, @relationMoves, @slaveQualityLabel, @op, @by, @at, @note)`
   ).run({
     id: row.id,
     masterId: row.masterId,
@@ -105,6 +107,7 @@ export function mergeLogInsert(entry: Omit<MergeLogEntry, 'at'> & { at?: string 
     dupeId: row.dupeId ?? null,
     fieldSources: JSON.stringify(row.fieldSources),
     relationMoves: JSON.stringify(row.relationMoves),
+    slaveQualityLabel: row.slaveQualityLabel ?? null,
     op: row.op,
     by: row.by,
     at: row.at,
@@ -132,11 +135,23 @@ export function mergeLogList(query: { masterId?: string; slaveId?: string; op?: 
   const where = clauses.length ? `WHERE ${clauses.join(' AND ')}` : '';
   const rows = d
     .prepare(
-      `SELECT id, master_id, slave_id, dupe_id, field_sources, relation_moves, op, by, at, note
+      `SELECT id, master_id, slave_id, dupe_id, field_sources, relation_moves, slave_quality_label, op, by, at, note
        FROM merge_log ${where} ORDER BY at DESC, rowid DESC`
     )
     .all(params) as Array<Record<string, unknown>>;
   return rows.map(mapLogRow);
+}
+
+/** 按 id 单读日志行 */
+export function mergeLogGetById(id: string): MergeLogEntry | null {
+  const d = getDb();
+  const row = d
+    .prepare(
+      `SELECT id, master_id, slave_id, dupe_id, field_sources, relation_moves, slave_quality_label, op, by, at, note
+       FROM merge_log WHERE id = ?`
+    )
+    .get(id) as Record<string, unknown> | undefined;
+  return row ? mapLogRow(row) : null;
 }
 
 /** 取一对主被并记录最近一次未撤销的 merge 行（撤销入口用）；无则返回 null */

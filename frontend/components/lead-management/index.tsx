@@ -7,6 +7,7 @@ import { useTicketsStore } from '@/store/tickets';
 import type { LeadStatus } from '@/types';
 import LeadTable from './parts/LeadTable';
 import LeadDetailDrawer from './parts/LeadDetailDrawer';
+import DupeReviewPanel from './parts/DupeReviewPanel';
 import FollowUpModal from './parts/FollowUpModal';
 import AppointmentModal, { type AppointmentData } from './parts/AppointmentModal';
 import CreateLeadModal, { type NewLeadData } from './parts/CreateLeadModal';
@@ -251,7 +252,7 @@ export default function LeadManagement() {
     }
     const score = newLeadData.grade === 'A' ? 80 : newLeadData.grade === 'B' ? 60 : 40;
     try {
-      await upsertOne({
+      const result = await upsertOne({
         id: uid('lead'),
         name: newLeadData.name.trim(),
         phone: newLeadData.phone,
@@ -264,7 +265,13 @@ export default function LeadManagement() {
       });
       setIsCreateModalOpen(false);
       setNewLeadData(EMPTY_NEW_LEAD);
-      toast.success('线索已录入');
+      if (result.queued) {
+        toast.info(`检测到疑似重复（${result.match?.ruleLevel ?? ''}），已进去重复核队列`);
+      } else if (result.autoMerged) {
+        toast.success(`与现有线索重复，已自动合并进「${items.find((l) => l.id === result.masterId)?.name ?? '主记录'}」`);
+      } else {
+        toast.success('线索已录入');
+      }
     } catch (e) {
       toast.error(`录入失败：${(e as Error).message}`);
     }
@@ -272,6 +279,9 @@ export default function LeadManagement() {
 
   return (
     <div className="space-y-6">
+      {/* FR-E9 去重复核队列（有待确认记录时展示） */}
+      <DupeReviewPanel />
+
       {/* Toolbar + Leads Table（视图下沉至 parts/LeadTable） */}
       <LeadTable
         loaded={loaded}

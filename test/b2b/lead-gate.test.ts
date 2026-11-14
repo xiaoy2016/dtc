@@ -16,6 +16,8 @@ import {
   leadDupeList,
   mergeLogList,
   mergeLeadPair,
+  undoMerge,
+  leadDupeResolve,
   ticketInsert,
   contractInsert,
   ticketList,
@@ -198,6 +200,91 @@ describe('入库口接线：线索池推 CRM', () => {
     expect(r.deduped).toBe(1); // c2 重复进队列
     expect(leadList()).toHaveLength(2);
     expect(leadDupeList({ status: 'pending' })).toHaveLength(1);
+  });
+});
+
+describe('undoMerge 撤销回放（T-E9-006，ADR-0007）', () => {
+  it('按 merge 日志回放：字段还原 / 指针按 ids 迁回 / 质量标签恢复 / dupe 回 pending', () => {
+    leadUpsert({ id: 'lead-master', name: '主记录', source: 'manual', phone: '', demand: '' });
+    leadUpsert({ id: 'lead-slave', name: '被并记录', source: 'manual', phone: '13900000000', demand: '旧需求' });
+    leadUpdate('lead-slave', { quality: { label: 'valid', history: [], reviewHistory: [] } });
+    ticketInsert({ id: 'T1', type: 'Reception', leadId: 'lead-slave', customerName: '被并记录' } as Parameters<typeof ticketInsert>[0]);
+    contractInsert({ id: 'CON1', leadId: 'lead-slave', customerName: '被并记录', amount: 1000, status: 'Quoted', items: [] } as Parameters<typeof contractInsert>[0]);
+    const [cl] = commentLeadUpsertBatch([{ platform: 'douyin', sourceType: 'public', authorName: '王老板', commentText: '咨询' }]).records;
+    // 直接挂到 slave（模拟已导入指针），验证 imported_lead_id 随合并迁移/撤销回迁
+    getDb().prepare(`UPDATE comment_leads SET imported_lead_id = 'lead-slave' WHERE id = ?`).run(cl.id);
+    const entry = mergeLeadPair('lead-master', 'lead-slave');
+    expect(entry.relationMoves.map((m) => m.table)).toContain('comment_leads');
+
+    // 撤销
+    const undo = undoMerge(entry.id);
+    expect(undo.op).toBe('undo');
+
+    // 主记录补写字段还原为空
+    const master = leadGet('lead-master')!;
+    expect(master.phone).toBe('');
+    expect(master.demand).toBe('');
+    // 被并记录：指针清除 + 原质量标签恢复
+    const slave = leadGet('lead-slave')!;
+    expect(slave.mergedInto).toBeNull();
+    expect(slave.quality.label).toBe('valid');
+    // 指针回迁
+    expect(ticketList().find((t) => t.id === 'T1')!.leadId).toBe('lead-slave');
+    expect(contractList().find((c) => c.id === 'CON1')!.leadId).toBe('lead-slave');
+    expect(getDb().prepare(`SELECT imported_lead_id AS v FROM comment_leads WHERE id = ?`).get(cl.id)!.v).toBe('lead-slave');
+    // 列表重新可见
+    expect(leadList().map((l) => l.id)).toContain('lead-slave');
+
+    // 重复撤销被拒绝
+    expect(() => undoMerge(entry.id)).toThrow(/已被撤销/);
+    // 日志 append-only：merge + undo 各一行
+    expect(mergeLogList({ masterId: 'lead-master' }).map((l) => l.op)).toEqual(['undo', 'merge']);
+  });
+
+  it('自动合并路径撤销后 lead_dupes 回 pending', () => {
+    leadDedupGate({ row: row({ id: 'lead-master', phone: '', demand: '', budget: 0 }), candidate: { company: '佛山某某陶瓷有限公司', contacts: ['13800138000'], region: '佛山', signals: [], evidence: '', url: '', hits: 0 } });
+    const r = leadDedupGate({
+      row: row({ id: 'lead-new' }),
+      candidate: { company: '佛山某某陶瓷有限公司', contacts: ['13800138000'], region: '佛山', signals: [], evidence: '', url: '', hits: 0 },
+    });
+    expect(r.action).toBe('auto-merged');
+    expect(leadDupeList({ status: 'merged' })).toHaveLength(1);
+
+    const [mergeLog] = mergeLogList({ masterId: 'lead-master', op: 'merge' });
+    undoMerge(mergeLog.id);
+    expect(leadDupeList({ status: 'pending' }).map((d) => d.id)).toEqual([r.dupeId]);
+    expect(leadGet('lead-new')!.mergedInto).toBeNull();
+  });
+});
+
+describe('leadDupeResolve 复核处置（T-E9-006）', () => {
+  it('dismiss：置终态；再次处置报错', () => {
+    leadUpsert({ id: 'lead-master', name: '主记录', source: 'manual' });
+    leadUpdate('lead-master', { identity: { creditCode: '', websiteHost: '', phones: [], emails: [], nameNorm: '佛山某某陶瓷', regionNorm: '佛山' } });
+    const r = leadDedupGate({ row: row({ id: 'lead-new' }), candidate: { company: '佛山某某陶瓷有限公司', contacts: [], region: '佛山', signals: [], evidence: '', url: '', hits: 0 } });
+    expect(r.action).toBe('queued'); // L4 命中
+
+    const [dupe] = leadDupeList({ status: 'pending' });
+    leadDupeResolve(dupe.id, 'dismiss');
+    expect(leadDupeList({ status: 'dismissed' })).toHaveLength(1);
+    expect(() => leadDupeResolve(dupe.id, 'merge')).toThrow(/已处置/);
+  });
+
+  it('merge：按候选建档并软合并进主记录，dupe 置 merged', () => {
+    // 主记录行内无电话但 identity.phones 已留档（首档候选写入），候选异名同电话 → L3 单独命中进队列
+    leadUpsert({ id: 'lead-master', name: '佛山某某陶瓷', source: 'manual' });
+    leadUpdate('lead-master', { identity: { creditCode: '', websiteHost: '', phones: ['13800138000'], emails: [], nameNorm: '佛山某某陶瓷', regionNorm: '佛山' } });
+    leadDedupGate({ row: row({ id: 'lead-new', name: '完全不同名字公司', phone: '' }), candidate: { company: '完全不同名字公司', contacts: ['13800138000'], region: '广州', signals: [], evidence: '', url: '', hits: 0 } });
+
+    const [dupe] = leadDupeList({ status: 'pending' });
+    expect(dupe.match.ruleLevel).toBe('L3');
+    leadDupeResolve(dupe.id, 'merge');
+
+    expect(leadDupeList({ status: 'merged' })).toHaveLength(1);
+    // 主记录字段补空（候选带电话）
+    expect(leadGet('lead-master')!.phone).toBe('13800138000');
+    // 队列里曾有两个 pending？只有第二个 gate 进队列（第一个是 insert）→ merged 1 条
+    expect(leadList().map((l) => l.id)).toEqual(['lead-master']);
   });
 });
 

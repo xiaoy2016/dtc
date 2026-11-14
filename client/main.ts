@@ -41,6 +41,9 @@ import {
   leadReviewQuality,
   leadRemove,
   leadDupeList,
+  leadDupeResolve,
+  mergeLeadPair,
+  undoMerge,
   leadDedupGate,
   candidateFromLeadInsert,
   leadClear,
@@ -409,6 +412,11 @@ function registerIpc() {
     leadBatchInsert(items as Parameters<typeof leadBatchInsert>[0])
   );
   ipcMain.handle('lead:dupeList', (_e, query) => leadDupeList(query ?? {}));
+  ipcMain.handle('lead:dupeResolve', (_e, id: string, action: 'merge' | 'dismiss') => leadDupeResolve(id, action));
+  ipcMain.handle('lead:merge', (_e, masterId: string, slaveId: string, opts) =>
+    mergeLeadPair(masterId, slaveId, opts ?? {})
+  );
+  ipcMain.handle('lead:undoMerge', (_e, mergeId: string) => undoMerge(mergeId));
   ipcMain.handle('lead:update', (_e, id: string, patch) => leadUpdate(id, patch));
   ipcMain.handle('lead:reviewQuality', (_e, id: string, review) => leadReviewQuality(id, review));
   ipcMain.handle('lead:remove', (_e, id: string) => leadRemove(id));
