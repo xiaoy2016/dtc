@@ -5,7 +5,7 @@
  */
 import { describe, it, expect, beforeEach } from 'vitest';
 import './helpers/mock-electron';
-import { getDb } from '../../electron/services/sqlite';
+import { getDb } from '../../client/services/sqlite';
 import {
   siteListAll,
   siteSave,
@@ -13,7 +13,7 @@ import {
   siteToggle,
   siteEnsureDefaults,
   DEFAULT_SITES,
-} from '../../electron/services/b2b-sites';
+} from '../../client/services/b2b-sites';
 
 const base = (over: Partial<Parameters<typeof siteSave>[0]> = {}) => ({
   id: '',

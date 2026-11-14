@@ -8,9 +8,9 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import './helpers/mock-electron';
-import { GUEST_TEXT_SCRIPT_V2, type GuestTextV2 } from '../../electron/services/b2b/guest-scripts';
-import { buildPageDigest } from '../../electron/services/b2b/reader/digest-builder';
-import { addDigestToPool, poolToDigestText } from '../../electron/services/b2b/reader/pool';
+import { GUEST_TEXT_SCRIPT_V2, type GuestTextV2 } from '../../client/services/b2b/guest-scripts';
+import { buildPageDigest } from '../../client/services/b2b/reader/digest-builder';
+import { addDigestToPool, poolToDigestText } from '../../client/services/b2b/reader/pool';
 
 const fixtureDir = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures');
 

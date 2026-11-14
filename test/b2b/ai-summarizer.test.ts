@@ -4,10 +4,10 @@
  */
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import './helpers/mock-electron';
-import type { PageDigest } from '../../electron/shared/contract';
+import type { PageDigest } from '../../client/shared/contract';
 
 const chatMock = vi.hoisted(() => ({ impl: null as null | ((req: unknown) => Promise<{ text: string; usage?: object }>), calls: [] as unknown[] }));
-vi.mock('../../electron/services/llm', () => ({
+vi.mock('../../client/services/llm', () => ({
   chat: (req: unknown) => {
     chatMock.calls.push(req);
     if (chatMock.impl) return chatMock.impl(req);
@@ -27,7 +27,7 @@ import {
   summarizeSessionOverview,
   PROMPT_VER,
   __resetSummaryCacheForTests,
-} from '../../electron/services/b2b/ai-summarizer';
+} from '../../client/services/b2b/ai-summarizer';
 
 const digest = (over: Partial<PageDigest> = {}): PageDigest => ({
   digestId: 'dg1',

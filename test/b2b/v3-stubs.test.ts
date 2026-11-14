@@ -6,7 +6,7 @@
  */
 import { describe, it, expect, beforeEach } from 'vitest';
 import './helpers/mock-electron';
-import { getDb } from '../../electron/services/sqlite';
+import { getDb } from '../../client/services/sqlite';
 import {
   sitesList,
   sitesUpsert,
@@ -23,7 +23,7 @@ import {
   sessionStop,
   sessionStatus,
   sessionLoginStates,
-} from '../../electron/services/b2b-v3';
+} from '../../client/services/b2b-v3';
 
 describe('b2b-v3 服务（sites 已实装，blog/session 仍为桩）', () => {
   beforeEach(() => {

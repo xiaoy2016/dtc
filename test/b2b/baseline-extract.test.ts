@@ -8,7 +8,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import './helpers/mock-electron';
-import { buildExtractScript } from '../../electron/services/b2b';
+import { buildExtractScript } from '../../client/services/b2b';
 
 const fixtureDir = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures');
 

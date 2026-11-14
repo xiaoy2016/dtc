@@ -17,7 +17,7 @@ import {
   siteKeyOf,
   __resetLoginStateForTests,
   type LoginSiteRef,
-} from '../../electron/services/b2b-login';
+} from '../../client/services/b2b-login';
 
 const site = (over: Partial<LoginSiteRef> = {}): LoginSiteRef => ({
   id: 'site_douyin',

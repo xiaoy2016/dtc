@@ -4,7 +4,7 @@
   "version": "0.1.0",
   "private": true,
   "description": "智客 DTC - 面向经销商的通用 DTC 客户运营管理平台，覆盖线上获客、线索跟进、服务追踪与 LTC 转化全链路。",
-  "main": "dist-electron/electron/main.js",
+  "main": "dist-electron/client/main.js",
   "type": "module",
   "author": "小Y智客",
   "scripts": {

@@ -6,10 +6,10 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import './helpers/mock-electron';
-import { getDb } from '../../electron/services/sqlite';
-import { relevancePreScore } from '../../electron/services/b2b/reader/digest-builder';
-import { buildCompanyRows } from '../../electron/services/b2b';
-import { b2bCompanyUpsertBatch, b2bCompanyList } from '../../electron/services/sqlite';
+import { getDb } from '../../client/services/sqlite';
+import { relevancePreScore } from '../../client/services/b2b/reader/digest-builder';
+import { buildCompanyRows } from '../../client/services/b2b';
+import { b2bCompanyUpsertBatch, b2bCompanyList } from '../../client/services/sqlite';
 
 const goldenPath = path.join(
   path.dirname(fileURLToPath(import.meta.url)),

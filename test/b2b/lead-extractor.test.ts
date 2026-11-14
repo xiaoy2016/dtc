@@ -2,7 +2,7 @@
  * T-16-011：DetailExtractor 黄金用例（真实页面文本样本）。
  */
 import { describe, it, expect } from 'vitest';
-import { extractLeads } from '../../electron/services/b2b/lead-extractor';
+import { extractLeads } from '../../client/services/b2b/lead-extractor';
 
 describe('lead-extractor（线索结构化抽取）', () => {
   it('抽取公司名 + 电话 + 地区 + 信号', () => {

@@ -5,7 +5,7 @@
  */
 import { describe, it, expect, beforeEach } from 'vitest';
 import './helpers/mock-electron';
-import { getDb } from '../../electron/services/sqlite';
+import { getDb } from '../../client/services/sqlite';
 import {
   logSessionStart,
   logSessionEnd,
@@ -28,7 +28,7 @@ import {
   urlHash,
   maskSensitive,
   __resetThrottleForTests,
-} from '../../electron/services/browse-logger';
+} from '../../client/services/browse-logger';
 
 const SID = 'ses_test1';
 const day = (offsetDays: number) =>

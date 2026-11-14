@@ -3,7 +3,7 @@
  */
 import { describe, it, expect } from 'vitest';
 import './helpers/mock-electron';
-import { extractJsonObject, guessSourceType } from '../../electron/services/b2b';
+import { extractJsonObject, guessSourceType } from '../../client/services/b2b';
 
 describe('extractJsonObject 当前行为基线', () => {
   it('标准 JSON 与代码围栏', () => {

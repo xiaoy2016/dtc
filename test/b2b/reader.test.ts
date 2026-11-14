@@ -10,16 +10,16 @@ import {
   mergeParagraphs,
   dedupeByHash,
   fnv1a,
-} from '../../electron/services/b2b/reader/segmenter';
+} from '../../client/services/b2b/reader/segmenter';
 import {
   extractCompanies,
   extractRegions,
   extractDates,
   extractAmounts,
-} from '../../electron/services/b2b/reader/entity';
-import { isPureNoise } from '../../electron/services/b2b/reader/noise';
-import { buildPageDigest, relevancePreScore } from '../../electron/services/b2b/reader/digest-builder';
-import { addDigestToPool, poolToDigestText, POOL_MAX, type DigestPool } from '../../electron/services/b2b/reader/pool';
+} from '../../client/services/b2b/reader/entity';
+import { isPureNoise } from '../../client/services/b2b/reader/noise';
+import { buildPageDigest, relevancePreScore } from '../../client/services/b2b/reader/digest-builder';
+import { addDigestToPool, poolToDigestText, POOL_MAX, type DigestPool } from '../../client/services/b2b/reader/pool';
 
 describe('segmenter（T-05-012..015/062）', () => {
   it('归一化：全角→半角、空白折叠', () => {

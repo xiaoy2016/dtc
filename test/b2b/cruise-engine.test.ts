@@ -4,12 +4,12 @@
  */
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import './helpers/mock-electron';
-import { getDb, b2bIcpReplace } from '../../electron/services/sqlite';
-import { siteSave, siteListAll } from '../../electron/services/b2b-sites';
-import { engine, setCruiseEventSender, dailyKey, dailyCount, bumpDaily } from '../../electron/services/b2b/cruise-engine';
-import { __resetLoginStateForTests } from '../../electron/services/b2b-login';
-import type { EngineWc } from '../../electron/services/b2b/cruise-engine';
-import type { B2bCruiseEvent } from '../../electron/shared/contract';
+import { getDb, b2bIcpReplace } from '../../client/services/sqlite';
+import { siteSave, siteListAll } from '../../client/services/b2b-sites';
+import { engine, setCruiseEventSender, dailyKey, dailyCount, bumpDaily } from '../../client/services/b2b/cruise-engine';
+import { __resetLoginStateForTests } from '../../client/services/b2b-login';
+import type { EngineWc } from '../../client/services/b2b/cruise-engine';
+import type { B2bCruiseEvent } from '../../client/shared/contract';
 
 const LOGIN_KEY = 'hasModal';
 const TEXT_KEY = 'headings';
@@ -266,7 +266,7 @@ describe('引擎全链（mock webContents）', () => {
 });
 
 // —— 辅助：读会话状态/统计 ——
-import { getSession as _getSession, listSessions as _listSessions } from '../../electron/services/browse-logger';
+import { getSession as _getSession, listSessions as _listSessions } from '../../client/services/browse-logger';
 function getSessionStatus(): string | null {
   const sid = _listSessions(1)[0]?.id;
   return sid ? _getSession(sid)!.status : null;

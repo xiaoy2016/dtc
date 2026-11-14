@@ -3,7 +3,7 @@
  */
 import { describe, it, expect, beforeEach } from 'vitest';
 import './helpers/mock-electron';
-import { getDb, b2bCompanyUpsertBatch, b2bCompanyList, type B2bCompanyRow } from '../../electron/services/sqlite';
+import { getDb, b2bCompanyUpsertBatch, b2bCompanyList, type B2bCompanyRow } from '../../client/services/sqlite';
 
 const mk = (id: string, over: Partial<B2bCompanyRow> = {}): B2bCompanyRow => ({
   id,

@@ -5,7 +5,7 @@
  */
 import { describe, it, expect } from 'vitest';
 import './helpers/mock-electron';
-import { cleanName, displayName, buildCompanyRows } from '../../electron/services/b2b';
+import { cleanName, displayName, buildCompanyRows } from '../../client/services/b2b';
 
 const icp = {
   id: 'icp_test',

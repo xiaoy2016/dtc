@@ -5,7 +5,7 @@
  */
 import { describe, it, expect } from 'vitest';
 import './helpers/mock-electron';
-import { collectSnippets } from '../../electron/services/b2b';
+import { collectSnippets } from '../../client/services/b2b';
 
 const keywords = ['精密加工', '机械'];
 

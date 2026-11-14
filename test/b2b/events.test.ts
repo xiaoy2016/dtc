@@ -3,8 +3,8 @@
  */
 import { describe, it, expect, beforeEach } from 'vitest';
 import './helpers/mock-electron';
-import { shouldThrottleEvent, __resetEventThrottleForTests } from '../../electron/services/b2b/cruise-engine';
-import type { B2bCruiseEvent } from '../../electron/shared/contract';
+import { shouldThrottleEvent, __resetEventThrottleForTests } from '../../client/services/b2b/cruise-engine';
+import type { B2bCruiseEvent } from '../../client/shared/contract';
 
 const ev = (over: Partial<B2bCruiseEvent> = {}): B2bCruiseEvent => ({
   phase: 'ai',

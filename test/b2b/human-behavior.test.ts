@@ -13,7 +13,7 @@ import {
   isSensitiveTarget,
   behaviorFor,
   BASE_BEHAVIOR,
-} from '../../electron/services/b2b/human-behavior';
+} from '../../client/services/b2b/human-behavior';
 
 describe('RNG（T-09-021/022）', () => {
   it('同种子同序列；不同种子不同序列', () => {
