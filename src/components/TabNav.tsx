@@ -1,6 +1,5 @@
 import React from 'react';
 import {
-  LayoutDashboard,
   UserPlus,
   FileText,
   TrendingUp,
@@ -25,7 +24,6 @@ interface TabNavProps {
 }
 
 const NAV_ITEMS: NavItem[] = [
-  { id: 'dashboard', label: '运营看板', icon: LayoutDashboard },
   { id: 'channel-config', label: '渠道配置', icon: Plug },
   { id: 'marketing', label: '线上运营', icon: TrendingUp },
   { id: 'publish', label: '投放中心', icon: Rocket },

@@ -5,9 +5,13 @@ import type { ContentPlatform, ScheduleItem, CalendarViewMode } from '../../type
 import { useOnlineOpsStore, todayStr, selectWeekItems } from '@/store/online-ops';
 import { useOpsTicketsStore, useOpsTickets, selectTodayTickets, selectTicketBySchedule, isTicketDone } from '@/store/ops-tickets';
 import { useTicketsStore } from '@/store/tickets';
-import { dispatchTicketsForDate } from '@/services/ops-dispatch';
-import { bridge } from '@/lib/bridge';
 import { useNotificationsStore } from '@/store/notifications';
+import {
+  syncLinkedTicketDates,
+  deleteScheduleCascade,
+  createTicketsAndSync,
+  dispatchAndSyncToday,
+} from '@/services/schedule-mutations';
 import type { TicketRecord } from '@/store/tickets';
 import { useSettingsStore } from '@/store/settings';
 import { toast } from '@/components/ui/Toast';
@@ -21,9 +25,10 @@ import ContentComposerModal from './content/ContentComposerModal';
 import PublishModal, { type PublishOutcome } from './publish/PublishModal';
 import AiPlanModal from './parts/AiPlanModal';
 
-type TabType = 'calendar' | 'tickets' | 'review';
+/** PDCA 工具视图（v0.2 Agent 化：本组件降级为 Agent 面板的工具视图区） */
+export type OpsToolView = 'calendar' | 'tickets' | 'review';
 
-const TABS: { id: TabType; label: string; icon: typeof CalendarIcon; desc: string; stepIndex: number }[] = [
+const TABS: { id: OpsToolView; label: string; icon: typeof CalendarIcon; desc: string; stepIndex: number }[] = [
   { id: 'calendar', label: '① 编排计划 & 发布', icon: CalendarIcon, desc: 'AI 规划 · 日历排期', stepIndex: 0 },
   { id: 'tickets', label: '② 工单', icon: ClipboardList, desc: '收单 → AI 创作 → 投放', stepIndex: 1 },
   { id: 'review', label: '③ 数据复盘', icon: BarChart3, desc: '效果录入 · AI 飞轮', stepIndex: 3 },
@@ -31,10 +36,26 @@ const TABS: { id: TabType; label: string; icon: typeof CalendarIcon; desc: strin
 
 export default function OnlineOps({
   onNavigateAcquisition,
+  embedded = false,
+  activeTab: controlledView,
+  onTabChange,
 }: {
   onNavigateAcquisition?: () => void;
+  /** Agent 面板嵌入模式：紧凑头部与间距（v0.2 M3 T2） */
+  embedded?: boolean;
+  /** 受控工具视图：由 Agent 面板/Agent 指令导航时传入（不传则组件自管） */
+  activeTab?: OpsToolView;
+  onTabChange?: (view: OpsToolView) => void;
 }) {
-  const [activeTab, setActiveTab] = useState<TabType>('calendar');
+  const [localTab, setLocalTab] = useState<OpsToolView>('calendar');
+  const activeTab = controlledView ?? localTab;
+  const switchTab = useCallback(
+    (view: OpsToolView) => {
+      setLocalTab(view);
+      onTabChange?.(view);
+    },
+    [onTabChange]
+  );
 
   // 组件挂载时从 SQLite 加载数据
   const loadFromDb = useOnlineOpsStore((s) => s.loadFromDb);
@@ -48,7 +69,6 @@ export default function OnlineOps({
   const items = useOnlineOpsStore((s) => s.items);
   const addItem = useOnlineOpsStore((s) => s.addItem);
   const updateItem = useOnlineOpsStore((s) => s.updateItem);
-  const removeItem = useOnlineOpsStore((s) => s.removeItem);
   const togglePublished = useOnlineOpsStore((s) => s.togglePublished);
   const aiConfigured = useSettingsStore((s) => Boolean(s.settings.apiKeyConfigured));
 
@@ -56,9 +76,7 @@ export default function OnlineOps({
   const opsTickets = useOpsTickets();
   const loadOpsTickets = useOpsTicketsStore((s) => s.load);
   const advanceOpsTicket = useOpsTicketsStore((s) => s.advance);
-  const createOpsTicket = useOpsTicketsStore((s) => s.createFor);
   const pushNotification = useNotificationsStore((s) => s.push);
-  const syncNotifications = useNotificationsStore((s) => s.syncFromTickets);
 
   useEffect(() => {
     void loadOpsTickets();
@@ -67,8 +85,7 @@ export default function OnlineOps({
   /**
    * OP-22 按日派单：进入模块 / 跨天时，为「今天到期」且尚无工单的排期自动建单。
    * 未来排期不预建（等到期当天派发），过去排期不自动补建；去重幂等，可安全重入。
-   * 注意：派单走底层服务直写 DB，创建的工单必须手动 syncFrom 进工单 store
-   *（工单中心是 store 的派生视图），否则要重启应用才可见——数据会「对不上」。
+   * 派单与消息中心同步收敛在 schedule-mutations 服务（UI 与 Agent 共用）。
    */
   const lastDispatchDate = useRef('');
   useEffect(() => {
@@ -76,35 +93,12 @@ export default function OnlineOps({
     const t = todayStr();
     if (lastDispatchDate.current === t) return;
     lastDispatchDate.current = t;
-    void dispatchTicketsForDate(items, t)
-      .then((result) => {
-        for (const ticket of result.created) {
-          useTicketsStore.getState().syncFrom(ticket);
-        }
-        if (result.created.length) {
-          syncNotifications(result.created, t);
-          toast.info(`今日排期已自动生成 ${result.created.length} 个工单`);
-        }
+    void dispatchAndSyncToday(items, t)
+      .then((count) => {
+        if (count) toast.info(`今日排期已自动生成 ${count} 个工单`);
       })
       .catch((e) => console.error('[online-ops] 今日自动派单失败:', e));
-  }, [loaded, items, syncNotifications]);
-
-  /** OP-22：排期改期后，级联同步关联未完成工单的到期日与执行时间 */
-  const syncLinkedTicketDates = useCallback(async (scheduleId: string, date: string, time?: string) => {
-    const linked = useTicketsStore
-      .getState()
-      .items.filter((t) => t.opsScheduleId === scheduleId && !isTicketDone(t.status));
-    for (const t of linked) {
-      try {
-        await useTicketsStore.getState().update(t.id, {
-          dueDate: date,
-          executionTime: `${date} ${time || '待定'}`,
-        });
-      } catch (e) {
-        toast.error(`同步工单到期日失败：${(e as Error).message}`);
-      }
-    }
-  }, []);
+  }, [loaded, items]);
 
   /** 工单 → AI 创作：待处理工单同步推进为进行中，再打开创作弹窗 */
   const handleExecuteTicket = useCallback(
@@ -122,22 +116,18 @@ export default function OnlineOps({
   );
 
   /** 为单条排期补建工单（手动添加的排期也纳入待办） */
-  const handleCreateTicket = useCallback(
-    async (item: ScheduleItem) => {
-      try {
-        const result = await createOpsTicket([item]);
-        if (result.created.length) {
-          syncNotifications(result.created, todayStr());
-          toast.success('已生成待办工单，到期日与排期日期一致');
-        } else {
-          toast.info('该排期已有未完成工单，无需重复建单');
-        }
-      } catch (e) {
-        toast.error(`生成工单失败：${(e as Error).message}`);
+  const handleCreateTicket = useCallback(async (item: ScheduleItem) => {
+    try {
+      const created = await createTicketsAndSync([item]);
+      if (created) {
+        toast.success('已生成待办工单，到期日与排期日期一致');
+      } else {
+        toast.info('该排期已有未完成工单，无需重复建单');
       }
-    },
-    [createOpsTicket, syncNotifications]
-  );
+    } catch (e) {
+      toast.error(`生成工单失败：${(e as Error).message}`);
+    }
+  }, []);
 
   const [modal, setModal] = useState<{
     open: boolean;
@@ -156,38 +146,16 @@ export default function OnlineOps({
   const [deletingId, setDeletingId] = useState<string | null>(null);
 
   /**
-   * 确认删除排期：级联清理该排期名下的发布记录（避免投放中心出现
-   * 「（排期已删除）」孤儿分组）与未完成运营工单（避免工单提醒已不存在的任务）。
+   * 确认删除排期：级联清理发布记录与未完成工单（schedule-mutations 服务）。
    * 已完结工单与效果数据保留，不随排期删除。
    */
-  const confirmDelete = useCallback(
-    async (id: string) => {
-      setDeletingId(null);
-      removeItem(id);
-      try {
-        await bridge.channel.publishRecordRemoveByItem(id);
-      } catch (e) {
-        toast.error(`清理发布记录失败：${(e as Error).message}`);
-      }
-      const openTickets = opsTickets.filter(
-        (t) => t.opsScheduleId === id && !isTicketDone(t.status)
-      );
-      let removed = 0;
-      for (const t of openTickets) {
-        try {
-          await useOpsTicketsStore.getState().remove(t.id);
-          removed++;
-        } catch (e) {
-          toast.error(`删除关联工单失败：${(e as Error).message}`);
-          break;
-        }
-      }
-      toast.success(
-        removed > 0 ? `已删除排期，并清理 ${removed} 个未完成工单` : '排期已删除'
-      );
-    },
-    [removeItem, opsTickets]
-  );
+  const confirmDelete = useCallback(async (id: string) => {
+    setDeletingId(null);
+    const removed = await deleteScheduleCascade(id);
+    toast.success(
+      removed > 0 ? `已删除排期，并清理 ${removed} 个未完成工单` : '排期已删除'
+    );
+  }, []);
 
   /* 日历视图状态（提升到此处，AI 规划跨度跟随当前视图维度） */
   const [calendarView, setCalendarView] = useState<CalendarViewMode>('week');
@@ -272,12 +240,9 @@ export default function OnlineOps({
               (t) => t.opsScheduleId === editing.id && !isTicketDone(t.status)
             );
           if (!hasActiveTicket) {
-            void createOpsTicket([{ ...editing, ...patch, id: editing.id }])
-              .then((result) => {
-                if (result.created.length) {
-                  syncNotifications(result.created, todayStr());
-                  toast.info('今日排期已同步生成待办工单');
-                }
+            void createTicketsAndSync([{ ...editing, ...patch, id: editing.id }])
+              .then((created) => {
+                if (created) toast.info('今日排期已同步生成待办工单');
               })
               .catch((e) => toast.error(`生成工单失败：${(e as Error).message}`));
           }
@@ -306,19 +271,16 @@ export default function OnlineOps({
 
         // OP-22：今天的排期立即建单；未来排期等到期当天自动派发
         if (form.date === todayStr()) {
-          void createOpsTicket([{ ...newItem, id }])
-            .then((result) => {
-              if (result.created.length) {
-                syncNotifications(result.created, todayStr());
-                toast.info('今日排期已同步生成待办工单');
-              }
+          void createTicketsAndSync([{ ...newItem, id }])
+            .then((created) => {
+              if (created) toast.info('今日排期已同步生成待办工单');
             })
             .catch((e) => toast.error(`生成工单失败：${(e as Error).message}`));
         }
       }
       setModal((m) => ({ ...m, open: false }));
     },
-    [modal.editing, addItem, updateItem, createOpsTicket, syncNotifications, syncLinkedTicketDates]
+    [modal.editing, addItem, updateItem, syncLinkedTicketDates]
   );
 
   const handleToggle = useCallback(
@@ -444,9 +406,10 @@ export default function OnlineOps({
   }
 
   return (
-    <div className="space-y-6 pb-12">
-      {/* 页面头部 + 四步工作流进度条（视图下沉至 parts/OpsHeader） */}
+    <div className={embedded ? 'space-y-4 pb-6' : 'space-y-6 pb-12'}>
+      {/* 页面头部 + 四步工作流进度条（视图下沉至 parts/OpsHeader；嵌入模式用紧凑变体） */}
       <OpsHeader
+        compact={embedded}
         currentStep={currentStep}
         weekCount={weekItems.length}
         publishedCount={publishedCount}
@@ -461,7 +424,7 @@ export default function OnlineOps({
         {TABS.map((tab) => (
           <button
             key={tab.id}
-            onClick={() => setActiveTab(tab.id)}
+            onClick={() => switchTab(tab.id)}
             className={`flex-1 min-w-[130px] flex items-center gap-3 px-4 py-3 rounded-xl transition-all ${
               activeTab === tab.id
                 ? 'bg-slate-900 text-white shadow-md'

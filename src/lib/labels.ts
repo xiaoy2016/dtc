@@ -1,7 +1,7 @@
 /**
  * 枚举 → 中文标签：全端唯一定义。
  *
- * 背景：此前 Dashboard 与 lead-management 各存一份 `SOURCE_LABELS` 且取值漂移
+ * 背景：此前 lead-management 与其他页面各存一份 `SOURCE_LABELS` 且取值漂移
  * （系统截取 / 系统捉取、线下 / 门店、裂变 / 转介绍），同一个来源在两个页面显示不同。
  * 统一到这里后两处 UI 显示一致，新增来源只改这一处。
  *
@@ -38,7 +38,6 @@ export function leadSourceLabel(source: string): string {
 /* ------------------------------------------------------------------ */
 
 export const TICKET_TYPE_LABELS: Record<string, string> = {
-  LeadFollowUp: '线索跟进',
   Appointment: '预约服务',
   Reception: '到店接待',
   Measurement: '上门量尺',
@@ -80,6 +79,7 @@ export const CONTRACT_STATUS_META: Record<string, StatusMeta> = {
   Signed: { label: '已签署', className: 'bg-blue-50 text-blue-600 border-blue-100' },
   Paid: { label: '已付款', className: 'bg-amber-50 text-amber-600 border-amber-100' },
   Completed: { label: '已完成', className: 'bg-emerald-50 text-emerald-600 border-emerald-100' },
+  Terminated: { label: '已终止', className: 'bg-slate-50 text-slate-500 border-slate-100' },
 };
 
 /** 合同状态 → 标签（下拉/标题用） */
@@ -88,7 +88,14 @@ export const CONTRACT_STATUS_LABELS: Record<string, string> = {
   Signed: '已签署',
   Paid: '已付款',
   Completed: '已完成',
+  Terminated: '已终止',
 };
+
+/**
+ * 合同线性流转顺序（筛选/推进按钮共用；末位 Terminated 仅供筛选，
+ * 状态机守卫唯一真值在主进程 contract:advance）。
+ */
+export const CONTRACT_STATUS_FLOW = ['Quoted', 'Signed', 'Paid', 'Completed', 'Terminated'] as const;
 
 /** 排期状态 → 徽标 */
 export const SCHEDULE_STATUS_META: Record<string, StatusMeta> = {

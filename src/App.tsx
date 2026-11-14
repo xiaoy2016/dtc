@@ -3,10 +3,9 @@ import { AppShell } from '@/components/layout/AppShell';
 import TabNav from '@/components/TabNav';
 import { ToastHost } from '@/components/ui/Toast';
 import { ErrorBoundary } from '@/components/ui/ErrorBoundary';
-import Dashboard from '@/components/Dashboard';
 import LeadManagement from '@/components/lead-management';
 import LTCManagement from '@/components/ltc-conversion';
-import OnlineOps from '@/components/online-ops';
+import OpsAgentPanel from '@/components/online-ops/agent/OpsAgentPanel';
 import ServiceTracking from '@/components/service-tracking';
 import Acquisition from '@/components/acquisition';
 import B2bWorkbench from '@/components/b2b/B2bWorkbench';
@@ -21,7 +20,7 @@ import { useNotificationsStore } from '@/store/notifications';
 import { todayStr } from '@/store/online-ops';
 
 export default function App() {
-  const [activeTab, setActiveTab] = useState('dashboard');
+  const [activeTab, setActiveTab] = useState('marketing');
   const industry = useSettingsStore((s) => s.settings.industry);
 
   /* 启动即拉取运营工单，并把「今日待完成」推送到消息中心 + 系统通知 */
@@ -51,9 +50,15 @@ export default function App() {
   }, [opsTickets, syncNotifications]);
 
   const renderContent = () => {
+    /* v0.2 M3：线上运营 Agent 面板接管默认页（运营看板已于 M1 下线） */
+    const marketingView = (
+      <ErrorBoundary label="线上运营">
+        <OpsAgentPanel onNavigateAcquisition={() => setActiveTab('acquisition')} />
+      </ErrorBoundary>
+    );
     switch (activeTab) {
-      case 'dashboard':
-        return <Dashboard />;
+      case 'marketing':
+        return marketingView;
       case 'leads':
         return (
           <ErrorBoundary label="线索管理">
@@ -66,12 +71,6 @@ export default function App() {
         return (
           <ErrorBoundary label="渠道配置">
             <ChannelConfig />
-          </ErrorBoundary>
-        );
-      case 'marketing':
-        return (
-          <ErrorBoundary label="线上运营">
-            <OnlineOps onNavigateAcquisition={() => setActiveTab('acquisition')} />
           </ErrorBoundary>
         );
       case 'tickets':
@@ -97,7 +96,7 @@ export default function App() {
       case 'settings':
         return <SettingsView />;
       default:
-        return <Dashboard />;
+        return marketingView;
     }
   };
 
