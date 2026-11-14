@@ -305,6 +305,12 @@ export default function LeadManagement() {
             onOpenAppointment={() => setIsAppointmentModalOpen(true)}
             onUpdateStatus={handleUpdateStatus}
             onConvertToContract={() => void handleConvertToContract()}
+            onReviewQuality={(action) => {
+              const reviewing = useLeadsStore.getState().reviewQuality;
+              void reviewing(selectedLead.id, { action }).then(() => {
+                setSelectedLead(useLeadsStore.getState().items.find((i) => i.id === selectedLead.id) ?? selectedLead);
+              });
+            }}
           />
         )}
       </AnimatePresence>

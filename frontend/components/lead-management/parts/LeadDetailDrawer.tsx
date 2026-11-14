@@ -10,7 +10,8 @@ import {
   XCircle,
 } from 'lucide-react';
 import type { LeadRecord, LeadStatus } from '../../../store/leads';
-import { GradeBadge, SourceBadge, LeadStatusBadge } from '../Common';
+import { GradeBadge, SourceBadge, LeadStatusBadge, QualityBadge } from '../Common';
+import type { LeadQualityReviewInput } from '../../../../client/shared/contract';
 import { formatCurrency } from '@/lib/utils';
 
 interface Props {
@@ -20,6 +21,8 @@ interface Props {
   onOpenAppointment: () => void;
   onUpdateStatus: (status: LeadStatus) => void;
   onConvertToContract: () => void;
+  /** FR-E8.2 人工复核：动作写 reviewHistory 并更新质量标签（主进程保证不覆盖原则） */
+  onReviewQuality: (action: LeadQualityReviewInput['action']) => void;
 }
 
 export default function LeadDetailDrawer({
@@ -29,6 +32,7 @@ export default function LeadDetailDrawer({
   onOpenAppointment,
   onUpdateStatus,
   onConvertToContract,
+  onReviewQuality,
 }: Props) {
   const statusActions: { status: LeadStatus; label: string; icon: typeof Clock; color: string }[] = [
     { status: 'Following', label: '标记跟进中', icon: Clock, color: 'amber' },
@@ -125,6 +129,48 @@ export default function LeadDetailDrawer({
                   );
                 })}
               </div>
+            </div>
+
+            {/* Quality Review (FR-E8)：质量标签与评估留痕，复核只追加不覆盖 */}
+            <div>
+              <h4 className="text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-3">线索质量（复核）</h4>
+              <div className="flex items-center gap-2 mb-3">
+                <QualityBadge label={lead.quality?.label ?? 'pending'} />
+                {lead.quality?.latest && (
+                  <span className="text-[10px] text-slate-400">
+                    最近评估 {lead.quality.latest.total} 分（{lead.quality.latest.judgeSource === 'ai' ? 'AI' : '规则'} · {lead.quality.latest.ruleVersion}）
+                  </span>
+                )}
+              </div>
+              <div className="flex flex-wrap gap-2 mb-3">
+                {(
+                  [
+                    ['verify', '验证有效'],
+                    ['markInvalidContact', '无效联系方式'],
+                    ['markDuplicate', '重复线索'],
+                    ['exclude', '排除'],
+                    ['markPending', '重置待验证'],
+                  ] as Array<[LeadQualityReviewInput['action'], string]>
+                ).map(([action, label]) => (
+                  <button
+                    key={action}
+                    onClick={() => onReviewQuality(action)}
+                    className="px-3 py-1.5 rounded-xl text-xs font-bold bg-white text-slate-600 border border-slate-200 hover:bg-slate-50 transition-all"
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+              {lead.quality?.reviewHistory?.length ? (
+                <div className="space-y-2">
+                  {lead.quality.reviewHistory.slice(-3).reverse().map((r, i) => (
+                    <div key={i} className="text-[10px] text-slate-500 bg-slate-50 rounded-lg px-3 py-2 border border-slate-100">
+                      {r.at.slice(0, 10)} · {r.by} · {r.action}
+                      {r.note ? ` · ${r.note}` : ''}
+                    </div>
+                  ))}
+                </div>
+              ) : null}
             </div>
 
             {/* Info Grid */}

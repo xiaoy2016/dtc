@@ -28,6 +28,24 @@ export function GradeBadge({ grade }: { grade: LeadGrade }) {
   );
 }
 
+/** 质量标签徽标（FR-E8，ADR-0005：质量标签与业务状态机正交展示） */
+const QUALITY_LABEL_META: Record<string, { label: string; cls: string }> = {
+  pending: { label: '待验证', cls: 'bg-amber-50 text-amber-600 border-amber-100' },
+  verified: { label: '已验证', cls: 'bg-emerald-50 text-emerald-600 border-emerald-100' },
+  excluded: { label: '已排除', cls: 'bg-slate-100 text-slate-500 border-slate-200' },
+  duplicate: { label: '重复线索', cls: 'bg-orange-50 text-orange-600 border-orange-100' },
+  'invalid-contact': { label: '无效联系方式', cls: 'bg-rose-50 text-rose-600 border-rose-100' },
+};
+
+export function QualityBadge({ label }: { label: string }) {
+  const meta = QUALITY_LABEL_META[label] ?? QUALITY_LABEL_META.pending;
+  return (
+    <span className={`px-2 py-0.5 rounded text-[10px] font-bold border ${meta.cls}`}>
+      {meta.label}
+    </span>
+  );
+}
+
 const SOURCE_STYLES: Record<LeadSource, string> = {
   HQ_Recommended: 'bg-indigo-50 text-indigo-600 border-indigo-100',
   ShortVideo: 'bg-rose-50 text-rose-600 border-rose-100',

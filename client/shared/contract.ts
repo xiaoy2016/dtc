@@ -818,6 +818,13 @@ export interface LeadQualityReviewEntry {
   note?: string;
 }
 
+/** 人工复核输入（FR-E8.2）：动作 + 操作者/备注；by 缺省 'user'（桌面单用户） */
+export interface LeadQualityReviewInput {
+  action: LeadQualityReviewEntry['action'];
+  by?: string;
+  note?: string;
+}
+
 export interface LeadQuality {
   label: LeadQualityLabel;
   /** 最近一次评估（冗余 latest 便于 UI 直读）；全量历史在 history */
@@ -893,6 +900,8 @@ export interface LeadPatchInput {
   isCustomerCreated?: boolean;
   initialScore?: number;
   suggestedReply?: string;
+  /** FR-E8 质量体系整体写入（评估/复核由 reviewQuality 原子接口写入，渲染层一般不直改） */
+  quality?: LeadQuality;
 }
 
 /**
@@ -919,6 +928,11 @@ export interface LeadApi {
     leadId: string,
     opts?: { amount?: number; items?: string[] }
   ): Promise<{ contractId: string }>;
+  /**
+   * 人工复核（FR-E8.2）：追加 reviewHistory 并更新质量标签。
+   * 不覆盖原则：原始证据与历史评估（latest/history）只读保留，复核仅新增记录。
+   */
+  reviewQuality(id: string, review: LeadQualityReviewInput): Promise<LeadRecord | null>;
 }
 
 /* ------------------------------ 评论线索（获客专题 v0.4） ------------------------------ */

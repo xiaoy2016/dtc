@@ -4,7 +4,7 @@
 
 import { getDb, safeParse } from './connection';
 import { contractList, contractInsert } from './contracts';
-import type { LeadQuality } from '../../shared/contract';
+import type { LeadQuality, LeadQualityLabel, LeadQualityReviewEntry, LeadQualityReviewInput } from '../../shared/contract';
 
 /* ------------------------------ Leads ------------------------------ */
 
@@ -74,6 +74,7 @@ export interface LeadPatch {
   isCustomerCreated?: boolean;
   initialScore?: number;
   suggestedReply?: string;
+  quality?: LeadQuality;
 }
 
 export function leadList(query: {
@@ -253,6 +254,40 @@ export function leadUpdate(id: string, patch: LeadPatch): void {
   params.updatedAt = new Date().toISOString();
 
   d.prepare(`UPDATE leads SET ${fields.join(', ')} WHERE id = @id`).run(params);
+}
+
+/** 复核动作 → 质量标签映射（ADR-0005：质量标签与业务状态机正交） */
+const REVIEW_LABEL: Record<LeadQualityReviewEntry['action'], LeadQualityLabel> = {
+  verify: 'verified',
+  invalidate: 'excluded',
+  exclude: 'excluded',
+  markDuplicate: 'duplicate',
+  markPending: 'pending',
+  markInvalidContact: 'invalid-contact',
+};
+
+/**
+ * 人工复核（FR-E8.2）：追加 reviewHistory 并更新质量标签。
+ * 不覆盖原则：原始证据、评估历史（latest/history）一律只读保留，复核仅新增记录。
+ */
+export function leadReviewQuality(id: string, review: LeadQualityReviewInput): LeadRow {
+  const lead = leadGet(id);
+  if (!lead) throw new Error(`线索 ${id} 不存在`);
+  const entry: LeadQualityReviewEntry = {
+    action: review.action,
+    by: review.by?.trim() || 'user',
+    at: new Date().toISOString(),
+    note: review.note?.trim() || undefined,
+  };
+  const next: LeadQuality = {
+    ...lead.quality,
+    label: REVIEW_LABEL[review.action],
+    reviewHistory: [...lead.quality.reviewHistory, entry],
+  };
+  leadUpdate(id, { quality: next });
+  const updated = leadGet(id);
+  if (!updated) throw new Error(`线索 ${id} 复核后读取失败`);
+  return updated;
 }
 
 export function leadRemove(id: string): void {

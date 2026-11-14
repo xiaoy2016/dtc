@@ -16,9 +16,10 @@ import type {
   LeadStatus,
   LeadGrade,
   LeadFollowUpEntry,
+  LeadQualityReviewInput,
 } from '../../client/shared/contract';
 
-export type { LeadRecord, LeadListQuery, LeadInsertInput, LeadPatchInput, LeadStatus, LeadGrade, LeadFollowUpEntry };
+export type { LeadRecord, LeadListQuery, LeadInsertInput, LeadPatchInput, LeadStatus, LeadGrade, LeadFollowUpEntry, LeadQualityReviewInput };
 
 export interface LeadState {
   items: LeadRecord[];
@@ -44,6 +45,9 @@ export interface LeadState {
    * 返回新合同 id。
    */
   convertToContract: (leadId: string, amount?: number, items?: string[]) => Promise<string>;
+
+  /** 人工复核（FR-E8.2）：追加 reviewHistory 并更新质量标签，主进程返回更新后的完整记录 */
+  reviewQuality: (id: string, review: LeadQualityReviewInput) => Promise<void>;
 
   /**
    * 一次性迁移入口：把 capture store 的 pool 写入 leads 表
@@ -136,6 +140,14 @@ export const useLeadsStore = create<LeadState>()((set, get) => ({
       ),
     }));
     return contractId;
+  },
+
+  reviewQuality: async (id, review) => {
+    // 不覆盖原则在主进程保证：复核仅追加 reviewHistory，返回带最新标签的完整记录
+    const row = await bridge.lead.reviewQuality(id, review);
+    if (row) {
+      set((s) => ({ items: s.items.map((i) => (i.id === id ? row : i)) }));
+    }
   },
 
   migrateFromCapture: async (pool) => {

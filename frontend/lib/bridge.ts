@@ -263,6 +263,10 @@ const fallback: BridgeApi = {
     convertToContract: async () => {
       throw new Error('浏览器模式不支持线索成交转化，请使用桌面端');
     },
+    // 浏览器模式不支持质量复核（写 SQLite）
+    reviewQuality: async () => {
+      throw new Error('浏览器模式不支持线索质量复核，请使用桌面端');
+    },
   },
   commentLead: {
     list: async () => [],

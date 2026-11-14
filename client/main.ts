@@ -38,6 +38,7 @@ import {
   leadUpsert,
   leadBatchInsert,
   leadUpdate,
+  leadReviewQuality,
   leadRemove,
   leadClear,
   leadCount,
@@ -397,6 +398,7 @@ function registerIpc() {
     leadBatchInsert(items as Parameters<typeof leadBatchInsert>[0])
   );
   ipcMain.handle('lead:update', (_e, id: string, patch) => leadUpdate(id, patch));
+  ipcMain.handle('lead:reviewQuality', (_e, id: string, review) => leadReviewQuality(id, review));
   ipcMain.handle('lead:remove', (_e, id: string) => leadRemove(id));
   ipcMain.handle('lead:convertToContract',
     (_e, leadId: string, opts?: { amount?: number; items?: string[] }) =>
