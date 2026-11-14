@@ -147,7 +147,7 @@ function createWindow() {
       if (isMain) console.error('[electron] 加载失败:', code, desc, url);
     });
   } else {
-    void win.loadFile(path.join(__dirname, '../../renderer/index.html'));
+    void win.loadFile(path.join(__dirname, '../../frontend-dist/index.html'));
   }
 
   // 外链统一交给系统浏览器

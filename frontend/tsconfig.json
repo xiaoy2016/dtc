@@ -19,8 +19,8 @@
     "types": ["vite/client", "node"],
     "baseUrl": ".",
     "paths": {
-      "@/*": ["frontend/*"]
+      "@/*": ["./*"]
     }
   },
-  "include": ["frontend", "config/vite.config.ts"]
+  "include": ["."]
 }

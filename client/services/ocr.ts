@@ -18,7 +18,7 @@ function ocrBinPath(): string {
     // electron-builder 配置了 asarUnpack，二进制在 asar 外
     return path.join(
       process.resourcesPath,
-      'app.asar.unpacked/out/main/bin/ocr-macos'
+      'app.asar.unpacked/output/dist-electron/bin/ocr-macos'
     );
   }
   return path.join(__dirname, '../bin/ocr-macos');

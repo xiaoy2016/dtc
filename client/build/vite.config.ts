@@ -4,10 +4,12 @@ import path from 'path';
 import { defineConfig } from 'vite';
 
 export default defineConfig({
+  // 前端子项目自治：index.html / tsconfig 均在 frontend/ 内
+  root: 'frontend',
   plugins: [react(), tailwindcss()],
   resolve: {
     alias: {
-      '@': path.resolve(__dirname, '../frontend'),
+      '@': path.resolve(__dirname, '../../frontend'),
     },
   },
   // Electron 以 file:// 加载本地产物，资源路径必须相对
@@ -20,7 +22,8 @@ export default defineConfig({
     hmr: process.env.DISABLE_HMR !== 'true',
   },
   build: {
-    outDir: 'out/renderer', // 相对 vite root（项目根）
+    // 相对 vite root（frontend/）
+    outDir: '../output/frontend-dist',
     emptyOutDir: true,
   },
 });
