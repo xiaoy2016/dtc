@@ -139,8 +139,8 @@
 <li>✅ T-F4-002 检查点数据模型与写入埋点（ADR-0011）：b2b_cruise_checkpoints 表 + 引擎五处阶段边界埋点 + 会话骨架两列（2026-11-14，提交 4cfa5ca；typecheck 零错误、全量 340 用例全绿）</li>
 <li>✅ T-F4-003 断点续跑与数据核对（ADR-0012）：interrupted 语义（running 残留不再标 stopped，含 CHECK 扩展的存量库表重建迁移）+ restoreFromDisk 跨重启恢复页级状态 + intent×fact 核对算法（2026-11-14，提交 1ab6f20；崩溃窗口 B/C/D 三例模拟恢复全过：digest 无重复、线索幂等、重读无丢失）</li>
 <li>✅ T-F4-004 错误分类器与重试退避（ADR-0013）：retry-policy.ts classifyCruiseError 三档分类（retryable/fatal/skip，未知默认 retryable）+ backoffMs 指数退避 1s→2s→4s 封顶 + navigateWc 分类重试循环，attempts 落检查点；连续 3 站导航失败 → 暂停 + 播报人工检查、AI 摘要连续 5 次失败 → 降级 local（2026-11-14，提交 01ab3be；7 用例，重试次数与结果经检查点可查、fatal 不循环）</li>
-<li>☐ T-F4-005 恢复决策 IPC 与前端决策卡（ADR-0014）：RecoveryList/Recover(mode) + 三选项决策卡 + 红线暂停（验收：恢复不绕过登录/验证码/风控，FR-F4.4）</li>
-<li>☐ T-F4-006 FR-F4 收口：崩溃矩阵集成测试 + typecheck + 全量回归 + 清单勾选回填</li>
+<li>✅ T-F4-005 恢复决策 IPC 与前端决策卡（ADR-0014）：contract B2bRecoveryApi（list/decide）+ engine.recover 三模式（continue=核对算法续跑 / restart-incomplete=未完成置回重进 / terminate=stopped 检查点保留）+ CruiseCard 决策卡三选项+影响说明；红线：站点风控冷却中「继续」不提供（continueBlocked）+ 登录墙/验证码/风控恢复后照走红线绝不硬闯（2026-11-14，提交 7a5ff34；5 用例）</li>
+<li>✅ T-F4-006 FR-F4 收口：崩溃矩阵×恢复决策×红线全链路集成 + typecheck + 全量回归（2026-11-14，提交 404f0c9；cruise-recovery-e2e.test.ts 2 用例：continue 恢复闭环零重复 / 恢复后风控命中零硬闯；358 用例全绿）</li>
 </ul>
 <ul>
 <li>☐ FR-F4.1 任务检查点：每巡航任务唯一 sessionId；网站/搜索词/结果页/详情页/digest 生成/候选提取/线索入库分别记录阶段状态与定位信息</li>
