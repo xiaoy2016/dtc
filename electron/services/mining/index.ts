@@ -187,7 +187,14 @@ function loadState(): MiningState {
 
 function saveState(): void {
   if (!stateCache) return;
-  fs.writeFileSync(statePath(), JSON.stringify(stateCache, null, 2), 'utf-8');
+  // 原子写入：先写临时文件再 rename，避免崩溃时文件损坏
+  const tmp = statePath() + '.tmp';
+  try {
+    fs.writeFileSync(tmp, JSON.stringify(stateCache, null, 2), 'utf-8');
+    fs.renameSync(tmp, statePath());
+  } catch {
+    try { fs.unlinkSync(tmp); } catch { /* 忽略 */ }
+  }
 }
 
 export function miningPendingActions(): MiningPendingAction[] {
@@ -354,8 +361,8 @@ export async function miningRunEngagement(): Promise<{
     }
 
     if (config.level === 'L1') {
-      // 入确认队列（同 id+kind 去重）
-      if (!state.pending.some((p) => p.commentLeadId === lead.id && p.kind === 'reply')) {
+      // 入确认队列（同 id+kind+platform 去重）
+      if (!state.pending.some((p) => p.commentLeadId === lead.id && p.kind === 'reply' && p.platform === lead.platform)) {
         state.pending.push({
           commentLeadId: lead.id,
           kind: 'reply',

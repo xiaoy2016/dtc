@@ -41,6 +41,7 @@ import {
   leadRemove,
   leadClear,
   leadCount,
+  leadConvertToContract,
   ticketList,
   ticketGet,
   ticketInsert,
@@ -58,6 +59,7 @@ import {
   contractGet,
   contractInsert,
   contractUpdate,
+  contractAdvance,
   contractRemove,
   contractClear,
   contractCount,
@@ -396,6 +398,9 @@ function registerIpc() {
   );
   ipcMain.handle('lead:update', (_e, id: string, patch) => leadUpdate(id, patch));
   ipcMain.handle('lead:remove', (_e, id: string) => leadRemove(id));
+  ipcMain.handle('lead:convertToContract',
+    (_e, leadId: string, opts?: { amount?: number; items?: string[] }) =>
+      leadConvertToContract({ leadId, ...opts }));
   ipcMain.handle('lead:clear', () => leadClear());
   ipcMain.handle('lead:count', () => leadCount());
 
@@ -427,6 +432,10 @@ function registerIpc() {
   }));
   ipcMain.handle('contract:update', (_e, id: string, patch) =>
     contractUpdate(id, patch as Parameters<typeof contractUpdate>[1])
+  );
+  ipcMain.handle('contract:advance',
+    (_e, id: string, toStatus?: Parameters<typeof contractAdvance>[1], operator?: string) =>
+      contractAdvance(id, toStatus, operator)
   );
   ipcMain.handle('contract:remove', (_e, id: string) => contractRemove(id));
   ipcMain.handle('contract:clear', () => contractClear());

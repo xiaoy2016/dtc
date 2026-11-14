@@ -10,6 +10,9 @@
  *  - 成本：优先读 LLM usage，缺省按字符数估算
  */
 import { chat } from '../llm';
+import path from 'node:path';
+import fs from 'node:fs';
+import { app } from 'electron';
 import type { AiPageSummary, ChatMessage, LLMProviderId, PageDigest } from '../../shared/contract';
 
 const uid = (prefix: string) =>
@@ -181,9 +184,44 @@ export function classifyChatError(e: unknown): ChatFailureReason {
 
 const CACHE_TTL_MS = 7 * 864e5;
 const summaryCache = new Map<string, { summary: AiPageSummary; at: number }>();
+let cacheSaveTimer: ReturnType<typeof setTimeout> | null = null;
+
+function cachePath(): string {
+  return path.join(app.getPath('userData'), 'ai-summary-cache.json');
+}
+
+function loadCacheFromDisk(): void {
+  try {
+    const raw = JSON.parse(fs.readFileSync(cachePath(), 'utf-8')) as Array<[string, { summary: AiPageSummary; at: number }]>;
+    const now = Date.now();
+    for (const [k, v] of raw) {
+      if (v && typeof v.at === 'number' && now - v.at <= CACHE_TTL_MS) {
+        summaryCache.set(k, v);
+      }
+    }
+  } catch {
+    // 文件不存在或解析失败
+  }
+}
+
+function scheduleCacheSave(): void {
+  if (cacheSaveTimer) return;
+  cacheSaveTimer = setTimeout(() => {
+    cacheSaveTimer = null;
+    try {
+      const entries = [...summaryCache.entries()];
+      fs.writeFileSync(cachePath(), JSON.stringify(entries, null, 0), 'utf-8');
+    } catch {
+      // 写盘失败不阻断运行
+    }
+  }, 2000);
+}
+
+try { loadCacheFromDisk(); } catch { /* 启动时加载失败不阻断 */ }
 
 export function __resetSummaryCacheForTests(): void {
   summaryCache.clear();
+  try { if (fs.existsSync(cachePath())) fs.unlinkSync(cachePath()); } catch {}
 }
 
 function cacheKeyOf(digest: PageDigest): string {
@@ -193,7 +231,7 @@ function cacheKeyOf(digest: PageDigest): string {
 export function cacheGet(digest: PageDigest, now = Date.now()): AiPageSummary | null {
   const hit = summaryCache.get(cacheKeyOf(digest));
   if (!hit) return null;
-  if (now - hit.at > CACHE_TTL_MS) { summaryCache.delete(cacheKeyOf(digest)); return null; }
+  if (now - hit.at > CACHE_TTL_MS) { summaryCache.delete(cacheKeyOf(digest)); scheduleCacheSave(); return null; }
   return hit.summary;
 }
 
@@ -203,6 +241,7 @@ function cachePut(digest: PageDigest, summary: AiPageSummary, now = Date.now()):
     const oldest = [...summaryCache.entries()].sort((a, b) => a[1].at - b[1].at)[0];
     if (oldest) summaryCache.delete(oldest[0]);
   }
+  scheduleCacheSave();
 }
 
 /* ---------- 单页/批量摘要（T-06-009/010/017/018/034/035） ---------- */

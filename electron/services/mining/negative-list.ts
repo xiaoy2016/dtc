@@ -33,14 +33,26 @@ const EXAGGERATION_WORDS = [
 
 const ALL_BLOCKED = [...DIVERT_WORDS, ...ABSOLUTE_WORDS, ...EXAGGERATION_WORDS];
 
-/** 内容守卫：命中负面清单任一词即拒绝 */
+/** 已知误报上下文：词 → 后缀排除列表（避免"威信保障""永久性"等合法表达误杀） */
+const FALSE_POSITIVE_SUFFIXES: Record<string, string[]> = {
+  '威信': ['保障', '体系', '度', '力'],
+  '永久': ['性'],
+};
+
+/** 内容守卫：命中负面清单任一词即拒绝（带误报上下文排除） */
 export function guardContent(text: string): GuardResult {
   const normalized = text.trim();
   if (!normalized) return { ok: false, reason: '内容为空' };
   for (const word of ALL_BLOCKED) {
-    if (normalized.includes(word)) {
-      return { ok: false, reason: `命中负面清单：「${word}」` };
+    const idx = normalized.indexOf(word);
+    if (idx < 0) continue;
+    // 检查是否属于误报上下文（词后紧跟排除后缀则跳过）
+    const suffixes = FALSE_POSITIVE_SUFFIXES[word];
+    if (suffixes) {
+      const after = normalized.slice(idx + word.length, idx + word.length + 3);
+      if (suffixes.some((s) => after.startsWith(s))) continue;
     }
+    return { ok: false, reason: `命中负面清单：「${word}」` };
   }
   return { ok: true };
 }

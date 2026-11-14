@@ -1,0 +1,299 @@
+/**
+ * SQLite 数据层 —— 线索域（leads 表 CRUD 与 LTC 成交转化）
+ */
+
+import { getDb, safeParse } from './connection';
+import { contractList, contractInsert } from './contracts';
+
+/* ------------------------------ Leads ------------------------------ */
+
+export interface LeadRow {
+  id: string;
+  name: string;
+  phone: string;
+  source: string;
+  grade: 'A' | 'B' | 'C';
+  demand: string;
+  budget: number;
+  status: 'Following' | 'Valid' | 'Invalid' | 'Appointed' | 'Converted';
+  nextFollowUp: string;
+  followUpCount: number;
+  followUpHistory: Array<{
+    date: string;
+    content: string;
+    user: string;
+    nextFollowUp?: string;
+  }>;
+  isCustomerCreated: boolean;
+  fromCaptureId?: string | null;
+  initialScore: number;
+  suggestedReply: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface LeadInsert {
+  id: string;
+  name: string;
+  phone?: string;
+  source: string;
+  grade?: 'A' | 'B' | 'C';
+  demand?: string;
+  budget?: number;
+  status?: 'Following' | 'Valid' | 'Invalid' | 'Appointed' | 'Converted';
+  nextFollowUp?: string;
+  fromCaptureId?: string | null;
+  initialScore?: number;
+  suggestedReply?: string;
+  /** 迁移存量时保留原始创建时间；不填则当前时间 */
+  createdAt?: string;
+}
+
+export interface LeadPatch {
+  name?: string;
+  phone?: string;
+  source?: string;
+  grade?: 'A' | 'B' | 'C';
+  demand?: string;
+  budget?: number;
+  status?: 'Following' | 'Valid' | 'Invalid' | 'Appointed' | 'Converted';
+  nextFollowUp?: string;
+  followUpCount?: number;
+  followUpHistory?: LeadRow['followUpHistory'];
+  isCustomerCreated?: boolean;
+  initialScore?: number;
+  suggestedReply?: string;
+}
+
+export function leadList(query: {
+  status?: LeadRow['status'];
+  source?: string;
+  keyword?: string;
+} = {}): LeadRow[] {
+  const d = getDb();
+  const clauses: string[] = [];
+  const params: Record<string, unknown> = {};
+  if (query.status) {
+    clauses.push('status = @status');
+    params.status = query.status;
+  }
+  if (query.source) {
+    clauses.push('source = @source');
+    params.source = query.source;
+  }
+  if (query.keyword) {
+    clauses.push('(name LIKE @kw OR phone LIKE @kw OR demand LIKE @kw)');
+    params.kw = `%${query.keyword}%`;
+  }
+  const where = clauses.length ? `WHERE ${clauses.join(' AND ')}` : '';
+  const rows = d.prepare(
+    `SELECT id, name, phone, source, grade, demand, budget, status,
+            next_follow_up AS nextFollowUp, follow_up_count AS followUpCount,
+            follow_up_history AS followUpHistory,
+            is_customer_created AS isCustomerCreated,
+            from_capture_id AS fromCaptureId,
+            initial_score AS initialScore, suggested_reply AS suggestedReply,
+            created_at AS createdAt, updated_at AS updatedAt
+     FROM leads ${where}
+     ORDER BY created_at DESC`
+  ).all(params) as Array<Record<string, unknown>>;
+
+  const mapped = rows.map((r) => ({
+    ...r,
+    followUpHistory: safeParse((r.followUpHistory as string) ?? '[]', []),
+    isCustomerCreated: Boolean(r.isCustomerCreated),
+  }));
+  return mapped as unknown as LeadRow[];
+}
+
+export function leadGet(id: string): LeadRow | null {
+  const d = getDb();
+  const row = d.prepare(
+    `SELECT id, name, phone, source, grade, demand, budget, status,
+            next_follow_up AS nextFollowUp, follow_up_count AS followUpCount,
+            follow_up_history AS followUpHistory,
+            is_customer_created AS isCustomerCreated,
+            from_capture_id AS fromCaptureId,
+            initial_score AS initialScore, suggested_reply AS suggestedReply,
+            created_at AS createdAt, updated_at AS updatedAt
+     FROM leads WHERE id = ?`
+  ).get(id) as Record<string, unknown> | undefined;
+  if (!row) return null;
+  return {
+    ...row,
+    followUpHistory: safeParse((row.followUpHistory as string) ?? '[]', []),
+    isCustomerCreated: Boolean(row.isCustomerCreated),
+  } as unknown as LeadRow;
+}
+
+export function leadBatchInsert(items: LeadInsert[]): string[] {
+  const d = getDb();
+  const now = new Date().toISOString();
+  const stmt = d.prepare(`
+    INSERT OR IGNORE INTO leads
+      (id, name, phone, source, grade, demand, budget, status,
+       next_follow_up, follow_up_count, follow_up_history, is_customer_created,
+       from_capture_id, initial_score, suggested_reply,
+       created_at, updated_at)
+    VALUES
+      (@id, @name, @phone, @source, @grade, @demand, @budget, @status,
+       @nextFollowUp, 0, '[]', 0,
+       @fromCaptureId, @initialScore, @suggestedReply,
+       @createdAt, @updatedAt)
+  `);
+  const tx = d.transaction((rows: LeadInsert[]) => {
+    for (const r of rows) {
+      stmt.run({
+        id: r.id,
+        name: r.name,
+        phone: r.phone ?? '',
+        source: r.source,
+        grade: r.grade ?? 'B',
+        demand: r.demand ?? '',
+        budget: r.budget ?? 0,
+        status: r.status ?? 'Valid',
+        nextFollowUp: r.nextFollowUp ?? '',
+        fromCaptureId: r.fromCaptureId ?? null,
+        initialScore: r.initialScore ?? 0,
+        suggestedReply: r.suggestedReply ?? '',
+        createdAt: r.createdAt ?? now,
+        updatedAt: now,
+      });
+    }
+  });
+  tx(items);
+  return items.map((i) => i.id);
+}
+
+export function leadUpsert(item: LeadInsert): string {
+  const d = getDb();
+  const now = new Date().toISOString();
+  d.prepare(`
+    INSERT INTO leads
+      (id, name, phone, source, grade, demand, budget, status,
+       next_follow_up, follow_up_count, follow_up_history, is_customer_created,
+       from_capture_id, initial_score, suggested_reply,
+       created_at, updated_at)
+    VALUES
+      (@id, @name, @phone, @source, @grade, @demand, @budget, @status,
+       @nextFollowUp, 0, '[]', 0,
+       @fromCaptureId, @initialScore, @suggestedReply,
+       @createdAt, @updatedAt)
+    ON CONFLICT(id) DO UPDATE SET
+      name        = excluded.name,
+      phone       = excluded.phone,
+      demand      = excluded.demand,
+      updated_at  = excluded.updated_at
+  `).run({
+    id: item.id,
+    name: item.name,
+    phone: item.phone ?? '',
+    source: item.source,
+    grade: item.grade ?? 'B',
+    demand: item.demand ?? '',
+    budget: item.budget ?? 0,
+    status: item.status ?? 'Valid',
+    nextFollowUp: item.nextFollowUp ?? '',
+    fromCaptureId: item.fromCaptureId ?? null,
+    initialScore: item.initialScore ?? 0,
+    suggestedReply: item.suggestedReply ?? '',
+    createdAt: item.createdAt ?? now,
+    updatedAt: now,
+  });
+  return item.id;
+}
+
+export function leadUpdate(id: string, patch: LeadPatch): void {
+  const d = getDb();
+  const fields: string[] = [];
+  const params: Record<string, unknown> = { id };
+
+  const map: Record<string, { col: string; json?: boolean }> = {
+    name: { col: 'name' },
+    phone: { col: 'phone' },
+    grade: { col: 'grade' },
+    demand: { col: 'demand' },
+    budget: { col: 'budget' },
+    status: { col: 'status' },
+    nextFollowUp: { col: 'next_follow_up' },
+    followUpCount: { col: 'follow_up_count' },
+    followUpHistory: { col: 'follow_up_history', json: true },
+    isCustomerCreated: { col: 'is_customer_created' },
+    initialScore: { col: 'initial_score' },
+    suggestedReply: { col: 'suggested_reply' },
+  };
+
+  for (const [key, meta] of Object.entries(map)) {
+    if (key in patch) {
+      fields.push(`${meta.col} = @${key}`);
+      const v = (patch as Record<string, unknown>)[key];
+      params[key] = meta.json ? JSON.stringify(v ?? []) : v ?? null;
+    }
+  }
+
+  if (fields.length === 0) return;
+
+  fields.push('updated_at = @updatedAt');
+  params.updatedAt = new Date().toISOString();
+
+  d.prepare(`UPDATE leads SET ${fields.join(', ')} WHERE id = @id`).run(params);
+}
+
+export function leadRemove(id: string): void {
+  const d = getDb();
+  // 事务级联：线索删除时同步清理其工单与合同，并解除评论线索的关联指针，
+  // 避免「线索已删、工单/合同仍指向它」的孤儿数据。（followups/evidence 属评论线索命名空间，不动）
+  const cascade = d.transaction((leadId: string) => {
+    d.prepare('DELETE FROM tickets WHERE lead_id = ?').run(leadId);
+    d.prepare('DELETE FROM contracts WHERE lead_id = ?').run(leadId);
+    d.prepare('UPDATE comment_leads SET imported_lead_id = NULL WHERE imported_lead_id = ?').run(leadId);
+    d.prepare('DELETE FROM leads WHERE id = ?').run(leadId);
+  });
+  cascade(id);
+}
+
+export function leadClear(): void {
+  const d = getDb();
+  d.exec('DELETE FROM leads');
+}
+
+/** 调试/迁移用：返回 leads 表当前记录数 */
+export function leadCount(): number {
+  const d = getDb();
+  return (d.prepare('SELECT COUNT(*) AS c FROM leads').get() as { c: number }).c;
+}
+
+/**
+ * 线索成交原子链路（同事务）：创建合同草稿（Quoted）+ 线索标记 Converted。
+ * 取代渲染层「先插合同再改线索」的两步 IPC，杜绝中间态。
+ */
+export function leadConvertToContract(input: {
+  leadId: string;
+  amount?: number;
+  items?: string[];
+}): { contractId: string } {
+  const d = getDb();
+  const lead = leadGet(input.leadId);
+  if (!lead) throw new Error(`线索 ${input.leadId} 不存在`);
+  if (lead.status === 'Converted') throw new Error('该线索已成交，不能重复转化');
+  if (contractList({ leadId: lead.id }).length > 0) {
+    throw new Error('该线索已存在合同，请直接在 LTC 转化中查看');
+  }
+
+  let contractId = '';
+  const convert = d.transaction(() => {
+    contractId = contractInsert({
+      leadId: lead.id,
+      customerName: lead.name,
+      amount: input.amount ?? lead.budget ?? 0,
+      status: 'Quoted',
+      items: input.items ?? [],
+    });
+    d.prepare(
+      `UPDATE leads SET status = 'Converted', is_customer_created = 1, updated_at = @now WHERE id = @id`
+    ).run({ now: new Date().toISOString(), id: lead.id });
+  });
+  convert();
+
+  return { contractId };
+}

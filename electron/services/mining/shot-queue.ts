@@ -11,7 +11,7 @@ import type { BrowserContainer } from '../publish/browser/container';
 import { DEBUG, getDebugDir } from './debug';
 import { setStatus } from './run-state';
 
-const MAX_SHOT_QUEUE = 40;
+const MAX_SHOT_QUEUE = 80;
 const shotQueue: MiningShot[] = [];
 let shotSeq = 0;
 let shotsDropped = 0;
@@ -65,7 +65,7 @@ export function enqueueShot(shot: MiningShot): void {
     shotsDropped += 1;
   }
   shotQueue.push(shot);
-  setStatus({ shotsPending: shotQueue.length });
+  setStatus({ shotsPending: shotQueue.length, shotsDropped });
 }
 
 /** 渲染层拉走全部待分析截图（拉走即从队列移除，交由渲染层 OCR + AI 分析） */
@@ -78,5 +78,5 @@ export function pullShots(): MiningShot[] {
 export function clearShots(): void {
   shotQueue.length = 0;
   shotsDropped = 0;
-  setStatus({ shotsPending: 0 });
+  setStatus({ shotsPending: 0, shotsDropped: 0 });
 }

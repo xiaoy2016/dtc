@@ -856,6 +856,14 @@ export interface LeadApi {
   remove(id: string): Promise<void>;
   clear(): Promise<void>;
   count(): Promise<number>;
+  /**
+   * 线索成交原子链路（主进程同事务）：创建合同草稿（Quoted）+ 线索标记 Converted。
+   * 已成交/已存在合同的线索会被拒绝，避免重复转化。
+   */
+  convertToContract(
+    leadId: string,
+    opts?: { amount?: number; items?: string[] }
+  ): Promise<{ contractId: string }>;
 }
 
 /* ------------------------------ 评论线索（获客专题 v0.4） ------------------------------ */
@@ -1121,6 +1129,8 @@ export interface MiningCruiseStatus {
   failed: number;
   /** 待分析截图数（渲染层拉走后走 OCR + AI） */
   shotsPending: number;
+  /** 本批次因队列超限丢弃的截图数（UI 可感知并告警） */
+  shotsDropped: number;
 }
 
 /** 巡航截图（压缩 JPEG base64；渲染层拉走后本地 OCR + AI 意向分析） */
@@ -1206,7 +1216,6 @@ export interface MiningApi {
 /* ------------------------------ Tickets 工单 ------------------------------ */
 
 export type TicketType =
-  | 'LeadFollowUp'
   | 'Appointment'
   | 'Reception'
   | 'Measurement'
@@ -1322,7 +1331,6 @@ export interface TicketListQuery {
   status?: TicketStatus;
   type?: TicketType;
   leadId?: string;
-  excludeLeadFollowUp?: boolean;
   /** 按到期日精确过滤（YYYY-MM-DD），用于「今日工单」 */
   dueDate?: string;
 }
@@ -1453,12 +1461,19 @@ export interface TicketApi {
 
 /* ------------------------------ Contracts 合同 ------------------------------ */
 
+/**
+ * 合同状态机（唯一来源，推进守卫在主进程 contract:advance）：
+ * 线性流转 Quoted→Signed→Paid→Completed；Terminated 为终态，可从任意非终态进入，
+ * Completed / Terminated 均不可再推进。
+ */
+export type ContractStatus = 'Quoted' | 'Signed' | 'Paid' | 'Completed' | 'Terminated';
+
 export interface ContractRecord {
   id: string;
   leadId: string;
   customerName: string;
   amount: number;
-  status: 'Quoted' | 'Signed' | 'Paid' | 'Completed';
+  status: ContractStatus;
   items: string[];
   cdsDeliveryId?: string | null;
   createdAt: string;
@@ -1470,7 +1485,7 @@ export interface ContractInsertInput {
   leadId: string;
   customerName: string;
   amount?: number;
-  status?: 'Quoted' | 'Signed' | 'Paid' | 'Completed';
+  status?: ContractStatus;
   items?: string[];
   cdsDeliveryId?: string | null;
 }
@@ -1479,7 +1494,7 @@ export interface ContractPatchInput {
   leadId?: string;
   customerName?: string;
   amount?: number;
-  status?: 'Quoted' | 'Signed' | 'Paid' | 'Completed';
+  status?: ContractStatus;
   items?: string[];
   cdsDeliveryId?: string | null;
 }
@@ -1494,6 +1509,8 @@ export interface ContractApi {
   get(id: string): Promise<ContractRecord | null>;
   insert(item: ContractInsertInput): Promise<{ id: string }>;
   update(id: string, patch: ContractPatchInput): Promise<void>;
+  /** 状态推进：省略 toStatus 按线性下一状态推进；渲染层仅允许显式传 'Terminated' 终止（守卫在主进程） */
+  advance(id: string, toStatus?: 'Terminated', operator?: string): Promise<ContractRecord>;
   remove(id: string): Promise<void>;
   clear(): Promise<void>;
   count(): Promise<number>;

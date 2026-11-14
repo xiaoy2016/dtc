@@ -1,0 +1,735 @@
+/**
+ * SQLite 数据库服务 —— 连接与建表（线上运营模块专用持久化层）
+ *
+ * 数据库文件位置：<userData>/ops.db
+ * 使用 better-sqlite3（同步 API），适合主进程单次启动的桌面应用。
+ *
+ * 表结构：
+ *   schedule_items — 排期任务
+ *   content_plans  — 平台目标配置
+ *   ops_plans      — AI 飞轮计划
+ *   ticket_logs    — 任务执行日志
+ */
+
+import path from 'node:path';
+import fs from 'node:fs';
+import { app } from 'electron';
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const Database = require('better-sqlite3');
+
+// ---------- 单例数据库 ----------
+
+let db: any = null;
+
+/** 获取共享数据库连接（渠道账号存储等兄弟模块复用） */
+export function getDb() {
+  if (db) return db;
+  const userDataPath = app.getPath('userData');
+  const dbPath = path.join(userDataPath, 'ops.db');
+
+  // 确保目录存在
+  fs.mkdirSync(userDataPath, { recursive: true });
+
+  db = new Database(dbPath);
+  db.pragma('journal_mode = WAL');
+  db.pragma('foreign_keys = ON');
+
+  initSchema();
+  return db;
+}
+
+/** schema 版本：仅作记录与排障用（迁移判定走幂等的列探测，见 initSchema 末尾） */
+const SCHEMA_VERSION = 2;
+
+function initSchema() {
+  const d = db;
+
+  d.exec(`
+    CREATE TABLE IF NOT EXISTS schedule_items (
+      id            TEXT PRIMARY KEY,
+      date          TEXT NOT NULL,
+      platform      TEXT NOT NULL CHECK (platform IN ('TikTok','WeChatChannels','OfficialAccount')),
+      title         TEXT NOT NULL,
+      type          TEXT NOT NULL CHECK (type IN ('Video','Article','Campaign')),
+      status        TEXT NOT NULL DEFAULT 'Planned' CHECK (status IN ('Planned','Published')),
+      time          TEXT,
+      content       TEXT,
+      exposure      INTEGER DEFAULT 0,
+      clicks        INTEGER DEFAULT 0,
+      leads_captured INTEGER DEFAULT 0,
+      published_at  TEXT,
+      created_at    TEXT NOT NULL,
+      updated_at    TEXT NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_schedule_items_date
+      ON schedule_items(date);
+    CREATE INDEX IF NOT EXISTS idx_schedule_items_platform
+      ON schedule_items(platform);
+    CREATE INDEX IF NOT EXISTS idx_schedule_items_status
+      ON schedule_items(status);
+
+    CREATE TABLE IF NOT EXISTS content_plans (
+      platform      TEXT PRIMARY KEY CHECK (platform IN ('TikTok','WeChatChannels','OfficialAccount')),
+      weekly_target INTEGER NOT NULL DEFAULT 2,
+      directions    TEXT NOT NULL,
+      updated_at    TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS ops_plans (
+      week_start        TEXT PRIMARY KEY,
+      theme             TEXT NOT NULL,
+      theme_description TEXT,
+      platform_plans    TEXT NOT NULL,
+      generated_at      TEXT NOT NULL,
+      based_on_review   INTEGER NOT NULL DEFAULT 0
+    );
+
+    CREATE TABLE IF NOT EXISTS ticket_logs (
+      id       TEXT PRIMARY KEY,
+      title    TEXT NOT NULL,
+      platform TEXT NOT NULL CHECK (platform IN ('TikTok','WeChatChannels','OfficialAccount')),
+      at       TEXT NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_ticket_logs_at
+      ON ticket_logs(at);
+
+    CREATE TABLE IF NOT EXISTS channel_accounts (
+      id             TEXT PRIMARY KEY,
+      platform       TEXT NOT NULL,
+      name           TEXT NOT NULL,
+      mode           TEXT NOT NULL DEFAULT 'semi-auto' CHECK (mode IN ('api','semi-auto')),
+      credentials    TEXT NOT NULL,
+      token_cache    TEXT,
+      status         TEXT NOT NULL DEFAULT 'unverified' CHECK (status IN ('unverified','connected','expired','disabled')),
+      last_checked   TEXT,
+      created_at     TEXT NOT NULL,
+      updated_at     TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS publish_records (
+      id                 TEXT PRIMARY KEY,
+      schedule_item_id   TEXT NOT NULL,
+      platform           TEXT NOT NULL,
+      channel_account_id TEXT,
+      mode               TEXT NOT NULL CHECK (mode IN ('api','semi-auto')),
+      status             TEXT NOT NULL CHECK (status IN ('Pending','Published','Failed')),
+      published_at       TEXT,
+      published_url      TEXT,
+      fail_reason        TEXT,
+      created_at         TEXT NOT NULL,
+      updated_at         TEXT NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_publish_records_item
+      ON publish_records(schedule_item_id);
+    CREATE INDEX IF NOT EXISTS idx_publish_records_status
+      ON publish_records(status);
+
+    CREATE TABLE IF NOT EXISTS leads (
+      id                    TEXT PRIMARY KEY,
+      name                  TEXT NOT NULL,
+      phone                 TEXT NOT NULL DEFAULT '',
+      source                TEXT NOT NULL,
+      grade                 TEXT NOT NULL CHECK (grade IN ('A','B','C')) DEFAULT 'B',
+      demand                TEXT NOT NULL DEFAULT '',
+      budget                REAL NOT NULL DEFAULT 0,
+      status                TEXT NOT NULL CHECK (status IN ('Following','Valid','Invalid','Appointed','Converted')) DEFAULT 'Valid',
+      next_follow_up        TEXT NOT NULL DEFAULT '',
+      follow_up_count       INTEGER NOT NULL DEFAULT 0,
+      follow_up_history     TEXT NOT NULL DEFAULT '[]',
+      is_customer_created   INTEGER NOT NULL DEFAULT 0,
+      from_capture_id       TEXT,
+      initial_score         INTEGER NOT NULL DEFAULT 0,
+      suggested_reply       TEXT NOT NULL DEFAULT '',
+      created_at            TEXT NOT NULL,
+      updated_at            TEXT NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_leads_status  ON leads(status);
+    CREATE INDEX IF NOT EXISTS idx_leads_source  ON leads(source);
+    CREATE INDEX IF NOT EXISTS idx_leads_capture ON leads(from_capture_id);
+
+    -- 评论线索（获客专题 v0.4）：唯一真值表；同一 author_key 仅一行（聚合规则见 commentLeadUpsertBatch）
+    CREATE TABLE IF NOT EXISTS comment_leads (
+      id                 TEXT PRIMARY KEY,
+      platform           TEXT NOT NULL,
+      channel_account_id TEXT,
+      content_ref        TEXT NOT NULL DEFAULT '',
+      source_type        TEXT NOT NULL CHECK (source_type IN ('owned','public')),
+      author_name        TEXT NOT NULL,
+      author_key         TEXT NOT NULL,
+      comment_text       TEXT NOT NULL,
+      comment_count      INTEGER NOT NULL DEFAULT 1,
+      intent_score       INTEGER NOT NULL DEFAULT 0,
+      intent_signals     TEXT NOT NULL DEFAULT '[]',
+      summary            TEXT NOT NULL DEFAULT '',
+      suggested_reply    TEXT NOT NULL DEFAULT '',
+      suggested_dm       TEXT NOT NULL DEFAULT '',
+      hook               TEXT NOT NULL DEFAULT '',
+      stage              TEXT NOT NULL CHECK (stage IN ('New','Replied','Messaged','Contacted','Imported','Discarded')) DEFAULT 'New',
+      imported_lead_id   TEXT,
+      execution_log      TEXT NOT NULL DEFAULT '[]',
+      first_seen_at      TEXT NOT NULL,
+      last_seen_at       TEXT NOT NULL,
+      created_at         TEXT NOT NULL,
+      updated_at         TEXT NOT NULL
+    );
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_comment_leads_author ON comment_leads(author_key);
+    CREATE INDEX IF NOT EXISTS idx_comment_leads_stage    ON comment_leads(stage);
+    CREATE INDEX IF NOT EXISTS idx_comment_leads_platform ON comment_leads(platform);
+
+    -- 截图证据（获客执行台 v1.0 · doc5）：评论线索的截图存证，图片文件在 userData/evidence/<leadId>/
+    CREATE TABLE IF NOT EXISTS comment_evidence (
+      id           TEXT PRIMARY KEY,
+      lead_id      TEXT NOT NULL,
+      image_path   TEXT NOT NULL,
+      ocr_text     TEXT NOT NULL DEFAULT '',
+      source       TEXT NOT NULL CHECK (source IN ('cruise','manual')) DEFAULT 'manual',
+      platform     TEXT NOT NULL DEFAULT '',
+      created_at   TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_comment_evidence_lead ON comment_evidence(lead_id);
+
+    -- 跟进记录（获客执行台 v1.0 · doc5）：人工跟进闭环，next_at 非空即到期提醒
+    CREATE TABLE IF NOT EXISTS lead_followups (
+      id         TEXT PRIMARY KEY,
+      lead_id    TEXT NOT NULL,
+      note       TEXT NOT NULL,
+      next_at    TEXT,
+      done       INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL,
+      done_at    TEXT
+    );
+    CREATE INDEX IF NOT EXISTS idx_lead_followups_lead    ON lead_followups(lead_id);
+    CREATE INDEX IF NOT EXISTS idx_lead_followups_next_at ON lead_followups(next_at);
+
+    -- B2B 企业获客流水线（获客执行台 3.0）：① 画像 ② 数据源配置（网页浏览方案，选择器可配置） ③ 企业线索池
+    CREATE TABLE IF NOT EXISTS b2b_icp (
+      id           TEXT PRIMARY KEY,
+      industry     TEXT NOT NULL DEFAULT '',
+      product_line TEXT NOT NULL DEFAULT '',
+      keywords     TEXT NOT NULL DEFAULT '[]',
+      regions      TEXT NOT NULL DEFAULT '[]',
+      size_hint    TEXT NOT NULL DEFAULT '',
+      raw_input    TEXT NOT NULL DEFAULT '',
+      created_at   TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS b2b_sources (
+      id               TEXT PRIMARY KEY,
+      name             TEXT NOT NULL,
+      type             TEXT NOT NULL CHECK (type IN ('bid','recruit','gongshang','b2b','media')),
+      url              TEXT NOT NULL,
+      list_selector    TEXT NOT NULL DEFAULT '',
+      title_selector   TEXT NOT NULL DEFAULT '',
+      company_selector TEXT NOT NULL DEFAULT '',
+      region_selector  TEXT NOT NULL DEFAULT '',
+      enabled          INTEGER NOT NULL DEFAULT 1,
+      created_at       TEXT NOT NULL
+    );
+
+    -- B2B V3 网站池（自主浏览引擎的目标站点集合，T-02-001）
+    CREATE TABLE IF NOT EXISTS b2b_sites (
+      id            TEXT PRIMARY KEY,
+      name          TEXT NOT NULL,
+      homepage      TEXT NOT NULL,
+      type          TEXT NOT NULL CHECK (type IN ('bid','recruit','gongshang','b2b','media')),
+      login_policy  TEXT NOT NULL DEFAULT 'optional' CHECK (login_policy IN ('none','optional','required')),
+      public_paths  TEXT NOT NULL DEFAULT '[]',
+      notes         TEXT NOT NULL DEFAULT '',
+      enabled       INTEGER NOT NULL DEFAULT 1,
+      created_at    TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_b2b_sites_enabled ON b2b_sites(enabled);
+
+    -- V3 元数据标记（迁移幂等哨兵/删除记录等内部状态，不存业务数据）
+    CREATE TABLE IF NOT EXISTS b2b_meta (
+      key   TEXT PRIMARY KEY,
+      value TEXT NOT NULL
+    );
+
+    -- V3 巡航会话（T-03-014）：引擎一次"慢慢看网站池"的完整上下文
+    CREATE TABLE IF NOT EXISTS b2b_browse_sessions (
+      id              TEXT PRIMARY KEY,
+      status          TEXT NOT NULL DEFAULT 'running'
+                      CHECK (status IN ('running','paused','stopped','finished','failed')),
+      budgets         TEXT NOT NULL DEFAULT '{}',
+      site_queue      TEXT NOT NULL DEFAULT '[]',
+      current_site_id TEXT,
+      started_at      TEXT NOT NULL,
+      ended_at        TEXT,
+      stats           TEXT NOT NULL DEFAULT '{}'
+    );
+    CREATE INDEX IF NOT EXISTS idx_b2b_sessions_started ON b2b_browse_sessions(started_at);
+
+    -- V3 浏览日志（T-03-001，R4 一等公民）：一行 = 引擎一次可审计动作
+    CREATE TABLE IF NOT EXISTS b2b_browse_logs (
+      id              TEXT PRIMARY KEY,
+      session_id      TEXT NOT NULL,
+      site_id         TEXT NOT NULL DEFAULT '',
+      url             TEXT NOT NULL,
+      title           TEXT NOT NULL DEFAULT '',
+      visited_at      TEXT NOT NULL,
+      dwell_ms        INTEGER,
+      scroll_depth    REAL,
+      action          TEXT NOT NULL CHECK (action IN
+        ('session-start','session-end','site-enter','page-loaded','browsed','summarized',
+         'login-wall','rerouted','cooldown','skipped-budget','empty-page','lead-found')),
+      login_state     TEXT,
+      digest_id       TEXT,
+      summary_id      TEXT,
+      relevance       TEXT,
+      relevance_score INTEGER,
+      extract_count   INTEGER,
+      lead_count      INTEGER,
+      referrer_url    TEXT,
+      reason          TEXT NOT NULL DEFAULT '',
+      feedback        TEXT
+    );
+    CREATE INDEX IF NOT EXISTS idx_b2b_logs_session ON b2b_browse_logs(session_id);
+    CREATE INDEX IF NOT EXISTS idx_b2b_logs_visited ON b2b_browse_logs(visited_at);
+    CREATE INDEX IF NOT EXISTS idx_b2b_logs_site    ON b2b_browse_logs(site_id);
+    CREATE INDEX IF NOT EXISTS idx_b2b_logs_action  ON b2b_browse_logs(action);
+
+    -- V3 页面摘要（T-03-028/029 决策：独立表；AiPageSummary 以 JSON 列 1:1 挂在 digest 上）
+    CREATE TABLE IF NOT EXISTS b2b_page_digests (
+      id            TEXT PRIMARY KEY,
+      url           TEXT NOT NULL,
+      url_hash      TEXT NOT NULL,
+      title         TEXT NOT NULL DEFAULT '',
+      headings      TEXT NOT NULL DEFAULT '[]',
+      blocks        TEXT NOT NULL DEFAULT '[]',
+      entities      TEXT NOT NULL DEFAULT '{}',
+      keywords_hit  TEXT NOT NULL DEFAULT '[]',
+      relevance_pre INTEGER NOT NULL DEFAULT 0,
+      summary_json  TEXT,
+      created_at    TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_b2b_digests_url_hash ON b2b_page_digests(url_hash);
+
+    CREATE TABLE IF NOT EXISTS b2b_companies (
+      id            TEXT PRIMARY KEY,
+      icp_id        TEXT NOT NULL DEFAULT '',
+      name          TEXT NOT NULL,
+      dedupe_key    TEXT NOT NULL,
+      source        TEXT NOT NULL CHECK (source IN ('bid','recruit','gongshang','b2b','media')),
+      source_url    TEXT NOT NULL DEFAULT '',
+      website       TEXT NOT NULL DEFAULT '',
+      region        TEXT NOT NULL DEFAULT '',
+      scale         TEXT NOT NULL DEFAULT '',
+      signals       TEXT NOT NULL DEFAULT '[]',
+      score         INTEGER NOT NULL DEFAULT 1,
+      status        TEXT NOT NULL CHECK (status IN ('New','Imported','Ignored')) DEFAULT 'New',
+      first_seen_at TEXT NOT NULL,
+      updated_at    TEXT NOT NULL,
+      relevance       TEXT,
+      relevance_score INTEGER,
+      log_id          TEXT,
+      dedupe_norm     TEXT
+    );
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_b2b_companies_key    ON b2b_companies(dedupe_key);
+    CREATE INDEX IF NOT EXISTS idx_b2b_companies_score  ON b2b_companies(score);
+    CREATE INDEX IF NOT EXISTS idx_b2b_companies_status ON b2b_companies(status);
+
+    CREATE TABLE IF NOT EXISTS tickets (
+      id                      TEXT PRIMARY KEY,
+      type                    TEXT NOT NULL CHECK (type IN
+        ('Appointment','Reception','Measurement','Design','RequirementConfirmation','OperationalExecution')),
+      status                  TEXT NOT NULL CHECK (status IN
+        ('Pending','InProgress','ToBeAppointed','Appointed','Arrived','Completed','Terminated')) DEFAULT 'Pending',
+      lead_id                 TEXT,
+      customer_name           TEXT NOT NULL DEFAULT '',
+      customer_phone          TEXT NOT NULL DEFAULT '',
+      assigned_to             TEXT NOT NULL DEFAULT '',
+      appointment_time        TEXT NOT NULL DEFAULT '',
+      appointment_location    TEXT NOT NULL DEFAULT '',
+      due_date                TEXT NOT NULL DEFAULT '',
+      lead_grade              TEXT,
+      status_history          TEXT NOT NULL DEFAULT '[]',
+      attachments             TEXT NOT NULL DEFAULT '[]',
+      related_ticket_ids      TEXT NOT NULL DEFAULT '[]',
+      reception_scheme_confirmed INTEGER NOT NULL DEFAULT 0,
+      reception_scheme_notes  TEXT NOT NULL DEFAULT '',
+      reception_deep_demands  TEXT NOT NULL DEFAULT '{}',
+      design_requirements     TEXT NOT NULL DEFAULT '',
+      design_cycle            TEXT NOT NULL DEFAULT '',
+      design_files            TEXT NOT NULL DEFAULT '{}',
+      measurement_address     TEXT NOT NULL DEFAULT '',
+      measurement_person      TEXT NOT NULL DEFAULT '',
+      measurement_data        TEXT NOT NULL DEFAULT '{}',
+      appointment_type        TEXT,
+      contact_person          TEXT,
+      communication_notes     TEXT,
+      demand_preference       TEXT,
+      budget                  REAL,
+      grade_reason            TEXT,
+      service_content         TEXT,
+      experience_feedback     TEXT,
+      preliminary_demand      TEXT,
+      scheme_files            TEXT NOT NULL DEFAULT '[]',
+      signed_confirmation_url TEXT,
+      requirement_list        TEXT,
+      requirement_list_url    TEXT,
+      execution_time          TEXT,
+      execution_standard      TEXT,
+      actual_execution_time   TEXT,
+      exposure_count          INTEGER,
+      engagement_count        INTEGER,
+      lead_count              INTEGER,
+      ops_schedule_id         TEXT,
+      ops_stage               TEXT,
+      created_at              TEXT NOT NULL,
+      updated_at              TEXT NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_tickets_status ON tickets(status);
+    CREATE INDEX IF NOT EXISTS idx_tickets_type   ON tickets(type);
+    CREATE INDEX IF NOT EXISTS idx_tickets_lead   ON tickets(lead_id);
+
+    CREATE TABLE IF NOT EXISTS contracts (
+      id            TEXT PRIMARY KEY,
+      lead_id        TEXT NOT NULL,
+      customer_name  TEXT NOT NULL,
+      amount         REAL NOT NULL DEFAULT 0,
+      status         TEXT NOT NULL DEFAULT 'Quoted' CHECK (status IN ('Quoted','Signed','Paid','Completed','Terminated')),
+      items          TEXT NOT NULL DEFAULT '[]',
+      cds_delivery_id TEXT,
+      created_at     TEXT NOT NULL,
+      updated_at     TEXT NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_contracts_lead   ON contracts(lead_id);
+    CREATE INDEX IF NOT EXISTS idx_contracts_status ON contracts(status);
+  `);
+
+  // 存量库迁移：schedule_items 补投放置放列（新库已含在上方建表语句外，统一走 ALTER 兜底）
+  const cols = (d.prepare('PRAGMA table_info(schedule_items)').all() as { name: string }[]).map(
+    (c) => c.name
+  );
+  if (!cols.includes('published_url')) {
+    d.exec('ALTER TABLE schedule_items ADD COLUMN published_url TEXT');
+  }
+  if (!cols.includes('channel_account_id')) {
+    d.exec('ALTER TABLE schedule_items ADD COLUMN channel_account_id TEXT');
+  }
+
+  // 存量库迁移：tickets 补新增的平铺字段（2026-09 第二阶段加）
+  const tcols = (d.prepare('PRAGMA table_info(tickets)').all() as { name: string }[]).map(
+    (c) => c.name
+  );
+  const ticketAlters: Array<[string, string]> = [
+    ['reception_scheme_confirmed', 'INTEGER NOT NULL DEFAULT 0'],
+    ['reception_scheme_notes', 'TEXT NOT NULL DEFAULT ""'],
+    ['design_requirements', 'TEXT NOT NULL DEFAULT ""'],
+    ['design_cycle', 'TEXT NOT NULL DEFAULT ""'],
+    ['measurement_address', 'TEXT NOT NULL DEFAULT ""'],
+    ['measurement_person', 'TEXT NOT NULL DEFAULT ""'],
+    ['appointment_type', 'TEXT'],
+    ['contact_person', 'TEXT'],
+    ['communication_notes', 'TEXT'],
+    ['demand_preference', 'TEXT'],
+    ['budget', 'REAL'],
+    ['grade_reason', 'TEXT'],
+    ['service_content', 'TEXT'],
+    ['experience_feedback', 'TEXT'],
+    ['preliminary_demand', 'TEXT'],
+    ['scheme_files', 'TEXT NOT NULL DEFAULT "[]"'],
+    ['signed_confirmation_url', 'TEXT'],
+    ['requirement_list', 'TEXT'],
+    ['requirement_list_url', 'TEXT'],
+    ['execution_time', 'TEXT'],
+    ['execution_standard', 'TEXT'],
+    ['actual_execution_time', 'TEXT'],
+    ['exposure_count', 'INTEGER'],
+    ['engagement_count', 'INTEGER'],
+    ['lead_count', 'INTEGER'],
+    ['ops_schedule_id', 'TEXT'],
+    ['ops_stage', 'TEXT'],
+  ];
+  for (const [col, def] of ticketAlters) {
+    if (!tcols.includes(col)) {
+      d.exec(`ALTER TABLE tickets ADD COLUMN ${col} ${def}`);
+    }
+  }
+
+  // 首次启动时插入默认 content_plans 记录
+  const existing = d.prepare('SELECT COUNT(*) AS c FROM content_plans').get().c;
+  if (existing === 0) {
+    const now = new Date().toISOString();
+    const insert = d.prepare(`
+      INSERT INTO content_plans (platform, weekly_target, directions, updated_at)
+      VALUES (@platform, @weeklyTarget, @directions, @updatedAt)
+    `);
+    const defaults = [
+      { platform: 'TikTok', directions: ['陶瓷装修案例', '产品实测', '装修避坑', '优惠活动'] },
+      { platform: 'WeChatChannels', directions: ['本地装修案例', '瓷砖铺贴效果', '产品质感实测', '线上专属优惠'] },
+      { platform: 'OfficialAccount', directions: ['陶瓷装修知识', '产品解读', '门店活动', '客户案例复盘'] },
+    ];
+    const tx = d.transaction((rows: typeof defaults) => {
+      for (const r of rows) {
+        insert.run({
+          platform: r.platform,
+          weeklyTarget: 2,
+          directions: JSON.stringify(r.directions),
+          updatedAt: now,
+        });
+      }
+    });
+    tx(defaults);
+  }
+
+  // 存量库迁移：leads 表 CHECK 约束补 'Converted' 状态
+  // 注：CHECK 约束无法用 ALTER 修改，只能重建表；判定依据是建表 SQL 里是否已含 'Converted'
+  const leadsSql = (d.prepare("SELECT sql FROM sqlite_master WHERE name='leads'").get() as { sql: string } | undefined)?.sql ?? '';
+  if (leadsSql && !leadsSql.includes('Converted')) {
+    // 上一次迁移若中途失败会残留 leads_migrate，先清掉再重建，避免复用脏表
+    d.exec('DROP TABLE IF EXISTS leads_migrate');
+    // 整段放进事务：中途异常自动回滚，不会出现「旧表已删、新表未改名」的丢表状态
+    const migrateLeads = d.transaction(() => {
+      d.exec(`
+      CREATE TABLE IF NOT EXISTS leads_migrate (
+        id                    TEXT PRIMARY KEY,
+        name                  TEXT NOT NULL,
+        phone                 TEXT NOT NULL DEFAULT '',
+        source                TEXT NOT NULL,
+        grade                 TEXT NOT NULL CHECK (grade IN ('A','B','C')) DEFAULT 'B',
+        demand                TEXT NOT NULL DEFAULT '',
+        budget                REAL NOT NULL DEFAULT 0,
+        status                TEXT NOT NULL CHECK (status IN ('Following','Valid','Invalid','Appointed','Converted')) DEFAULT 'Valid',
+        next_follow_up        TEXT NOT NULL DEFAULT '',
+        follow_up_count       INTEGER NOT NULL DEFAULT 0,
+        follow_up_history     TEXT NOT NULL DEFAULT '[]',
+        is_customer_created   INTEGER NOT NULL DEFAULT 0,
+        from_capture_id       TEXT,
+        initial_score          INTEGER NOT NULL DEFAULT 0,
+        suggested_reply       TEXT NOT NULL DEFAULT '',
+        created_at            TEXT NOT NULL,
+        updated_at            TEXT NOT NULL
+      );
+      INSERT INTO leads_migrate SELECT * FROM leads;
+      DROP TABLE leads;
+      ALTER TABLE leads_migrate RENAME TO leads;
+      CREATE INDEX IF NOT EXISTS idx_leads_status  ON leads(status);
+      CREATE INDEX IF NOT EXISTS idx_leads_source  ON leads(source);
+      CREATE INDEX IF NOT EXISTS idx_leads_capture ON leads(from_capture_id);
+    `);
+    });
+    migrateLeads();
+  }
+
+  // 存量库迁移：b2b_sources CHECK 约束补 'media' 类型（社媒/搜索：抖音/快手/百度）
+  // CHECK 约束无法用 ALTER 修改，只能重建表；判定依据是建表 SQL 里是否已含 'media'
+  const b2bSourcesSql = (d.prepare("SELECT sql FROM sqlite_master WHERE name='b2b_sources'").get() as { sql: string } | undefined)?.sql ?? '';
+  if (b2bSourcesSql && !b2bSourcesSql.includes("'media'")) {
+    // 整段放进事务：中途异常自动回滚，不会出现「旧表已删、新表未改名」的丢表状态
+    const migrateB2bSources = d.transaction(() => {
+      d.exec('DROP TABLE IF EXISTS b2b_sources_migrate');
+      d.exec(`
+        CREATE TABLE b2b_sources_migrate (
+          id               TEXT PRIMARY KEY,
+          name             TEXT NOT NULL,
+          type             TEXT NOT NULL CHECK (type IN ('bid','recruit','gongshang','b2b','media')),
+          url              TEXT NOT NULL,
+          list_selector    TEXT NOT NULL DEFAULT '',
+          title_selector   TEXT NOT NULL DEFAULT '',
+          company_selector TEXT NOT NULL DEFAULT '',
+          region_selector  TEXT NOT NULL DEFAULT '',
+          enabled          INTEGER NOT NULL DEFAULT 1,
+          created_at       TEXT NOT NULL
+        );
+        INSERT INTO b2b_sources_migrate SELECT * FROM b2b_sources;
+        DROP TABLE b2b_sources;
+        ALTER TABLE b2b_sources_migrate RENAME TO b2b_sources;
+      `);
+    });
+    migrateB2bSources();
+  }
+
+  // 存量库迁移：b2b_companies dedupe_key 从普通索引升级为 UNIQUE 索引
+  // 先清理存量重复行（保留 score 最高的），再重建 UNIQUE 索引
+  const dupCheck = d.prepare(
+    `SELECT dedupe_key, COUNT(*) as cnt FROM b2b_companies GROUP BY dedupe_key HAVING cnt > 1 LIMIT 1`
+  ).get() as { cnt: number } | undefined;
+  if (dupCheck) {
+    d.exec(`DELETE FROM b2b_companies WHERE id NOT IN (
+      SELECT id FROM (
+        SELECT id, ROW_NUMBER() OVER (PARTITION BY dedupe_key ORDER BY score DESC, updated_at DESC) as rn
+        FROM b2b_companies
+      ) WHERE rn = 1
+    )`);
+    d.exec('DROP INDEX IF EXISTS idx_b2b_companies_key');
+    d.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_b2b_companies_key ON b2b_companies(dedupe_key)');
+  }
+
+  // V3 数据迁移：b2b_sources（V2 数据源）→ b2b_sites（网站池）。
+  // 一次性：b2b_meta 标记防重放——否则用户删除已迁移站点后会在下次启动被复活（T-02-003/004）。
+  // url→homepage；type→type；V2 选择器配置并入 notes（JSON 段），V2 调整页仍读旧表不受影响。
+  const sitesMigrated = d
+    .prepare(`SELECT value FROM b2b_meta WHERE key = 'sites_migrated_from_sources'`)
+    .get() as { value: string } | undefined;
+  if (!sitesMigrated) {
+    const sourcesTableExists = d
+      .prepare(`SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'b2b_sources'`)
+      .get();
+    const migrateSites = d.transaction(() => {
+      if (sourcesTableExists) {
+        const rows = d
+          .prepare(
+            `SELECT id, name, type, url, list_selector, title_selector, company_selector, region_selector, enabled, created_at
+             FROM b2b_sources`
+          )
+          .all() as Array<{
+          id: string; name: string; type: string; url: string;
+          list_selector: string; title_selector: string; company_selector: string; region_selector: string;
+          enabled: number; created_at: string;
+        }>;
+        const ins = d.prepare(
+          `INSERT OR IGNORE INTO b2b_sites (id, name, homepage, type, login_policy, public_paths, notes, enabled, created_at)
+           VALUES (?, ?, ?, ?, 'optional', '[]', ?, ?, ?)`
+        );
+        for (const r of rows) {
+          const hasSelectors = [r.list_selector, r.title_selector, r.company_selector, r.region_selector].some(Boolean);
+          const note = hasSelectors
+            ? `V2 数据源选择器配置：${JSON.stringify({ list: r.list_selector, title: r.title_selector, company: r.company_selector, region: r.region_selector })}`
+            : '';
+          ins.run(r.id, r.name, r.url, r.type, note, r.enabled, r.created_at);
+        }
+      }
+      d.prepare(`INSERT OR REPLACE INTO b2b_meta (key, value) VALUES ('sites_migrated_from_sources', '1')`).run();
+    });
+    migrateSites();
+  }
+
+  // V3 修复（T-07 执行中发现）：b2b_companies.source CHECK 缺 'media' —— V2 media 来源
+  // 线索入库必然 CHECK 失败（整批回滚），是"找不到线索"的存量根因之一。按存在性探测重建。
+  const companiesSql = (d.prepare("SELECT sql FROM sqlite_master WHERE name='b2b_companies'").get() as { sql: string } | undefined)?.sql ?? '';
+  if (companiesSql && /source\s+TEXT NOT NULL CHECK \(source IN \('bid','recruit','gongshang','b2b'\)\)/.test(companiesSql)) {
+    const migrateCompanies = d.transaction(() => {
+      d.exec('DROP TABLE IF EXISTS b2b_companies_migrate');
+      d.exec(`
+        CREATE TABLE b2b_companies_migrate (
+          id            TEXT PRIMARY KEY,
+          icp_id        TEXT NOT NULL DEFAULT '',
+          name          TEXT NOT NULL,
+          dedupe_key    TEXT NOT NULL,
+          source        TEXT NOT NULL CHECK (source IN ('bid','recruit','gongshang','b2b','media')),
+          source_url    TEXT NOT NULL DEFAULT '',
+          website       TEXT NOT NULL DEFAULT '',
+          region        TEXT NOT NULL DEFAULT '',
+          scale         TEXT NOT NULL DEFAULT '',
+          signals       TEXT NOT NULL DEFAULT '[]',
+          score         INTEGER NOT NULL DEFAULT 1,
+          status        TEXT NOT NULL CHECK (status IN ('New','Imported','Ignored')) DEFAULT 'New',
+          first_seen_at TEXT NOT NULL,
+          updated_at    TEXT NOT NULL,
+          relevance       TEXT,
+          relevance_score INTEGER,
+          log_id          TEXT
+        )`);
+      d.exec(`
+        INSERT OR IGNORE INTO b2b_companies_migrate
+          (id, icp_id, name, dedupe_key, source, source_url, website, region, scale, signals, score, status, first_seen_at, updated_at)
+        SELECT id, icp_id, name, dedupe_key, source, source_url, website, region, scale, signals, score, status, first_seen_at, updated_at
+        FROM b2b_companies`);
+      d.exec('DROP TABLE b2b_companies');
+      d.exec('ALTER TABLE b2b_companies_migrate RENAME TO b2b_companies');
+      d.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_b2b_companies_key ON b2b_companies(dedupe_key)');
+      d.exec('CREATE INDEX IF NOT EXISTS idx_b2b_companies_score ON b2b_companies(score)');
+      d.exec('CREATE INDEX IF NOT EXISTS idx_b2b_companies_status ON b2b_companies(status)');
+      d.exec('CREATE INDEX IF NOT EXISTS idx_b2b_companies_norm ON b2b_companies(dedupe_norm)');
+      });
+    migrateCompanies();
+  }
+
+  // V3 WP-11（T-11-007/009）：b2b_companies 增加 dedupe_norm 列（跨类型归一去重）+ 历史回填
+  const companyCols2 = (d.prepare('PRAGMA table_info(b2b_companies)').all() as Array<{ name: string }>).map((c) => c.name);
+  if (!companyCols2.includes('dedupe_norm')) {
+    d.exec('ALTER TABLE b2b_companies ADD COLUMN dedupe_norm TEXT');
+  }
+  // 回填幂等：每次启动把 norm 为 NULL 的行补齐（含重建迁移拷贝过来的历史行）
+  const nullNorm = d.prepare('SELECT id, dedupe_key FROM b2b_companies WHERE dedupe_norm IS NULL').all() as
+    Array<{ id: string; dedupe_key: string }>;
+  if (nullNorm.length > 0) {
+    const upd = d.prepare('UPDATE b2b_companies SET dedupe_norm = ? WHERE id = ?');
+    const tx = d.transaction(() => {
+      for (const r of nullNorm) {
+        const i = r.dedupe_key.lastIndexOf('::');
+        upd.run(i > 0 ? r.dedupe_key.slice(0, i) : r.dedupe_key, r.id);
+      }
+    });
+    tx();
+  }
+  d.exec('CREATE INDEX IF NOT EXISTS idx_b2b_companies_norm ON b2b_companies(dedupe_norm)');
+
+  // V3 WP-07：b2b_companies 相关性列（幂等；新建表已含，旧表补列）
+  ensureB2bCompanyRelevanceColumns(d);
+
+  // 存量库迁移：contracts 表 CHECK 约束补 'Terminated' 终态（LTC 转化完整化）
+  // 注：CHECK 约束无法用 ALTER 修改，只能重建表；判定依据是建表 SQL 里是否已含 'Terminated'（新库直建新 CHECK，天然幂等）
+  const contractsSql = (d.prepare("SELECT sql FROM sqlite_master WHERE name='contracts'").get() as { sql: string } | undefined)?.sql ?? '';
+  if (contractsSql && !contractsSql.includes('Terminated')) {
+    // 上一次迁移若中途失败会残留 contracts_migrate，先清掉再重建，避免复用脏表
+    d.exec('DROP TABLE IF EXISTS contracts_migrate');
+    // 整段放进事务：中途异常自动回滚，不会出现「旧表已删、新表未改名」的丢表状态
+    const migrateContracts = d.transaction(() => {
+      d.exec(`
+        CREATE TABLE contracts_migrate (
+          id            TEXT PRIMARY KEY,
+          lead_id        TEXT NOT NULL,
+          customer_name  TEXT NOT NULL,
+          amount         REAL NOT NULL DEFAULT 0,
+          status         TEXT NOT NULL DEFAULT 'Quoted' CHECK (status IN ('Quoted','Signed','Paid','Completed','Terminated')),
+          items          TEXT NOT NULL DEFAULT '[]',
+          cds_delivery_id TEXT,
+          created_at     TEXT NOT NULL,
+          updated_at     TEXT NOT NULL
+        );
+        INSERT INTO contracts_migrate
+          (id, lead_id, customer_name, amount, status, items, cds_delivery_id, created_at, updated_at)
+        SELECT id, lead_id, customer_name, amount, status, items, cds_delivery_id, created_at, updated_at
+        FROM contracts;
+        DROP TABLE contracts;
+        ALTER TABLE contracts_migrate RENAME TO contracts;
+        CREATE INDEX IF NOT EXISTS idx_contracts_lead   ON contracts(lead_id);
+        CREATE INDEX IF NOT EXISTS idx_contracts_status ON contracts(status);
+      `);
+    });
+    migrateContracts();
+  }
+
+  // 记录 schema 版本：全部迁移均「按列 / 约束存在性探测」执行且幂等，
+  // 因此不按版本号跳过迁移 —— 存量库 user_version 为 0，按版本跳过会漏迁移
+  d.pragma(`user_version = ${SCHEMA_VERSION}`);
+}
+
+/** V3 WP-07 列迁移（幂等）：b2b_companies 增加 relevance / relevance_score / log_id（T-07-026/027/034） */
+function ensureB2bCompanyRelevanceColumns(d: ReturnType<typeof getDb>): void {
+  const cols = (d.prepare('PRAGMA table_info(b2b_companies)').all() as Array<{ name: string }>).map((c) => c.name);
+  if (!cols.includes('relevance')) {
+    d.exec(`ALTER TABLE b2b_companies ADD COLUMN relevance TEXT`);
+  }
+  if (!cols.includes('relevance_score')) {
+    d.exec(`ALTER TABLE b2b_companies ADD COLUMN relevance_score INTEGER`);
+  }
+  if (!cols.includes('log_id')) {
+    d.exec(`ALTER TABLE b2b_companies ADD COLUMN log_id TEXT`);
+  }
+}
+
+/** JSON 宽容解析（多域共用小工具：leads / 评论线索 / 工单 / 合同 / B2B 表的行映射） */
+export function safeParse<T>(raw: string, fallback: T): T {
+  try {
+    return JSON.parse(raw) as T;
+  } catch {
+    return fallback;
+  }
+}
+
+// ---------- 数据库文件路径（调试用） ----------
+
+export function getDbPath(): string {
+  const userDataPath = app.getPath('userData');
+  return path.join(userDataPath, 'ops.db');
+}

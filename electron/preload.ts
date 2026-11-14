@@ -137,6 +137,8 @@ const bridge: BridgeApi = {
     remove: (id) => ipcRenderer.invoke('lead:remove', id),
     clear: () => ipcRenderer.invoke('lead:clear'),
     count: () => ipcRenderer.invoke('lead:count'),
+    convertToContract: (leadId, opts) =>
+      ipcRenderer.invoke('lead:convertToContract', leadId, opts),
   },
   commentLead: {
     list: (query) => ipcRenderer.invoke('commentLead:list', query),
@@ -225,6 +227,8 @@ const bridge: BridgeApi = {
     get: (id) => ipcRenderer.invoke('contract:get', id),
     insert: (item) => ipcRenderer.invoke('contract:insert', item),
     update: (id, patch) => ipcRenderer.invoke('contract:update', id, patch),
+    advance: (id, toStatus, operator) =>
+      ipcRenderer.invoke('contract:advance', id, toStatus, operator),
     remove: (id) => ipcRenderer.invoke('contract:remove', id),
     clear: () => ipcRenderer.invoke('contract:clear'),
     count: () => ipcRenderer.invoke('contract:count'),

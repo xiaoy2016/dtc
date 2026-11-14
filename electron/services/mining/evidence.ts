@@ -28,7 +28,7 @@ function assertLeadId(leadId: string): void {
   }
 }
 
-/** 附件截图：落盘 + 入库（空/超限 base64 拒绝） */
+/** 附件截图：先入库再落盘（空/超限 base64 拒绝）。入库失败不需清理文件；落盘失败回滚记录 */
 export function evidenceAttach(
   leadId: string,
   base64: string,
@@ -41,10 +41,12 @@ export function evidenceAttach(
   const dir = path.join(evidenceRoot(), leadId);
   fs.mkdirSync(dir, { recursive: true });
   const file = path.join(dir, `ev-${Date.now()}.jpg`);
-  fs.writeFileSync(file, Buffer.from(base64, 'base64'));
 
+  // 先入库（记录指向预期文件路径），再写盘；崩溃时记录存在但文件缺失，
+  // evidenceList 已按 fs.existsSync 过滤，不会展示坏记录
+  let record: CommentEvidence;
   try {
-    return evidenceInsert({
+    record = evidenceInsert({
       leadId,
       imagePath: file,
       ocrText: opts?.ocrText,
@@ -52,10 +54,19 @@ export function evidenceAttach(
       platform: opts?.platform,
     });
   } catch (e) {
-    // 入库失败回滚已写盘文件，避免孤儿文件
-    try { fs.unlinkSync(file); } catch { /* 忽略 */ }
+    // 入库失败时文件尚未写盘，无需清理
     throw e;
   }
+
+  try {
+    fs.writeFileSync(file, Buffer.from(base64, 'base64'));
+  } catch (e) {
+    // 写盘失败：回滚数据库记录，避免指向不存在文件的坏记录
+    try { evidenceRemoveRow(record.id); } catch { /* 忽略 */ }
+    throw e;
+  }
+
+  return record;
 }
 
 export function evidenceList(leadId: string): CommentEvidence[] {

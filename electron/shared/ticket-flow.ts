@@ -18,7 +18,6 @@ export const TICKET_TERMINAL_STATUS: readonly TicketStatus[] = ['Completed', 'Te
  * 数组中相邻两项（或跳步到 Terminated）即一次合法推进。
  */
 export const TICKET_FLOW: Record<TicketType, readonly TicketStatus[]> = {
-  LeadFollowUp: ['Pending', 'InProgress', 'ToBeAppointed', 'Appointed', 'Completed'],
   Appointment: ['Pending', 'InProgress', 'Appointed', 'Arrived', 'Completed'],
   Reception: ['Pending', 'InProgress', 'Completed'],
   Measurement: ['Pending', 'InProgress', 'Completed'],
@@ -34,9 +33,9 @@ export const TICKET_FLOW: Record<TicketType, readonly TicketStatus[]> = {
  */
 export const TICKET_NEXT_TYPE: Partial<Record<TicketType, { type: TicketType; assignee: string }>> = {
   // 本机单用户自用：后续工单的负责人恒为「我」，不再出现角色名
-  LeadFollowUp: { type: 'Appointment', assignee: '我' },
   Appointment: { type: 'Reception', assignee: '我' },
-  Reception: { type: 'Design', assignee: '我' },
+  // 接待完成默认进入量尺（瓷砖/定制主路径）；无需量尺时手动终止该工单
+  Reception: { type: 'Measurement', assignee: '我' },
   Measurement: { type: 'Design', assignee: '我' },
   Design: { type: 'RequirementConfirmation', assignee: '我' },
 };

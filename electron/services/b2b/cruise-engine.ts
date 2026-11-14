@@ -98,12 +98,19 @@ export function setCruiseEventSender(fn: ((ev: B2bCruiseEvent) => void) | null):
 
 /** 事件节流（WP-13 T-13-003/004）：同 phase+level 1s 内去重；error/done 永不节流 */
 const eventThrottleMap = new Map<string, number>();
+const THROTTLE_MAX_ENTRIES = 200;
 
 export function shouldThrottleEvent(ev: B2bCruiseEvent, now = Date.now()): boolean {
   if (ev.level === 'error' || ev.phase === 'done') return false;
   const key = `${ev.phase}:${ev.level}`;
   const last = eventThrottleMap.get(key);
   if (last !== undefined && now - last < 1000) return true;
+  // 定期清理过期条目，防止 Map 无限增长
+  if (eventThrottleMap.size > THROTTLE_MAX_ENTRIES) {
+    for (const [k, t] of eventThrottleMap) {
+      if (now - t > 5000) eventThrottleMap.delete(k);
+    }
+  }
   eventThrottleMap.set(key, now);
   return false;
 }
@@ -393,7 +400,10 @@ class CruiseEngine {
       this.queue = latest.siteQueue
         .map((id) => siteListAll().find((s) => s.id === id))
         .filter((s): s is B2bSite => Boolean(s) && enabledIds.has(s!.id));
-      this.siteCursor = 0;
+      // 恢复到持久化的当前站点（而非从头重跑）
+      const savedSiteId = latest.currentSiteId;
+      const cursorIdx = savedSiteId ? this.queue.findIndex((s) => s.id === savedSiteId) : -1;
+      this.siteCursor = cursorIdx >= 0 ? cursorIdx : 0;
       this.triedUrls = new Map();
     }
     this.paused = false;
@@ -1025,10 +1035,17 @@ class CruiseEngine {
 }
 
 async function withTimeout<T>(p: Promise<T>, timeoutMs: number): Promise<T> {
-  return Promise.race([
-    p,
-    new Promise<T>((_, reject) => setTimeout(() => reject(new Error('page call timeout')), timeoutMs)),
-  ]);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      p,
+      new Promise<T>((_, reject) => {
+        timer = setTimeout(() => reject(new Error('page call timeout')), timeoutMs);
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
 }
 
 /* ---------- 单例 + IPC 门面 ---------- */
