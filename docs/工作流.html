@@ -590,7 +590,7 @@ type BrowserCtlResult&lt;T&gt; =
         <tr><td class="k">最近 closed</td><td><b>W9 全工作包收口（T-W9-001~006 全 CLOSED）</b>——Agent 渠道写入工具 configure_channel + publish_article 落地（ADR-0020 复用既有 adapter 工厂，零主进程改动）；工具注册表 13 只读 + 12 写入；typecheck 双跑零错误 + 409 全绿（e5c3ada）</td></tr>
         <tr><td class="k">hold 挂起</td><td>T-E8-006 golden set 校准——等真机产出数据（≥100 条人工标注样本后评审固化权重，PRD 决议 #6）；用户拍板：暂缓。FR-E9 L5 相似度阈值校准并入同批样本。W8（NFR）用户拍板往后放</td></tr>
         <tr><td class="k">doing 中断</td><td>无</td></tr>
-        <tr><td class="k">下一步动作</td><td><b>按 <a href="开发/开发看板.html">开发看板</a> 执行</b>（待办队列 8 项）：优先 T-W9-007 真机验证 W9 全链（需真实公众号凭证 + IP 白名单）→ T-A7-001 意图规划 → T-A7-002 预览增强 → T-A7-003 部分成功 → T-A7-004 B2B/mining 校验接入 → 线索域（T-W4-001 → T-E9-001~006）。W8/HOLD 不动。之后按优先级推进 W3 剩余（A7.1/7.2/7.4）/ W4 / W8（用户拍板 W8 往后放）</td></tr>
+        <tr><td class="k">下一步动作</td><td><b>按 <a href="开发/开发看板.html">开发看板</a> 执行（LOG-004：当前阶段只处理获客，发布域暂缓保留）</b>：获客线索域置顶——T-W4-001 质量标签 → T-E9-001~004 标准化去重 → T-E9-005~006 合并撤销 → T-A7-004 B2B/mining 校验接入 → T-A7-001~003 意图规划/预览/部分成功。发布域 T-W9-007 HOLD（真机验证暂停，代码保留）；W8/golden set HOLD 不动</td></tr>
         <tr><td class="k">复现环境</td><td>分支 <code>main</code> · <code>npm run dev</code>（vite:5199）· typecheck 双跑零错误（frontend + electron）· 409 用例全绿（vitest --config client/build/vitest.config.ts）</td></tr>
         <tr><td class="k">收工时间</td><td>2026-11-14</td></tr>
       </tbody></table>
@@ -685,6 +685,7 @@ type BrowserCtlResult&lt;T&gt; =
     <div class="v4-head"><span class="n">L-4</span><h2>缺陷追踪</h2><span class="f">BUG-NNN · LOG-NNN</span></div>
     <div class="v4-body">
       <table><tbody>
+        <tr><td class="k">LOG-004</td><td><span class="chip ghost">决议</span>　用户拍板产品范围：<b>当前阶段只处理获客，发布功能暂缓但<b>不删除代码</b></b>——发布域（Agent 写工具 configure_channel/publish_article、主进程 adapter 工厂、发布 UI）原样保留，恢复无需开发；曾尝试直接删 Agent 发布工具，被用户纠正后已 git 恢复。<b>设计答疑（获客×账号耦合）</b>：获客采集确实需要小红书等平台账号登录态（mining/cruise.ts 经 accountGet 取账号会话），且获客复用 publish/account-store——确认「获客与发布共用账号存储」为<b>已知设计债</b>：获客侧实际只需「采集会话」，发布侧才需「API 凭证」，拆分（账号域独立）留到发布恢复或获客账号需求分化时做，暂不动。<b>执行优先级改为</b>：获客线索域任务置顶（T-W4-001 → T-E9-001~006 → T-A7-004），发布域 T-W9-007 真机验证 HOLD。2026-11-15</td></tr>
         <tr><td class="k">LOG-003</td><td><span class="chip ghost">决议</span>　用户收紧意图边界：<b>意图范围严格局限在已注册工具集合内，不扩散</b>——清单外请求只允许纯文本回答/澄清/引导，不产生执行承诺、不虚构工具、不泛化到无工具支撑的动作；未注册工具名/越界字段一律 validateToolCall 拒绝并回执「此能力暂未开通」。并入 L-1A 意图识别行第 ⑤ 条。2026-11-15</td></tr>
         <tr><td class="k">LOG-002</td><td><span class="chip ghost">决议</span>　用户拍板 Agent 架构纪律：<b>意图识别做「约束式映射」</b>（模型只产出工具名+参数，ToolDef schema 封闭边界，validateToolCall 代码层裁决，模糊意图追问不猜写库）+ <b>工具调用统一 turn 流</b>（确认分级/版本复核/幂等/审计，模型无权绕过确认）+ <b>四层分层依赖单向</b>（UI→编排→工具→服务，平台知识只在 adapter 层）+ <b>五条代码纪律</b>（schema 不信任模型/敏感数据不进对话/测试三件套/回执可解释/不做通用框架）。全部落入 L-1A 常驻块两行新增（意图识别 / 架构分层 / 代码纪律）。2026-11-15</td></tr>
         <tr><td class="k">LOG-001</td><td><span class="chip ghost">决议</span>　用户拍板交互架构总纲：<b>Agent-first——需求尽量从 Agent 入口</b>（对话→工具→确认卡），其他页面定位为「记录查看 + 修改调整」，不承担新动作主创建入口；新增按钮先问「Agent 写工具在哪」，缺则优先补工具。原则落入 L-1B 常驻块；已知差距：线索域写工具（标记无效/跟进）、渠道账号删除/重验工具（后续按需拆任务）。2026-11-15</td></tr>
