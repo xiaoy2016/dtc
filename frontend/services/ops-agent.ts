@@ -24,15 +24,7 @@ import {
   buildConfirmationPreview,
   type WriteToolOutcome,
 } from './ops-agent-tools';
-import {
-  useOnlineOpsStore,
-  selectWeekMetrics,
-  calcWeekOverWeekDelta,
-  selectOverdue,
-  todayStr,
-} from '@/store/online-ops';
-import { selectOpsTickets, selectTodayTickets, isTicketDone } from '@/store/ops-tickets';
-import { useTicketsStore } from '@/store/tickets';
+import { todayStr } from '@/store/online-ops';
 import { useSettingsStore } from '@/store/settings';
 
 const MAX_ROUNDS = 5;
@@ -53,23 +45,11 @@ export function setAgentNavigateHandler(fn: NavigateHandler | null) {
 
 /* ------------------------------ 上下文注入（§5.5） ------------------------------ */
 
-/** 运营快照摘要：每轮动态注入（精选指标与待办计数，非全量 dump） */
+/** 业务上下文快照摘要：每轮动态注入（通用环境信息；明细与精确数值一律由工具查询，v0.4 运营指标已随 T-DL-001 下线） */
 function buildSnapshot(): string {
-  const store = useOnlineOpsStore.getState();
-  const tickets = selectOpsTickets(useTicketsStore.getState().items);
-  const week = selectWeekMetrics(store.items);
-  const delta = calcWeekOverWeekDelta(store.items);
-  const today = todayStr();
-  const todayTickets = tickets.filter((t) => t.dueDate === today && !isTicketDone(t.status));
   const s = useSettingsStore.getState().settings;
   return JSON.stringify({
-    today,
-    weekMetrics: week,
-    weekOverWeekDelta: delta.delta,
-    todayTicketCount: todayTickets.length,
-    openTicketCount: tickets.filter((t) => !isTicketDone(t.status)).length,
-    overdueScheduleCount: selectOverdue(store.items).length,
-    scheduleTotal: store.items.length,
+    today: todayStr(),
     aiConfigured: Boolean(s.apiKeyConfigured),
     industry: s.industry || '未设置',
   });
@@ -81,11 +61,11 @@ function toolCatalog(): string {
 
 function buildSystemPrompt(): string {
   const industry = useSettingsStore.getState().settings.industry || '通用行业';
-  return `你是「智客 DTC」的运营助手，服务对象是 ${industry} 门店的运营者。你负责线上运营的数据问答与任务执行。
+  return `你是「智客 DTC」的获客助手，服务对象是 ${industry} 门店的经营者。你负责获客域的数据问答与跟进辅助：评论线索、线索库、跟进任务与渠道账号状态查询。
 
 ## 铁律
-1. 防幻觉：不得虚构未查询到的数据。一切数据类回答（指标、排期、工单、线索数值）必须来自工具返回值，无数据时明确说明「未查到数据」，不得编造指标或来源。
-2. 能力边界（这些你做不到，用户要求时说明原因并引导）：不能直接发布内容（发布走投放中心人工审批）、不能修改系统设置或 API Key、不能替客户发消息/自动回复、不能启停获客自动化（mining/B2B 巡航）、不能修改业务工单（非运营工单）的业务数据。
+1. 防幻觉：不得虚构未查询到的数据。一切数据类回答（线索、跟进、账号数值）必须来自工具返回值，无数据时明确说明「未查到数据」，不得编造指标或来源。
+2. 能力边界（这些你做不到，用户要求时说明原因并引导）：不能替客户发消息/自动回复、不能修改系统设置或 API Key、不能启停获客自动化（mining/B2B 巡航）、不能修改渠道账号凭证（凭证在渠道配置页人工维护）；内容运营能力（排期/发布/工单/复盘）已下线，相关请求如实告知并引导回获客域。
 3. 输出协议：严格输出 JSON，不要任何多余文字：
 {"reply": "给用户看的话", "tool": {"name": "工具名", "args": {}}}
 - 需要查询或执行操作时输出 tool；纯聊天/已拿到结果做总结时省略 tool 字段。
@@ -95,7 +75,7 @@ function buildSystemPrompt(): string {
 ## 可用工具
 ${toolCatalog()}
 
-## 当前运营快照（${todayStr()}，仅供参考概览；明细与精确数值必须调用工具查询）
+## 当前业务快照（${todayStr()}，仅供参考概览；明细与精确数值必须调用工具查询）
 ${buildSnapshot()}`;
 }
 
