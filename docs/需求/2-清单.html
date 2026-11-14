@@ -111,7 +111,7 @@
 <li>☐ 质量标签：待验证/已验证/已排除/重复线索/无效联系方式（为质量标签，不替代既有业务状态机）</li>
 <li>☑ FR-E8.1 评分可解释：保存总分/分项分数/命中信号/扣分原因/规则版本；AI 与规则判断分别留痕——<strong>双轨已落地</strong>（frontend/services/lead-quality.ts：规则 evaluateQuality + AI aiEvaluateQuality，judgeSource 分字段，提交 10c46ac / 2c932ea）</li>
 <li>☑ FR-E8.2 人工复核：支持标记有效/无效/重复/待验证；纠正结果用于质量统计与规则校准，不覆盖原始证据与历史判定——<strong>复核链路已落地</strong>（reviewQuality IPC + reviewHistory 追加式 + 详情抽屉复核区，提交 0f0beef；不覆盖原则有用例保障）</li>
-<li>☐ golden set：人工标注样本集，记录来源/采集日期/目标行业/标注规则/标注人/版本</li>
+<li>☐ golden set：人工标注样本集，记录来源/采集日期/目标行业/标注规则/标注人/版本——<strong>挂起：等真机产出数据</strong>（需 ≥100 条样本，PRD 决议 #6；T-E8-006 HOLD，恢复后校准评审固化权重）</li>
 </ul>
 <h3>FR-E9 线索标准化、去重与合并</h3>
 <ul>

@@ -84,6 +84,8 @@
   .chip.ghost{background:transparent;border:1.5px solid var(--ink);color:var(--ink);}
   .pass{display:inline-block;background:var(--paper);border:1.5px solid var(--ink);
     padding:1px 9px;font-size:12.5px;font-weight:700;}
+  .hold{display:inline-block;background:#FFF7EC;border:1.5px solid var(--red);color:var(--red-deep);
+    padding:1px 9px;font-size:12.5px;font-weight:700;}
 
   /* ===== 阶段分区 ===== */
   .stage{margin-bottom:24px;}
@@ -580,8 +582,9 @@ type BrowserCtlResult&lt;T&gt; =
     <div class="v4-body">
       <table><tbody>
         <tr><td class="k">最近 closed</td><td>T-E8-005 人工复核链路（reviewQuality IPC/服务/UI + reviewHistory 追加式不覆盖原则 + 5 单测，提交 0f0beef）</td></tr>
+        <tr><td class="k">hold 挂起</td><td>T-E8-006 golden set 校准——等真机产出数据（≥100 条人工标注样本后评审固化权重，PRD 决议 #6）；用户拍板：暂缓，先推 FR-E9</td></tr>
         <tr><td class="k">doing 中断</td><td>无</td></tr>
-        <tr><td class="k">下一步动作</td><td><b>T-E8-006 golden set 标注表</b>（≥100 条：来源/日期/行业/规则版本/标注人，从 capture 历史抽取）+ 校准评审；评审通过后升 ruleVersion 固化权重（PRD 决议 #6）。设计：<a href="需求/5-线索质量设计.html">5-线索质量设计</a>。FR-E8 收口后：FR-E9 去重 → FR-E10 注入防护 → FR-F4 断点恢复</td></tr>
+        <tr><td class="k">下一步动作</td><td><b>T-E9-001 FR-E9 去重设计</b>：合并置信度流程（PRD 决议 #7：多信号一致才自动合并，低置信度转人工）+ 去重键设计，出稿至 docs/需求/ 新设计文档。FR-E8 已落地部分：数据模型/规则引擎/AI 双轨/复核链路（5d719ec→0f0beef）。后续：FR-E10 注入防护 → FR-F4 断点恢复</td></tr>
         <tr><td class="k">复现环境</td><td>分支 <code>main</code> · <code>npm run dev</code>（vite:5199）· typecheck 零错误 · 214 用例全绿</td></tr>
         <tr><td class="k">收工时间</td><td>2026-11-14</td></tr>
       </tbody></table>
@@ -597,6 +600,7 @@ type BrowserCtlResult&lt;T&gt; =
     <div class="v4-body">
       <div class="note"><b>任务拆到原子粒度：一次提交可完成、一次门槛可验证、可独立回滚。</b>close 时回填六环链接（需求 FR / 设计 / 提交 / 用例），交付凭证以此表为准。追加式：写错不删行，追加更正行（LOG-NNN）。</div>
       <table><tbody>
+        <tr><td class="k">T-E8-006</td><td><span class="hold">HOLD</span> 校准　FR-E8 golden set 标注表 + 权重校准评审——等真机产出数据（需 ≥100 条人工标注样本，PRD 决议 #6；用户拍板暂缓）　·　恢复条件：B2B 引擎真机产出线索后，从 capture 历史抽取标注　·　2026-11-14</td></tr>
         <tr><td class="k">T-E8-005</td><td><span class="pass">CLOSED</span> 开发　FR-E8 人工复核链路（leadReviewQuality：动作→标签映射、reviewHistory 追加式、latest/history 只读保留；contract LeadQualityReviewInput + LeadApi.reviewQuality + IPC lead:reviewQuality + store/UI 复核区）　·　需求：W4（FR-E8.2）　·　设计：<a href="需求/5-线索质量设计.html">5-线索质量设计</a>　·　提交：0f0beef　·　验证：235 用例全绿（新增 5，含不覆盖原则用例）/ typecheck 零错误　·　2026-11-14</td></tr>
         <tr><td class="k">T-E8-004</td><td><span class="pass">CLOSED</span> 开发　FR-E8 AI 评分双轨留痕（aiEvaluateQuality() 走 llm.ts chatText 同一入口；judgeSource='ai' + AI_QUALITY_PROMPT_VERSION 分字段留痕；输出限定结构：畸形/缺 dimensions 整体丢弃返回 null，越界钳制、数组截断防御）　·　需求：W4（FR-E8.1）　·　设计：<a href="需求/5-线索质量设计.html">5-线索质量设计</a>　·　提交：2c932ea　·　验证：230 用例全绿 / typecheck 零错误　·　2026-11-14</td></tr>
         <tr><td class="k">T-E8-003</td><td><span class="pass">CLOSED</span> 开发　FR-E8 规则引擎等权占位版（frontend/services/lead-quality.ts 纯函数 evaluateQuality()：六维打分/信号/扣分可解释、ICP 相关性、联系方式三级、时效分档与 unknown 不虚构、证据门槛；默认配置等权 + uncalibrated 标注，ADR-0006）　·　需求：W4（FR-E8.1）　·　设计：<a href="需求/5-线索质量设计.html">5-线索质量设计</a>　·　提交：10c46ac　·　验证：226 用例全绿（新增 12）/ typecheck 零错误　·　2026-11-14</td></tr>
