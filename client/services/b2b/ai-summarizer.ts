@@ -14,7 +14,7 @@ import path from 'node:path';
 import fs from 'node:fs';
 import { app } from 'electron';
 import type { AiPageSummary, ChatMessage, LLMProviderId, PageDigest } from '../../shared/contract';
-import { BOUNDARY_RULE, untrustedBlock } from '../../shared/untrusted';
+import { BOUNDARY_RULE, untrustedBlock, maskPII } from '../../shared/untrusted';
 import { validateAiOutput, type SummaryEntryOut, type ValidateStats } from '../../shared/ai-output';
 
 const uid = (prefix: string) =>
@@ -106,18 +106,20 @@ const SYSTEM_PROMPT = `你是"自主浏览获客助手"的页面理解引擎。�
 不要输出任何其他文字。${BOUNDARY_RULE}`;
 
 /** digest 文本块：外部内容字段（标题/结构/实体/正文）一律 untrustedBlock 包裹（T-E10-002，
- *  ADR-0009）；sanitizeDigestText 黑名单保留为包裹前辅助层。digestId/URL/ICP 命中为
- *  本地生成的可信元数据，不包裹。 */
+ *  ADR-0009）；文本先黑名单打标（辅助层）再 PII 遮蔽——身份证/银行卡 → [已脱敏]（T-E10-004），
+ *  电话/邮箱等企业联系方式保留（B2B 获客必需）。digestId/URL/ICP 命中为本地可信元数据，不包裹。 */
+const scrub = (t: string) => maskPII(sanitizeDigestText(t));
+
 function digestBlock(d: PageDigest): string {
   const ents = d.entities ?? { companies: [], regions: [], dates: [], amounts: [] };
-  const title = untrustedBlock('网页正文', sanitizeDigestText(d.title ?? ''));
-  const headings = (d.headings ?? []).slice(0, 6).map(sanitizeDigestText).join(' | ');
+  const title = untrustedBlock('网页正文', scrub(d.title ?? ''));
+  const headings = (d.headings ?? []).slice(0, 6).map(scrub).join(' | ');
   const entities = [
-    `公司[${(ents.companies ?? []).slice(0, 6).map(sanitizeDigestText).join('、') || '—'}]`,
-    `区域[${(ents.regions ?? []).slice(0, 4).map(sanitizeDigestText).join('、') || '—'}]`,
-    `金额[${(ents.amounts ?? []).slice(0, 3).map(sanitizeDigestText).join('、') || '—'}]`,
+    `公司[${(ents.companies ?? []).slice(0, 6).map(scrub).join('、') || '—'}]`,
+    `区域[${(ents.regions ?? []).slice(0, 4).map(scrub).join('、') || '—'}]`,
+    `金额[${(ents.amounts ?? []).slice(0, 3).map(scrub).join('、') || '—'}]`,
   ].join(' ');
-  const blocks = (d.blocks ?? []).slice(0, 12).map(sanitizeDigestText).join(' / ');
+  const blocks = (d.blocks ?? []).slice(0, 12).map(scrub).join(' / ');
   return [
     `digestId: ${d.digestId}`,
     `URL: ${d.url}`,

@@ -13,7 +13,7 @@ import type {
   LeadQualityDimensionKey,
 } from '../../client/shared/contract';
 import type { ChatMessage } from '../../client/shared/contract';
-import { BOUNDARY_RULE, untrustedBlock } from '../../client/shared/untrusted';
+import { BOUNDARY_RULE, untrustedBlock, maskPII } from '../../client/shared/untrusted';
 import { validateAiOutput } from '../../client/shared/ai-output';
 import { chatText } from './llm';
 import { extractJson } from '@/lib/utils';
@@ -243,7 +243,9 @@ const trimText = (v: unknown, max: number) =>
   typeof v === 'string' ? v.trim().slice(0, max) : '';
 
 /** AI 评分 user content（T-E10-002）：线索候选（页面抽取产物）与页面摘要上下文
- *  均为不可信内容，分别以 untrustedBlock 包裹（ADR-0009）。导出供单测断言分层格式。 */
+ *  均为不可信内容，分别以 untrustedBlock 包裹（ADR-0009）；证据原文/上下文属网页文本，
+ *  包裹前先 PII 遮蔽——身份证/银行卡 → [已脱敏]（T-E10-004），联系方式字段保留（业务数据）。
+ *  导出供单测断言分层格式。 */
 export function buildAiUserContent(
   input: { candidate: LeadCandidate; observedAt?: string; context?: AiQualityContext }
 ): string {
@@ -253,16 +255,16 @@ export function buildAiUserContent(
     `联系方式：${c.contacts.length ? c.contacts.map((x) => trimText(x, 80)).join('；') : '（无）'}`,
     `地区：${trimText(c.region, 60) || '（无）'}`,
     `信号词：${c.signals.length ? c.signals.map((x) => trimText(x, 60)).join('、') : '（无）'}`,
-    `证据原文：${trimText(c.evidence, 600) || '（无）'}`,
+    `证据原文：${maskPII(trimText(c.evidence, 600)) || '（无）'}`,
     `来源 URL：${trimText(c.url, 300) || '（无）'}`,
     `采集时间：${trimText(input.observedAt, 40) || '（无法判断）'}`,
   ].join('\n');
   const ctx = input.context;
   const ctxLines: string[] = [];
   if (ctx) {
-    if (ctx.saw) ctxLines.push(`页面摘要（看到什么）：${trimText(ctx.saw, 200)}`);
-    if (ctx.found?.length) ctxLines.push(`页面发现：${ctx.found.slice(0, 6).map((x) => trimText(x, 120)).join('；')}`);
-    if (ctx.summary) ctxLines.push(`页面小结：${trimText(ctx.summary, 300)}`);
+    if (ctx.saw) ctxLines.push(`页面摘要（看到什么）：${maskPII(trimText(ctx.saw, 200))}`);
+    if (ctx.found?.length) ctxLines.push(`页面发现：${ctx.found.slice(0, 6).map((x) => maskPII(trimText(x, 120))).join('；')}`);
+    if (ctx.summary) ctxLines.push(`页面小结：${maskPII(trimText(ctx.summary, 300))}`);
   }
   const parts = [
     '请评估以下线索候选并按结构输出 JSON：',

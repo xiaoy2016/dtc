@@ -7,7 +7,7 @@ import { webContents, type WebContents } from 'electron';
 import { classifyLogin, LOGIN_PROBE_SCRIPT, type LoginSiteRef, type LoginProbe } from '../b2b-login';
 import { summarizePage, summarizeBatch, summarizeSessionOverview } from './ai-summarizer';
 import { chat } from '../llm';
-import { BOUNDARY_RULE, untrustedBlock } from '../../shared/untrusted';
+import { BOUNDARY_RULE, untrustedBlock, maskPII, redactLog } from '../../shared/untrusted';
 import { validateAiOutput, EMPTY_STATS, type LeadEntryOut, type ValidateStats } from '../../shared/ai-output';
 import { secureRead } from '../secure-store';
 import { SECURE_KEY } from '../../shared/secure-keys';
@@ -239,7 +239,7 @@ export function buildLeadExtractPrompt(icp: B2bIcpRow, digest: string): ChatMess
     },
     {
       role: 'user',
-      content: `ICP 画像：\n${icpBrief(icp)}\n\nICP 相关摘要（编号 | 来源页 | 内容）：\n${untrustedBlock('摘要转述', digest) || '（空）'}`,
+      content: `ICP 画像：\n${icpBrief(icp)}\n\nICP 相关摘要（编号 | 来源页 | 内容）：\n${untrustedBlock('摘要转述', maskPII(digest)) || '（空）'}`,
     },
   ];
 }
@@ -668,7 +668,7 @@ export async function b2bCruise(
           // P0-2：每页导航后探测登录态，未登录立即中止
           await assertLoggedIn(guest, src.type);
         } catch (e) {
-          const msg = (e as Error).message || String(e);
+          const msg = redactLog((e as Error).message || String(e)); // 错误回执脱敏（T-E10-004）
           // 未登录是硬错误，直接终止巡航（不重试绕过）
           if (/未登录/.test(msg)) {
             summary.logs.push(`【登录态】${msg}`);
@@ -883,7 +883,7 @@ export async function b2bCruise(
     });
     emit('done', `摘要 ${snippetPool.size} 条 · 提取 ${summary.collected} 条 · 新建 ${summary.created}`);
   } catch (e) {
-    const msg = (e as Error).message || String(e);
+    const msg = redactLog((e as Error).message || String(e)); // 错误回执脱敏（T-E10-004）
     summary.sources.push({ name: src.name, count: 0, error: msg.slice(0, 120) });
     summary.logs.push(`自动巡航失败：${msg}`);
     (summary.events ??= []).push({
