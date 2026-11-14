@@ -579,9 +579,9 @@ type BrowserCtlResult&lt;T&gt; =
     <div class="v4-head"><span class="n">L-1</span><h2>当前断点（每次收工必写）</h2><span class="f">resume here</span></div>
     <div class="v4-body">
       <table><tbody>
-        <tr><td class="k">最近 closed</td><td>T-E8-002 数据模型与迁移（contract.ts 质量类型块 + leads.ts quality 列读写 + connection.ts 建表/ALTER 兜底，提交 5d719ec）</td></tr>
+        <tr><td class="k">最近 closed</td><td>T-E8-003 规则引擎等权占位版（frontend/services/lead-quality.ts evaluateQuality() 六维纯函数 + 12 单测，提交 10c46ac）</td></tr>
         <tr><td class="k">doing 中断</td><td>无</td></tr>
-        <tr><td class="k">下一步动作</td><td><b>T-E8-003 规则引擎</b>：frontend/services/lead-quality.ts evaluate() 六维等权占位版（ADR-0006 未校准不自动排除）+ 单测。设计：<a href="需求/5-线索质量设计.html">5-线索质量设计</a>。后续：T-E8-004 AI 双轨留痕 → T-E8-005 复核 UI → T-E8-006 golden set 校准 → FR-E9 去重 → FR-E10 注入防护 → FR-F4 断点恢复</td></tr>
+        <tr><td class="k">下一步动作</td><td><b>T-E8-004 AI 评分双轨留痕</b>：AI 评分走 llm.ts 同一入口，judgeSource='ai' 分字段留痕不混写（FR-E10 数据边界约束输出结构）。设计：<a href="需求/5-线索质量设计.html">5-线索质量设计</a>。后续：T-E8-005 复核 UI → T-E8-006 golden set 校准 → FR-E9 去重 → FR-E10 注入防护 → FR-F4 断点恢复</td></tr>
         <tr><td class="k">复现环境</td><td>分支 <code>main</code> · <code>npm run dev</code>（vite:5199）· typecheck 零错误 · 214 用例全绿</td></tr>
         <tr><td class="k">收工时间</td><td>2026-11-14</td></tr>
       </tbody></table>
@@ -597,6 +597,7 @@ type BrowserCtlResult&lt;T&gt; =
     <div class="v4-body">
       <div class="note"><b>任务拆到原子粒度：一次提交可完成、一次门槛可验证、可独立回滚。</b>close 时回填六环链接（需求 FR / 设计 / 提交 / 用例），交付凭证以此表为准。追加式：写错不删行，追加更正行（LOG-NNN）。</div>
       <table><tbody>
+        <tr><td class="k">T-E8-003</td><td><span class="pass">CLOSED</span> 开发　FR-E8 规则引擎等权占位版（frontend/services/lead-quality.ts 纯函数 evaluateQuality()：六维打分/信号/扣分可解释、ICP 相关性、联系方式三级、时效分档与 unknown 不虚构、证据门槛；默认配置等权 + uncalibrated 标注，ADR-0006）　·　需求：W4（FR-E8.1）　·　设计：<a href="需求/5-线索质量设计.html">5-线索质量设计</a>　·　提交：10c46ac　·　验证：226 用例全绿（新增 12）/ typecheck 零错误　·　2026-11-14</td></tr>
         <tr><td class="k">T-E8-002</td><td><span class="pass">CLOSED</span> 开发　FR-E8 数据模型与迁移（contract.ts LeadQuality* 六类型 + LeadRecord.quality；leads.ts quality 列 SELECT/读取兜底/leadUpdate 映射；connection.ts 建表 NOT NULL DEFAULT + 存量 ALTER 兜底）　·　需求：W4（FR-E8）　·　设计：<a href="需求/5-线索质量设计.html">5-线索质量设计</a>　·　提交：5d719ec　·　验证：typecheck 零错误 / 214 用例全绿　·　2026-11-14</td></tr>
         <tr><td class="k">T-DOC-010</td><td><span class="pass">CLOSED</span> 设计　FR-E8 线索质量体系设计出稿（六维模型映射现有字段 / qualityLabel 与状态机正交 / 评分双轨留痕 / 复核不覆盖原则 / T-E8-002~006 拆解）　·　需求：W4（FR-E8/E8.1/E8.2）　·　产出：<a href="需求/5-线索质量设计.html">5-线索质量设计</a>　·　2026-11-14</td></tr>
         <tr><td class="k">T-OPS-001</td><td><span class="pass">CLOSED</span> 开发　运营 Agent 对话闭环（会话基建 11 态 + 13 只读工具防幻觉 + 10 写入工具确认卡 FR-A6 + 导航引用 + 40 单测 + 默认页收口）　·　需求：W1.2（FR-A1~A5）　·　设计：<a href="需求/4-Agent设计.html">4-Agent设计</a>　·　提交：36974ae　·　验证：typecheck 零错误 / 214 用例全绿　·　2026-11-14</td></tr>
