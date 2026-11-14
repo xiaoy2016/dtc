@@ -11,6 +11,7 @@
 export { getDb, getDbPath } from './db/connection';
 export * from './db/ops';
 export * from './db/leads';
+export * from './db/lead-dupes';
 export * from './db/comment-leads';
 export * from './db/tickets';
 export * from './db/contracts';

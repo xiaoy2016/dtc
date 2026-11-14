@@ -4,16 +4,37 @@
 
 import { getDb, safeParse } from './connection';
 import { contractList, contractInsert } from './contracts';
-import type { LeadQuality, LeadQualityLabel, LeadQualityReviewEntry, LeadQualityReviewInput } from '../../shared/contract';
+import type {
+  LeadIdentity,
+  LeadQuality,
+  LeadQualityLabel,
+  LeadQualityReviewEntry,
+  LeadQualityReviewInput,
+} from '../../shared/contract';
 
 /* ------------------------------ Leads ------------------------------ */
 
 /** FR-E8 质量列默认值：待验证 + 无评估/复核历史 */
 const QUALITY_DEFAULT: LeadQuality = { label: 'pending', history: [], reviewHistory: [] };
 
+/** FR-E9 身份键默认值：存量行无 identity 时补全空键（匹配引擎按需从行字段现算） */
+const IDENTITY_DEFAULT: LeadIdentity = {
+  creditCode: '',
+  websiteHost: '',
+  phones: [],
+  emails: [],
+  nameNorm: '',
+  regionNorm: '',
+};
+
 function parseQuality(raw: unknown): LeadQuality {
   const parsed = safeParse(typeof raw === 'string' ? raw : '{}', {}) as Partial<LeadQuality>;
   return { ...QUALITY_DEFAULT, ...parsed };
+}
+
+function parseIdentity(raw: unknown): LeadIdentity {
+  const parsed = safeParse(typeof raw === 'string' ? raw : '{}', {}) as Partial<LeadIdentity>;
+  return { ...IDENTITY_DEFAULT, ...parsed };
 }
 
 export interface LeadRow {
@@ -35,6 +56,10 @@ export interface LeadRow {
   }>;
   /** FR-E8 质量体系；存量行为空时由读取层补默认值（pending/无历史） */
   quality: LeadQuality;
+  /** FR-E9 软合并指针（ADR-0007）：指向主记录 id 即被并记录；列表默认过滤 */
+  mergedInto: string | null;
+  /** FR-E9 身份键（标准化匹配索引；存量空行由读取层补默认） */
+  identity: LeadIdentity;
   isCustomerCreated: boolean;
   fromCaptureId?: string | null;
   initialScore: number;
@@ -75,16 +100,24 @@ export interface LeadPatch {
   initialScore?: number;
   suggestedReply?: string;
   quality?: LeadQuality;
+  /** FR-E9：mergedInto / identity 由去重合并域接口写入（leadDedupGate/mergeLead），一般不经此直改 */
+  mergedInto?: string | null;
+  identity?: LeadIdentity;
 }
 
 export function leadList(query: {
   status?: LeadRow['status'];
   source?: string;
   keyword?: string;
+  /** FR-E9：是否包含已合并（merged_into 非空）的记录，默认过滤 */
+  includeMerged?: boolean;
 } = {}): LeadRow[] {
   const d = getDb();
   const clauses: string[] = [];
   const params: Record<string, unknown> = {};
+  if (!query.includeMerged) {
+    clauses.push('(merged_into IS NULL OR merged_into = \'\')');
+  }
   if (query.status) {
     clauses.push('status = @status');
     params.status = query.status;
@@ -103,6 +136,8 @@ export function leadList(query: {
             next_follow_up AS nextFollowUp, follow_up_count AS followUpCount,
             follow_up_history AS followUpHistory,
             quality AS quality,
+            merged_into AS mergedInto,
+            identity AS identity,
             is_customer_created AS isCustomerCreated,
             from_capture_id AS fromCaptureId,
             initial_score AS initialScore, suggested_reply AS suggestedReply,
@@ -115,6 +150,8 @@ export function leadList(query: {
     ...r,
     followUpHistory: safeParse((r.followUpHistory as string) ?? '[]', []),
     quality: parseQuality(r.quality),
+    mergedInto: (r.mergedInto as string) || null,
+    identity: parseIdentity(r.identity),
     isCustomerCreated: Boolean(r.isCustomerCreated),
   }));
   return mapped as unknown as LeadRow[];
@@ -127,6 +164,8 @@ export function leadGet(id: string): LeadRow | null {
             next_follow_up AS nextFollowUp, follow_up_count AS followUpCount,
             follow_up_history AS followUpHistory,
             quality AS quality,
+            merged_into AS mergedInto,
+            identity AS identity,
             is_customer_created AS isCustomerCreated,
             from_capture_id AS fromCaptureId,
             initial_score AS initialScore, suggested_reply AS suggestedReply,
@@ -138,6 +177,8 @@ export function leadGet(id: string): LeadRow | null {
     ...row,
     followUpHistory: safeParse((row.followUpHistory as string) ?? '[]', []),
     quality: parseQuality(row.quality),
+    mergedInto: (row.mergedInto as string) || null,
+    identity: parseIdentity(row.identity),
     isCustomerCreated: Boolean(row.isCustomerCreated),
   } as unknown as LeadRow;
 }
@@ -235,6 +276,8 @@ export function leadUpdate(id: string, patch: LeadPatch): void {
     followUpCount: { col: 'follow_up_count' },
     followUpHistory: { col: 'follow_up_history', json: true },
     quality: { col: 'quality', json: true },
+    mergedInto: { col: 'merged_into' },
+    identity: { col: 'identity', json: true },
     isCustomerCreated: { col: 'is_customer_created' },
     initialScore: { col: 'initial_score' },
     suggestedReply: { col: 'suggested_reply' },

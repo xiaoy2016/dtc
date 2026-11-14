@@ -902,6 +902,69 @@ export interface LeadPatchInput {
   suggestedReply?: string;
   /** FR-E8 质量体系整体写入（评估/复核由 reviewQuality 原子接口写入，渲染层一般不直改） */
   quality?: LeadQuality;
+  /** FR-E9 软合并指针：被并记录指向主记录 id；主记录为 null（ADR-0007） */
+  mergedInto?: string | null;
+  /** FR-E9 身份键（L1~L3 匹配索引，标准化值不入展示；存量行由读取层补默认） */
+  identity?: LeadIdentity;
+}
+
+/* ------------------------ FR-E9 线索去重与合并（6-线索去重.html） ------------------------ */
+
+/**
+ * 线索身份键：全部为标准化值（lead-normalize.ts 产出），仅作匹配索引。
+ * 中英文名/简称/品牌与法人主体的关系依据不在本结构，进 LeadDuplicateMatch.basis。
+ */
+export interface LeadIdentity {
+  creditCode: string;   // 统一社会信用代码（L1）
+  websiteHost: string;  // 官网域名（L2，去 www）
+  phones: string[];     // 标准化电话（L3）
+  emails: string[];     // 标准化邮箱（L3）
+  nameNorm: string;     // 名称归一键（L4/L5）
+  regionNorm: string;   // 地区归一键（L4/L5 组合用）
+}
+
+export type LeadMatchLevel = 'L1' | 'L2' | 'L3' | 'L4' | 'L5';
+
+/** 一次重复检测结果：命中规则 / 候选实体 / 置信度 / 依据全部落档（FR-E9.1 验收口径） */
+export interface LeadDuplicateMatch {
+  ruleLevel: LeadMatchLevel;
+  matchedLeadId: string;
+  confidence: 'high' | 'medium' | 'low';
+  /** 匹配依据说明（含中英文名/简称/品牌与法人主体的对应关系及置信度说明） */
+  basis: string;
+  /** L5 相似度分值；精确键命中缺省 */
+  similarity?: number;
+}
+
+export type LeadDupeStatus = 'pending' | 'merged' | 'dismissed';
+
+/** lead_dupes 检测队列行：进队列的重复候选（自动合并路径同样落档，可追溯可撤销） */
+export interface LeadDupe {
+  id: string;
+  /** 候选快照（入库前构造的检测输入） */
+  candidate: LeadCandidate;
+  matchedLeadId: string;
+  match: LeadDuplicateMatch;
+  status: LeadDupeStatus;
+  createdAt: string;
+  resolvedAt?: string;
+}
+
+/** 合并日志行（merge_log）：op=merge/undo 各记一行，撤销按 merge 行回放 */
+export interface MergeLogEntry {
+  id: string;
+  masterId: string;
+  slaveId: string;
+  /** 关联的检测记录（人工合并可无） */
+  dupeId?: string;
+  /** 字段来源：补写到主记录的字段 → 来源 leadId（FR-E9.2 字段来源可追溯） */
+  fieldSources: Record<string, string>;
+  /** 关系迁移记录：tickets/contracts/comment_leads 指针迁移明细 */
+  relationMoves: Array<{ table: string; fromLeadId: string; toLeadId: string; rows: number }>;
+  op: 'merge' | 'undo';
+  by: string;
+  at: string;
+  note?: string;
 }
 
 /**

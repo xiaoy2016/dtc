@@ -144,6 +144,8 @@ function initSchema() {
       initial_score         INTEGER NOT NULL DEFAULT 0,
       suggested_reply       TEXT NOT NULL DEFAULT '',
       quality               TEXT NOT NULL DEFAULT '{"label":"pending","history":[],"reviewHistory":[]}',
+      merged_into           TEXT,
+      identity              TEXT NOT NULL DEFAULT '{}',
       created_at            TEXT NOT NULL,
       updated_at            TEXT NOT NULL
     );
@@ -151,6 +153,36 @@ function initSchema() {
     CREATE INDEX IF NOT EXISTS idx_leads_status  ON leads(status);
     CREATE INDEX IF NOT EXISTS idx_leads_source  ON leads(source);
     CREATE INDEX IF NOT EXISTS idx_leads_capture ON leads(from_capture_id);
+    CREATE INDEX IF NOT EXISTS idx_leads_merged  ON leads(merged_into);
+
+    -- FR-E9 重复检测队列（6-线索去重.html）：进队列的重复候选；自动合并路径同样落档
+    CREATE TABLE IF NOT EXISTS lead_dupes (
+      id              TEXT PRIMARY KEY,
+      candidate       TEXT NOT NULL,
+      matched_lead_id TEXT NOT NULL,
+      match           TEXT NOT NULL,
+      status          TEXT NOT NULL CHECK (status IN ('pending','merged','dismissed')) DEFAULT 'pending',
+      created_at      TEXT NOT NULL,
+      resolved_at     TEXT
+    );
+    CREATE INDEX IF NOT EXISTS idx_lead_dupes_status ON lead_dupes(status);
+    CREATE INDEX IF NOT EXISTS idx_lead_dupes_target ON lead_dupes(matched_lead_id);
+
+    -- FR-E9 合并日志（merge/undo 各记一行；撤销按 merge 行回放恢复合并前关系）
+    CREATE TABLE IF NOT EXISTS merge_log (
+      id            TEXT PRIMARY KEY,
+      master_id     TEXT NOT NULL,
+      slave_id      TEXT NOT NULL,
+      dupe_id       TEXT,
+      field_sources TEXT NOT NULL DEFAULT '{}',
+      relation_moves TEXT NOT NULL DEFAULT '[]',
+      op            TEXT NOT NULL CHECK (op IN ('merge','undo')),
+      by            TEXT NOT NULL DEFAULT 'user',
+      at            TEXT NOT NULL,
+      note          TEXT
+    );
+    CREATE INDEX IF NOT EXISTS idx_merge_log_master ON merge_log(master_id);
+    CREATE INDEX IF NOT EXISTS idx_merge_log_slave  ON merge_log(slave_id);
 
     -- 评论线索（获客专题 v0.4）：唯一真值表；同一 author_key 仅一行（聚合规则见 commentLeadUpsertBatch）
     CREATE TABLE IF NOT EXISTS comment_leads (
@@ -529,6 +561,15 @@ function initSchema() {
       `ALTER TABLE leads ADD COLUMN quality TEXT NOT NULL DEFAULT '{"label":"pending","history":[],"reviewHistory":[]}'`
     );
   }
+
+  // 存量库迁移：leads 补 FR-E9 列（merged_into 软合并指针 / identity 身份键 JSON）
+  if (!leadCols.includes('merged_into')) {
+    d.exec('ALTER TABLE leads ADD COLUMN merged_into TEXT');
+  }
+  if (!leadCols.includes('identity')) {
+    d.exec(`ALTER TABLE leads ADD COLUMN identity TEXT NOT NULL DEFAULT '{}'`);
+  }
+  d.exec('CREATE INDEX IF NOT EXISTS idx_leads_merged ON leads(merged_into)');
 
   // 存量库迁移：b2b_sources CHECK 约束补 'media' 类型（社媒/搜索：抖音/快手/百度）
   // CHECK 约束无法用 ALTER 修改，只能重建表；判定依据是建表 SQL 里是否已含 'media'
