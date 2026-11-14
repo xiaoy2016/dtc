@@ -143,6 +143,7 @@ function initSchema() {
       from_capture_id       TEXT,
       initial_score         INTEGER NOT NULL DEFAULT 0,
       suggested_reply       TEXT NOT NULL DEFAULT '',
+      quality               TEXT NOT NULL DEFAULT '{"label":"pending","history":[],"reviewHistory":[]}',
       created_at            TEXT NOT NULL,
       updated_at            TEXT NOT NULL
     );
@@ -517,6 +518,16 @@ function initSchema() {
     `);
     });
     migrateLeads();
+  }
+
+  // 存量库迁移：leads 补 FR-E8 质量列（quality 列由读取层在值为空/残缺时兜底为 pending）
+  const leadCols = (d.prepare('PRAGMA table_info(leads)').all() as { name: string }[]).map(
+    (c) => c.name
+  );
+  if (!leadCols.includes('quality')) {
+    d.exec(
+      `ALTER TABLE leads ADD COLUMN quality TEXT NOT NULL DEFAULT '{"label":"pending","history":[],"reviewHistory":[]}'`
+    );
   }
 
   // 存量库迁移：b2b_sources CHECK 约束补 'media' 类型（社媒/搜索：抖音/快手/百度）

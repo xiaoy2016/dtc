@@ -772,8 +772,61 @@ export interface OpsApi {
 export type LeadStatus = 'Following' | 'Valid' | 'Invalid' | 'Appointed' | 'Converted';
 export type LeadGrade = 'A' | 'B' | 'C';
 
-export interface LeadFollowUpEntry {
-  date: string;
+/**
+ * FR-E8 线索质量体系（设计：docs/需求/5-线索质量设计.html，ADR-0005/0006）
+ * 质量标签与业务状态机（LeadStatus）正交：质量回答「可不可信」，状态回答「跟进到哪」。
+ */
+export type LeadQualityLabel =
+  | 'pending'          // 待验证
+  | 'verified'         // 已验证
+  | 'excluded'         // 已排除
+  | 'duplicate'        // 重复线索
+  | 'invalid-contact'; // 无效联系方式
+
+export type LeadQualityDimensionKey =
+  | 'subject'    // 主体可信度
+  | 'relevance'  // 业务相关性
+  | 'signal'     // 需求信号
+  | 'contact'    // 联系方式可信度
+  | 'freshness'  // 时效性
+  | 'evidence';  // 证据完整度
+
+/** 单维度评估：分数 + 命中信号 + 扣分原因（FR-E8.1 可解释） */
+export interface LeadQualityDimensionAssessment {
+  key: LeadQualityDimensionKey;
+  score: number;
+  weight: number;
+  signals: string[];
+  deductions: string[];
+}
+
+/** 一次质量评估：规则/AI 双轨分别留痕，历史只增不覆盖 */
+export interface LeadQualityAssessment {
+  total: number;
+  dimensions: LeadQualityDimensionAssessment[];
+  ruleVersion: string;
+  judgeSource: 'rule' | 'ai';
+  assessedAt: string;
+  evidenceRefs: string[];
+}
+
+/** 人工复核动作（FR-E8.2）：追加式，不覆盖原始证据与历史判定 */
+export interface LeadQualityReviewEntry {
+  action: 'verify' | 'invalidate' | 'markDuplicate' | 'markPending' | 'markInvalidContact' | 'exclude';
+  by: string;
+  at: string;
+  note?: string;
+}
+
+export interface LeadQuality {
+  label: LeadQualityLabel;
+  /** 最近一次评估（冗余 latest 便于 UI 直读）；全量历史在 history */
+  latest?: LeadQualityAssessment;
+  history: LeadQualityAssessment[];
+  reviewHistory: LeadQualityReviewEntry[];
+}
+
+export interface LeadFollowUpEntry {  date: string;
   content: string;
   user: string;
   nextFollowUp?: string;
@@ -792,6 +845,8 @@ export interface LeadRecord {
   nextFollowUp: string;
   followUpCount: number;
   followUpHistory: LeadFollowUpEntry[];
+  /** FR-E8 质量体系（label + 评估历史 + 复核历史）；存量行为空时由读取层补默认值 */
+  quality?: LeadQuality;
   isCustomerCreated: boolean;
   fromCaptureId?: string | null;
   initialScore: number;

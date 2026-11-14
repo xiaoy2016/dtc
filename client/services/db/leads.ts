@@ -4,8 +4,17 @@
 
 import { getDb, safeParse } from './connection';
 import { contractList, contractInsert } from './contracts';
+import type { LeadQuality } from '../../shared/contract';
 
 /* ------------------------------ Leads ------------------------------ */
+
+/** FR-E8 质量列默认值：待验证 + 无评估/复核历史 */
+const QUALITY_DEFAULT: LeadQuality = { label: 'pending', history: [], reviewHistory: [] };
+
+function parseQuality(raw: unknown): LeadQuality {
+  const parsed = safeParse(typeof raw === 'string' ? raw : '{}', {}) as Partial<LeadQuality>;
+  return { ...QUALITY_DEFAULT, ...parsed };
+}
 
 export interface LeadRow {
   id: string;
@@ -24,6 +33,8 @@ export interface LeadRow {
     user: string;
     nextFollowUp?: string;
   }>;
+  /** FR-E8 质量体系；存量行为空时由读取层补默认值（pending/无历史） */
+  quality: LeadQuality;
   isCustomerCreated: boolean;
   fromCaptureId?: string | null;
   initialScore: number;
@@ -90,6 +101,7 @@ export function leadList(query: {
     `SELECT id, name, phone, source, grade, demand, budget, status,
             next_follow_up AS nextFollowUp, follow_up_count AS followUpCount,
             follow_up_history AS followUpHistory,
+            quality AS quality,
             is_customer_created AS isCustomerCreated,
             from_capture_id AS fromCaptureId,
             initial_score AS initialScore, suggested_reply AS suggestedReply,
@@ -101,6 +113,7 @@ export function leadList(query: {
   const mapped = rows.map((r) => ({
     ...r,
     followUpHistory: safeParse((r.followUpHistory as string) ?? '[]', []),
+    quality: parseQuality(r.quality),
     isCustomerCreated: Boolean(r.isCustomerCreated),
   }));
   return mapped as unknown as LeadRow[];
@@ -112,6 +125,7 @@ export function leadGet(id: string): LeadRow | null {
     `SELECT id, name, phone, source, grade, demand, budget, status,
             next_follow_up AS nextFollowUp, follow_up_count AS followUpCount,
             follow_up_history AS followUpHistory,
+            quality AS quality,
             is_customer_created AS isCustomerCreated,
             from_capture_id AS fromCaptureId,
             initial_score AS initialScore, suggested_reply AS suggestedReply,
@@ -122,6 +136,7 @@ export function leadGet(id: string): LeadRow | null {
   return {
     ...row,
     followUpHistory: safeParse((row.followUpHistory as string) ?? '[]', []),
+    quality: parseQuality(row.quality),
     isCustomerCreated: Boolean(row.isCustomerCreated),
   } as unknown as LeadRow;
 }
@@ -218,6 +233,7 @@ export function leadUpdate(id: string, patch: LeadPatch): void {
     nextFollowUp: { col: 'next_follow_up' },
     followUpCount: { col: 'follow_up_count' },
     followUpHistory: { col: 'follow_up_history', json: true },
+    quality: { col: 'quality', json: true },
     isCustomerCreated: { col: 'is_customer_created' },
     initialScore: { col: 'initial_score' },
     suggestedReply: { col: 'suggested_reply' },
