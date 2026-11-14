@@ -153,7 +153,7 @@
     <span class="rule"></span>
   </div>
   <div class="v4">
-    <div class="v4-head"><span class="n">E-1</span><h2>启动流程（断点续作：每次开发都从这里开始）</h2><span class="f">6 步</span></div>
+    <div class="v4-head"><span class="n">ENTRY-1</span><h2>启动流程（断点续作：每次开发都从这里开始）</h2><span class="f">6 步</span></div>
     <div class="v4-body"><ul>
       <li><b>① 看断点</b>：本文「运行态 L-1 当前断点」区——上次 closed 到哪个原子任务、doing 中断在哪一步、下一步动作、复现环境。<b>不凭记忆，从断点继续</b></li>
       <li><b>② 定位任务</b>：从 <a href="需求/2-清单.html">2-清单</a> 取当前 T 项，读清验收口径（PRD §11）；按原子三条件（一次提交可完成 / 一次门槛可验证 / 可独立回滚）拆成原子步 <code>T-NNN-sN</code> 并 <b>open</b> 登记</li>
@@ -162,7 +162,7 @@
       <li><b>⑤ 验证</b>：硬门槛全绿（typecheck / npm test / dev 冒烟 / §11 对照），回归固化为 <code>test/</code> 用例</li>
       <li><b>⑥ close + 更新断点</b>：原子步 <b>closed</b> 并回填六环链接（需求 FR / 设计 / 提交 / 用例）→ 勾选工作清单 → git 提交（<code>feat(模块): 主题（关联 FR）</code>）→ 收工前更新 L-1 断点区。<b>五环齐备（任务/设计/提交/用例/收口）才算交付</b></li>
     </ul></div>
-    <div class="v4-head"><span class="n">E-2</span><h2>工作流主干 × 文档地图</h2><span class="f">一阶段一文档</span></div>
+    <div class="v4-head"><span class="n">ENTRY-2</span><h2>工作流主干 × 文档地图</h2><span class="f">一阶段一文档</span></div>
     <div class="v4-body">
       <table><tbody>
         <tr><td class="k">① 需求收集</td><td><a href="需求/1-规划.html">1-规划</a>（第一部分 版本规划 / 第二部分 技术现状盘点）</td></tr>
@@ -175,7 +175,7 @@
         <tr><td class="k">⑧ 版本收口</td><td><a href="需求/2-清单.html">2-清单</a> 勾选 + 本文 <a href="#ops-log">运行态</a>过程补记</td></tr>
       </tbody></table>
     </div>
-    <div class="v4-head"><span class="n">E-3</span><h2>约定</h2><span class="f">写作 · 测试</span></div>
+    <div class="v4-head"><span class="n">ENTRY-3</span><h2>约定</h2><span class="f">写作 · 测试</span></div>
     <div class="v4-body"><ul>
       <li><b>唯一入口</b>：全库只暴露 <code>docs/工作流.html</code> 一个入口文件（E-1 启动 / E-2 地图 / SPEC A~F 规范 / 运行态日志，四合一），子目录一律不放 README；任何文档必须在 E-2 文档地图登记其服务的工作流阶段</li>
       <li><b>写作</b>：文件名「序号-中文名.html」，序号决定阅读顺序；每篇文档头部注明状态、负责人、最后更新日期；通用约束只写一份，其余引用（命名细节见 SPEC F）</li>
@@ -183,7 +183,7 @@
       <li><b>缺陷记录</b>：本文运行态执行日志（BUG-NNN / LOG-NNN，追加式），回归固化为 vitest 用例</li>
       <li><b>专项分析</b>：<code>&lt;主题&gt;-深入分析.html</code>，仅当根因分析有长期参考价值时保留</li>
     </ul></div>
-    <div class="v4-head"><span class="n">E-4</span><h2>文档目录与三条铁律</h2><span class="f">7 个文件</span></div>
+    <div class="v4-head"><span class="n">ENTRY-4</span><h2>文档目录与三条铁律</h2><span class="f">7 个文件</span></div>
     <div class="v4-body">
 <pre style="background:var(--paper);border:1px solid var(--line);padding:12px 14px;font-size:12.5px;line-height:1.7;overflow-x:auto;"><code>docs/
 ├── 工作流.html                        本文件：唯一入口 + 规范 + 运行态
@@ -238,7 +238,7 @@
   </div>
 
   <div class="stage">
-    <div class="stage-head"><span class="num">02</span><h2>PRD 修订</h2><span class="output">→ 3-PRD-vX.Y.html</span></div>
+    <div class="stage-head"><span class="num">02</span><h2>PRD 修订</h2><span class="output">→ 3-PRD.html（版本写在文档头部）</span></div>
     <div class="card"><div class="inner"><ul>
       <li>PRD 以 HTML 单文件维护，命名 <code>3-PRD-vX.Y.html</code>，修订直接改现行版并升版本号</li>
       <li>需求一律编号化：FR-A1…（功能）、NFR §10（非功能）、§11 统一验收矩阵（验收口径唯一来源）</li>
@@ -276,7 +276,7 @@
   </div>
 
   <div class="stage">
-    <div class="stage-head"><span class="num">06</span><h2>开发实现</h2><span class="output">→ 代码 + 单测</span></div>
+    <div class="stage-head"><span class="num">06</span><h2>开发实现</h2><span class="output">→ 代码 + 单测（对照 SPEC A~E）</span></div>
     <div class="card"><div class="inner"><ul>
       <li>严格按下文四部规范落地：<b>架构规范</b>定分层归属、<b>代码拆分规范</b>定文件边界、<b>IPC 接口规范</b>定跨进程契约、<b>前端规范</b>定状态/服务/组件写法</li>
       <li>命令：<code>npm run dev</code>（开发）、<code>npm run typecheck</code>、<code>npm test</code>、<code>npm run build</code></li>
