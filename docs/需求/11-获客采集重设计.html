@@ -1,0 +1,103 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>11 · 获客采集重设计与版本规划 v0.4</title>
+<style>
+:root{--paper:#F7F8FA;--card:#FFFFFF;--ink:#14263D;--soft:#5C6978;--rule:#D9DFE6;--red:#D67A2F;--red-deep:#B4631F;--ok:#2F7D4F;}
+*{margin:0;padding:0;box-sizing:border-box;}
+body{background:var(--paper);color:var(--ink);font:15px/1.75 -apple-system,"PingFang SC","Microsoft YaHei",sans-serif;padding:32px 16px;}
+.page{max-width:980px;margin:0 auto;background:var(--card);border:1px solid var(--rule);padding:36px 44px;}
+.topline{border-top:3px solid var(--ink);border-bottom:1px solid var(--ink);padding:6px 0;display:flex;justify-content:space-between;font-size:11px;letter-spacing:2px;color:var(--soft);}
+h1{text-align:center;font-size:30px;margin:20px 0 4px;letter-spacing:1px;}
+.kicker{text-align:center;font-size:12px;letter-spacing:4px;color:var(--red-deep);font-weight:700;}
+.dateline{text-align:center;font-size:11px;color:var(--soft);border-bottom:2px solid var(--ink);padding:10px 0 14px;margin-bottom:8px;}
+.note{background:#FFF7EC;border-left:4px solid var(--red);padding:10px 14px;font-size:13px;margin:12px 0;}
+h2{font-size:18px;margin:26px 0 10px;padding-left:10px;border-left:4px solid var(--red);}
+h3{font-size:14px;margin:14px 0 6px;color:var(--red-deep);}
+table{width:100%;border-collapse:collapse;margin:8px 0;font-size:12.5px;}
+th{background:var(--ink);color:#fff;padding:6px 8px;text-align:left;font-weight:600;white-space:nowrap;}
+td{border-bottom:1px solid var(--rule);padding:6px 8px;vertical-align:top;}
+td.k{background:#EEF1F4;font-weight:700;white-space:nowrap;}
+.chip{display:inline-block;padding:0 8px;border-radius:10px;font-size:11px;font-weight:700;line-height:20px;}
+.done{background:#E4F0E8;color:var(--ok);}
+.todo{background:#FDEBD3;color:var(--red-deep);}
+.hold{background:#E8E8E8;color:var(--soft);}
+code{background:#EEF1F4;padding:1px 5px;font-size:11.5px;font-family:"SF Mono",Menlo,monospace;}
+.flow{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:10px 0;font-size:13px;}
+.flow span{border:1px solid var(--rule);background:#EEF1F4;padding:4px 10px;border-radius:4px;font-weight:600;}
+.flow i{color:var(--red-deep);font-style:normal;font-weight:700;}
+footer{border-top:2px solid var(--ink);margin-top:34px;padding-top:12px;font-size:11px;color:var(--soft);display:flex;justify-content:space-between;}
+@media print{body{padding:0;background:#fff;}.page{border:none;}}
+</style>
+</head>
+<body>
+<div class="page">
+<div class="topline"><span>智客 DTC · docs/需求/11-获客采集重设计.html</span><span>PRODUCT REDIRECT · v0.4</span></div>
+<h1>获客采集重设计与版本规划 v0.4</h1>
+<div class="kicker">产品聚焦获客 · 截图驱动 · 账号独立</div>
+<div class="dateline">版本：v1.0 ｜ 日期：2026-11-15 ｜ 决议：工作流 LOG-005（推翻 LOG-004「暂缓保留」升级为「内容运营域删除」）｜ 状态：规划定稿，代码按开发看板 T-DL/T-AC 任务分步执行</div>
+
+<div class="note"><b>用户决议原文要点（2026-11-15）</b>：① 账号是必须的；② 核心功能 = 浏览网页 + 截图 + 获取线索，<b>不暴力，必须跟正常人节奏一样浏览</b>；③ 要记录上次浏览了哪个网页/文章/视频（断点续采）；④ 主要采集方式是<b>截图</b>（评论截图等），要<b>去重、不反复截图</b>；⑤ 有了线索之后核心就是这个，<b>无关的内容运营全部删掉</b>；⑥ <b>账号管理功能独立处理</b>。</div>
+
+<h2>一、产品重定位（v0.4）</h2>
+<p><b>v0.4 一句话</b>：智客 DTC 是一个<b>获客工具</b>——用真人节奏浏览公域平台，截图留证、提取线索、人工复核跟进。仅此一条价值链。</p>
+<table>
+<tr><th style="width:150px">对比项</th><th>v0.3（旧）</th><th>v0.4（新）</th></tr>
+<tr><td class="k">产品定位</td><td>运营 + 获客双引擎（运营 Agent 化 + B2B 线索闭环）</td><td><b>获客单引擎</b>：拟人浏览 → 截图采集 → 线索经营</td></tr>
+<tr><td class="k">内容运营</td><td>排期/发布/工单/指标/复盘（已闭环）</td><td><b>全部删除</b>（代码、UI、数据表、Agent 工具）</td></tr>
+<tr><td class="k">账号域</td><td>channel_accounts 挂在 publish 域，获客复用（耦合）</td><td><b>独立「采集账号」域</b>：表/服务/UI/Agent 工具自成一体，只管登录态会话</td></tr>
+<tr><td class="k">采集方式</td><td>DOM 解析 + digest 结构化提取</td><td><b>截图为主</b>：页面/评论截图 = 证据 + 线索来源；视觉模型提取 + 人工复核兜底</td></tr>
+<tr><td class="k">巡航节奏</td><td>顺序巡航，无限速策略</td><td><b>拟人化节奏</b>（ADR-0023）：随机停留/滚动/间隔、日限频——不暴力</td></tr>
+<tr><td class="k">续采</td><td>崩溃恢复（FR-F4 保留）</td><td>新增<b>断点记忆</b>（ADR-0024）：记住上次浏览位置，增量续采</td></tr>
+</table>
+
+<h2>二、核心链路（获客引擎）</h2>
+<div class="flow">
+<span>① 采集账号配置</span><i>→</i><span>② 巡航任务（关键词/平台/节奏）</span><i>→</i><span>③ 拟人浏览（断点记忆续采）</span><i>→</i><span>④ 截图采集（指纹去重）</span><i>→</i><span>⑤ 视觉提取线索</span><i>→</i><span>⑥ 质检入库（去重/标准化/质量标签）</span><i>→</i><span>⑦ 人工复核跟进</span>
+</div>
+<p style="font-size:13px;color:var(--soft)">贯穿原则（沿袭既有纪律）：Agent-first（L-1B，获客写工具组是当前最大缺口）、意图封闭（L-1A⑤）、写操作确认卡 + 幂等 + 审计（FR-A6）、平台只读（不自动私信/评论，合规红线）、证据溯源不断链（截图 = 一等证据）。</p>
+
+<h2>三、架构决策（ADR-0021~0025）</h2>
+<table>
+<tr><th style="width:90px">ADR</th><th>决策</th><th>理由与边界</th></tr>
+<tr><td class="k">ADR-0021</td><td><b>采集账号域独立</b>：新建「采集账号」域（独立表 + 独立服务 + 独立 UI + Agent 工具），与发布域零共享；发布域随内容运营一并删除</td><td>采集账号 = 平台登录态会话（浏览器 cookie/健康度/重登），不需要任何 API 凭证；独立后账号健康度语义（会话过期/重登指引）自洽</td></tr>
+<tr><td class="k">ADR-0022</td><td><b>截图为采集主形态</b>：巡航浏览中按采集规则截图（文章页/评论区/视频页），截图落盘并与线索/证据表关联；DOM 解析降级为辅助</td><td>截图是防封与取证最稳形态；线索提取走视觉模型（截图→结构化：用户名/内容/联系方式/意图），置信度低进人工复核队列</td></tr>
+<tr><td class="k">ADR-0023</td><td><b>拟人化节奏控制器</b>：页面停留/滚动/翻页间隔随机化（真人分布区间），单会话时长与日操作频次限额，超限自动休眠</td><td>用户红线「不暴力」；节奏参数可配置但默认保守；限频状态计入巡航进度面板</td></tr>
+<tr><td class="k">ADR-0024</td><td><b>断点记忆</b>：巡航按「平台→任务→内容单元（网页/文章/视频）」粒度记录已浏览位置（URL/postId），重启或次日续跑从上次位置增量推进</td><td>与既有 FR-F4 崩溃恢复检查点合流：check_point 增加 content-cursor 维度；位置记录同时是去重依据</td></tr>
+<tr><td class="k">ADR-0025</td><td><b>截图指纹去重</b>：内容单元指纹（URL/postId/评论 ID 集合）落库，已截图单元跳过；评论区增量变化（新评论）才补截</td><td>解决「反复截图」；指纹表与断点记忆同源，一次记录两用</td></tr>
+</table>
+
+<h2>四、删除清单（内容运营域，T-DL 任务执行）</h2>
+<table>
+<tr><th style="width:220px">域</th><th>删除内容</th><th>保留/去向</th></tr>
+<tr><td class="k">Agent 运营工具组</td><td>排期 CRUD / 运营计划 / 生成内容 / 复盘 / 工单创建与推进 / 指标补录 / 发布（configure_channel+publish_article）/ navigate——只读运营工具同步下线</td><td>Agent 壳（ops-agent.ts 编排/确认/审计）与意图纪律全部保留；获客工具组（T-AC-008）按同一四件套约定注册</td></tr>
+<tr><td class="k">运营 UI</td><td>排期日历 / 工单 / 复盘 / 指标 / PublishModal / channel-config 账号管理 UI</td><td>Agent 对话面板保留为默认落地页；账号管理由 T-AC-001 独立模块替代</td></tr>
+<tr><td class="k">发布域服务</td><td>client/services/publish 下发布/adapter/会话监控；publish-flow 渲染层</td><td>截图采集所需浏览器会话基建（browser-use/登录态）从旧代码中甄别迁移至采集账号域</td></tr>
+<tr><td class="k">数据表</td><td>schedule_items / ops_tickets / publish_records / 运营指标表——版本化迁移 drop，pre-migrate 备份先行（W7 框架保留）</td><td>leads / 巡航 / 审计 / 备份迁移框架 / 会话全部保留</td></tr>
+<tr><td class="k">文档口径</td><td>W9 发布链路 / 排期 FR 相关章节标注「v0.4 删除」</td><td>设计稿保留作为历史（git + 标注），不删文档</td></tr>
+</table>
+
+<h2>五、任务拆解（开发看板同步）</h2>
+<table>
+<tr><th style="width:90px">任务</th><th>内容</th><th style="width:70px">状态</th></tr>
+<tr><td class="k">T-DL-001</td><td>Agent 运营工具组下线（12 写 + 运营只读删注册；测试同步收缩；typecheck 双跑 + 全量回归新基线）</td><td><span class="chip todo">待办</span></td></tr>
+<tr><td class="k">T-DL-002</td><td>运营 UI 与 store 下线（排期日历/工单/复盘/指标/PublishModal/channel-config；默认页=Agent 对话）</td><td><span class="chip todo">待办</span></td></tr>
+<tr><td class="k">T-DL-003</td><td>发布域服务下线 + 采集所需会话基建甄别迁移</td><td><span class="chip todo">待办</span></td></tr>
+<tr><td class="k">T-DL-004</td><td>数据表清理迁移（pre-migrate 备份 + drop 运营表 + 全量回归确认）</td><td><span class="chip todo">待办</span></td></tr>
+<tr><td class="k">T-AC-001</td><td><b>采集账号域独立</b>（ADR-0021：独立表/服务/UI/Agent 工具——增删查、会话健康度、重登指引；获客 cruise/mining 切换数据源）</td><td><span class="chip todo">待办</span></td></tr>
+<tr><td class="k">T-AC-002</td><td><b>截图采集管线</b>（ADR-0022：浏览→截图规则→落盘→证据关联；视觉模型提取→结构化线索→置信度）</td><td><span class="chip todo">待办</span></td></tr>
+<tr><td class="k">T-AC-003</td><td><b>拟人化节奏控制器</b>（ADR-0023：停留/滚动/间隔随机分布、单会话与日限频、超限休眠）</td><td><span class="chip todo">待办</span></td></tr>
+<tr><td class="k">T-AC-004</td><td><b>断点记忆</b>（ADR-0024：content-cursor 粒度记录已浏览位置，与 FR-F4 check_point 合流，增量续采）</td><td><span class="chip todo">待办</span></td></tr>
+<tr><td class="k">T-AC-005</td><td><b>截图指纹去重</b>（ADR-0025：URL/postId/评论集指纹，已截图跳过，评论区增量补截）</td><td><span class="chip todo">待办</span></td></tr>
+<tr><td class="k">T-AC-006</td><td><b>质检入库</b>（合并原 T-W4-001/T-E9 拆解：标准化/去重/质量标签/合并撤销，截图来源字段）</td><td><span class="chip todo">待办</span></td></tr>
+<tr><td class="k">T-AC-007</td><td><b>获客 Agent 工具组</b>（巡航任务创建/启停/进度、线索标记/跟进/合并、账号健康查询——按 L-1A 四件套 + FR-A6/A7 安全要求）</td><td><span class="chip todo">待办</span></td></tr>
+<tr><td class="k">T-E8-006/W8</td><td>golden set 校准 / NFR——HOLD 不变</td><td><span class="chip hold">HOLD</span></td></tr>
+</table>
+<p style="font-size:12px;color:var(--soft)">执行顺序：<b>T-DL-001 → 002 → 003 → 004 先收缩产品面</b>（删除完成后全量回归刷新基线），再 T-AC-001（账号独立）→ 002/003/004/005（采集核心，可并行拆原子步）→ 006（质检）→ 007（Agent 工具组）。原 T-A7-001~003（意图规划/预览/部分成功）作为 T-AC-007 的内置安全要求随做，不再单列。</p>
+
+<footer><span>智客 DTC · 11-获客采集重设计.html</span><span>v1.0 · 2026-11-15 · 工作流 LOG-005 决议落地</span></footer>
+</div>
+</body>
+</html>

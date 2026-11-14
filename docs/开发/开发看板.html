@@ -41,14 +41,13 @@ footer{border-top:2px solid var(--ink);margin-top:34px;padding-top:12px;font-siz
 <div class="topline"><span>智客 DTC · docs/开发/</span><span>开发看板 · DEV BOARD</span></div>
 <h1>开发看板</h1>
 <div class="kicker">任务拆解 · 测试状态 · 影响面追踪</div>
-<div class="dateline">版本：v1.0 ｜ 最后更新：2026-11-15 ｜ 定位：<b>开发任务的唯一拆解与执行追踪事实源</b>——工作流按本板任务执行；<a href="../需求/2-清单.html">2-清单</a> 保留需求验收勾选（结果），<a href="../工作流.html">工作流</a> L-3 保留过程日志（凭证），本板回答「要开发什么 / 测到什么程度 / 谁被影响」</div>
+<div class="dateline">版本：v1.1 ｜ 最后更新：2026-11-15 ｜ 定位：<b>开发任务的唯一拆解与执行追踪事实源</b>——工作流按本板任务执行；<a href="../需求/2-清单.html">2-清单</a> 保留需求验收勾选（结果），<a href="../工作流.html">工作流</a> L-3 保留过程日志（凭证），本板回答「要开发什么 / 测到什么程度 / 谁被影响」</div>
 
 <div class="stat">
-  <div><b>33</b><span>任务总数</span></div>
+  <div><b>36</b><span>任务总数</span></div>
   <div><b style="color:var(--ok)">23</b><span>CLOSED</span></div>
-  <div><b style="color:var(--red-deep)">8</b><span>待开发</span></div>
-  <div><b>1</b><span>HOLD</span></div>
-  <div><b>1</b><span>待真机验证</span></div>
+  <div><b style="color:var(--red-deep)">11</b><span>待办</span></div>
+  <div><b>2</b><span>HOLD</span></div>
 </div>
 
 <div class="note"><b>使用约定：</b>① 每个任务必须带<b>测试状态</b>（未测 / 单测 N 条 / 全量回归 N 绿 / 真机验证）与<b>影响面</b>（改动波及的模块与回归口径）二者之一为「—」视为拆解不合格；② 状态机：待办 → 开发中 → CLOSED（开发中任务同时写工作流 L-1 doing 中断）；③ 新任务从 <a href="../工作流.html">工作流</a> ENTRY 六步产生，落板后按板执行；④ 每次收工更新本板。</div>
@@ -56,16 +55,18 @@ footer{border-top:2px solid var(--ink);margin-top:34px;padding-top:12px;font-siz
 <h2>当前执行队列（按优先级）</h2>
 <table>
 <tr><th style="width:86px">任务</th><th>内容拆解</th><th style="width:70px">状态</th><th style="width:150px">测试状态</th><th>影响面 / 回归口径</th></tr>
-<tr><td class="k">T-A7-001</td><td><b>FR-A7.1 多步骤任务规划</b>：多对象/多写操作指令先生成可解释步骤计划（区分只读查询/建议/写操作三类，模糊意图不得直接转批量写入）；规划结果进对话可审阅</td><td><span class="chip todo">待办</span></td><td class="t-no">未开发</td><td>frontend/services/ops-agent.ts（主循环意图→计划段）+ ops-agent-tools（计划结构）；回归 ops-agent-tools.test.ts 全量 + 新增计划单测</td></tr>
-<tr><td class="k">T-A7-002</td><td><b>FR-A7.2 执行前预览增强</b>：确认卡展示修改前后值/影响对象/跳过项/风险/不可逆影响；确认范围与实际执行参数完全一致（对齐 FR-A6.3 既有 preview 机制做扩展）</td><td><span class="chip todo">待办</span></td><td class="t-no">未开发</td><td>ops-agent-tools.ts buildConfirmationPreview（全部 12 写工具的 preview 升级）；回归确认卡用例 + 快照比对</td></tr>
-<tr><td class="k">T-A7-003</td><td><b>FR-A7.4 部分成功</b>：批量写工具逐项记录成功/失败/跳过及原因；重试仅针对失败项并沿用幂等键。验收：10 项 8 成 2 败回执准确，重试不重复执行成功项</td><td><span class="chip todo">待办</span></td><td class="t-no">未开发</td><td>ops-agent.ts 回执聚合 + create_schedules/record_metrics 等批量工具幂等键；新增批量部分成功用例（验收口径 10/8/2）</td></tr>
-<tr><td class="k">T-A7-004</td><td><b>B2B/mining 工具链接入统一校验层</b>（W5 遗留）：B2B 巡航与 mining 面的写操作接 FR-A6 校验（schema/确认/幂等），对齐 ops-agent 既有 40 用例口径</td><td><span class="chip todo">待办</span></td><td class="t-no">未开发</td><td>client/services/b2b/*（cruise 工具面）；回归 prompt-injection.test.ts + cruise-recovery-e2e</td></tr>
-<tr><td class="k">T-W4-001</td><td><b>FR-E8 质量标签</b>：待验证/已验证/已排除/重复线索/无效联系方式标签集（不替代业务状态机）；与既有 reviewQuality 复核链路打通</td><td><span class="chip todo">待办</span></td><td class="t-no">未开发</td><td>contract LeadQuality + leads 表迁移（沿用版本化迁移框架→触发 pre-migrate 备份）；回归 lifecycle + 迁移用例</td></tr>
-<tr><td class="k">T-E9-001~004</td><td><b>FR-E9 标准化与去重</b>：名称标准化（不覆盖原始名）/ 匹配依据四级分级 / 实体关系与置信度 / 重复检测（入库前拦截不静默建第二条）——细拆见 <a href="../需求/6-线索去重.html">6-线索去重</a> T-E9-001~006</td><td><span class="chip todo">待办</span></td><td class="t-no">未开发</td><td>leads 入库管线（mining + B2B cruise 双入口都要拦截）；回归线索幂等用例（cruise-recovery B/C/D 窗口）</td></tr>
-<tr><td class="k">T-E9-005~006</td><td><b>FR-E9 合并与撤销</b>：合并保留主记录/来源/操作日志，撤销可恢复、证据不断链；自动合并仅限高置信，中低置信进人工队列（阈值待 golden set 校准）</td><td><span class="chip todo">待办</span></td><td class="t-no">未开发</td><td>leads 表 + 复核队列 UI；依赖 T-W4-001 标签集；回归 reviewHistory 追加式用例</td></tr>
-<tr><td class="k">T-W9-007</td><td><b>W9 真机验证</b>：<b>HOLD（LOG-004：当前阶段只处理获客，发布域暂缓保留，代码不删）</b>；恢复时真机 Agent 对话「配置公众号→发文章」全链确认卡验证</td><td><span class="chip hold">HOLD</span></td><td class="t-ok">单测 32 绿</td><td>恢复需真实公众号凭证（AppID/AppSecret + IP 白名单）；获客×发布账号存储耦合为已知设计债（LOG-004）</td></tr>
-<tr><td class="k">T-E8-006</td><td><b>golden set 校准</b>：≥100 条人工标注样本 → 固化质量权重与合并阈值（PRD 决议 #6）</td><td><span class="chip hold">HOLD</span></td><td class="t-no">等真机数据</td><td>恢复后阻塞 T-E9-005~006 阈值参数；不影响其余任务</td></tr>
-<tr><td class="k">W8 · NFR</td><td>性能基线 / 稳定性故障注入 / 安全 / 兼容 / 验收矩阵 14 场景（§10/§11）——未拆解，启动时按 ENTRY 盘点后补行</td><td><span class="chip hold">HOLD</span></td><td class="t-no">未启动</td><td>用户拍板 W9 优先；启动前不改本板</td></tr>
+<tr><td class="k">T-DL-001</td><td><b>Agent 运营工具组下线</b>：12 写工具（排期/计划/生成内容/工单/指标/publish_article/configure_channel/navigate）与运营只读工具删注册，测试同步收缩</td><td><span class="chip todo">待办</span></td><td class="t-no">未开发</td><td>frontend/services/ops-agent-tools.ts + test/ops/*；删除后全量回归刷新新基线（当前 409）</td></tr>
+<tr><td class="k">T-DL-002</td><td><b>运营 UI 与 store 下线</b>：排期日历/工单/复盘/指标/PublishModal/channel-config，默认页=Agent 对话</td><td><span class="chip todo">待办</span></td><td class="t-no">未开发</td><td>frontend/components/online-ops + store；回归=typecheck 双跑 + 全量</td></tr>
+<tr><td class="k">T-DL-003</td><td><b>发布域服务下线</b>（client/services/publish 发布/adapter/会话监控）+ 采集所需浏览器会话基建甄别迁移</td><td><span class="chip todo">待办</span></td><td class="t-no">未开发</td><td>client/services/publish、mining/cruise 数据源切换点</td></tr>
+<tr><td class="k">T-DL-004</td><td><b>数据表清理迁移</b>：pre-migrate 备份先行 + drop schedule_items/ops_tickets/publish_records/运营指标表</td><td><span class="chip todo">待办</span></td><td class="t-no">未开发</td><td>client/services/db + 迁移框架（W7 保留）；回归=迁移用例 + 全量</td></tr>
+<tr><td class="k">T-AC-001</td><td><b>采集账号域独立（ADR-0021）</b>：独立表/服务/UI/Agent 工具（增删查/会话健康度/重登指引），cruise/mining 切换数据源</td><td><span class="chip todo">待办</span></td><td class="t-no">未开发</td><td>新建 client/services/accounts（或独立域）、mining/cruise.ts、账号 UI；回归=cruise-recovery + 全量</td></tr>
+<tr><td class="k">T-AC-002</td><td><b>截图采集管线（ADR-0022）</b>：浏览→截图规则→落盘→证据关联→视觉模型提取→结构化线索→置信度→复核队列</td><td><span class="chip todo">待办</span></td><td class="t-no">未开发</td><td>mining/cruise 采集内核 + 新截图存储；回归=cruise-recovery + 新增截图管线用例</td></tr>
+<tr><td class="k">T-AC-003</td><td><b>拟人化节奏控制器（ADR-0023）</b>：停留/滚动/间隔随机分布、单会话时长与日限频、超限休眠</td><td><span class="chip todo">待办</span></td><td class="t-no">未开发</td><td>cruise 节奏层；回归=节奏参数单测 + 巡航集成</td></tr>
+<tr><td class="k">T-AC-004</td><td><b>断点记忆（ADR-0024）</b>：content-cursor 粒度（网页/文章/视频）记录已浏览位置，与 FR-F4 check_point 合流，增量续采</td><td><span class="chip todo">待办</span></td><td class="t-no">未开发</td><td>b2b engine check_point 模型；回归=cruise-recovery 全套</td></tr>
+<tr><td class="k">T-AC-005</td><td><b>截图指纹去重（ADR-0025）</b>：URL/postId/评论集指纹落库，已截图跳过，评论区增量补截</td><td><span class="chip todo">待办</span></td><td class="t-no">未开发</td><td>指纹表 + 采集内核；回归=去重幂等用例</td></tr>
+<tr><td class="k">T-AC-006</td><td><b>质检入库</b>（合并原 T-W4-001/T-E9-001~006）：标准化/去重/质量标签/合并撤销 + 截图来源字段</td><td><span class="chip todo">待办</span></td><td class="t-no">未开发</td><td>leads 表迁移 + mining/B2B 双入库入口 + 复核队列 UI；回归=迁移 + reviewHistory + cruise-recovery 线索幂等</td></tr>
+<tr><td class="k">T-AC-007</td><td><b>获客 Agent 工具组</b>（巡航任务创建/启停/进度、线索标记/跟进/合并、账号健康查询）——按 L-1A 四件套 + FR-A6/A7 安全要求；原 T-A7-001~003（意图规划/预览增强/部分成功）作为内置要求随做不再单列</td><td><span class="chip todo">待办</span></td><td class="t-no">未开发</td><td>ops-agent-tools.ts（新写工具）+ ops-agent.ts 回执；回归=ops-agent-tools.test 四类断言 + 全量</td></tr>
+<tr><td class="k">T-E8-006 / W8 · NFR</td><td>golden set 校准 + NFR（性能基线/稳定性/安全/兼容/验收矩阵）——合并一行 HOLD 不变，启动时按 ENTRY 盘点后补拆</td><td><span class="chip hold">HOLD</span></td><td class="t-no">等真机数据 / 未启动</td><td>golden set 恢复后影响 T-AC-006 阈值参数；不影响其余任务</td></tr>
 </table>
 
 <h2>已完成任务（CLOSED · 可追溯）</h2>
@@ -106,13 +107,11 @@ footer{border-top:2px solid var(--ink);margin-top:34px;padding-top:12px;font-siz
 <h2>影响面总览（当前待办任务的波及图）</h2>
 <table>
 <tr><th style="width:110px">改动域</th><th>受影响任务/模块</th><th>回归口径</th></tr>
-<tr><td class="k">Agent 编排（T-A7-001~003）</td><td>ops-agent.ts 主循环 + 12 写工具 preview/幂等 + ops-agent-chat UI</td><td>ops-agent-tools.test.ts（32）+ 全量回归 + L-1A 四件套约定</td></tr>
-<tr><td class="k">线索域（T-W4-001、T-E9-001~006）</td><td>leads 表迁移 + mining 入库 + B2B cruise 入库 + 线索 UI 列表/详情</td><td>迁移框架用例 + cruise-recovery（线索幂等）+ reviewHistory 用例</td></tr>
-<tr><td class="k">B2B 工具面（T-A7-004）</td><td>client/services/b2b/* 写操作面</td><td>prompt-injection + cruise-recovery-e2e + 全量</td></tr>
-<tr><td class="k">真机验证（T-W9-007）</td><td>无代码改动——验证不通过才产生修复任务</td><td>验证记录回填本板 + 2-清单 + 工作流 L-1</td></tr>
+<tr><td class="k">删除组（T-DL-001~004）</td><td>Agent 工具面（ops-agent-tools + test/ops）/ 运营 UI（online-ops + store）/ 发布域服务（client/services/publish）/ 运营数据表（schedule_items/ops_tickets/publish_records/运营指标表）</td><td>删除完成后刷新全量回归新基线（当前 409）</td></tr>
+<tr><td class="k">采集组（T-AC-001~007）</td><td>mining/cruise 采集内核 / leads 线索域 / 浏览器会话基建 / Agent 工具面（ops-agent-tools 新写工具）</td><td>cruise-recovery + 迁移用例 + 全量回归</td></tr>
 </table>
 
-<footer><span>智客 DTC · docs/开发/开发看板.html · 任务拆解与执行追踪唯一事实源</span><span>v1.0 · 2026-11-15</span></footer>
+<footer><span>智客 DTC · docs/开发/开发看板.html · 任务拆解与执行追踪唯一事实源</span><span>v1.1 · 2026-11-15</span></footer>
 </div>
 </body>
 </html>
