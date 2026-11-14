@@ -578,17 +578,17 @@ type BrowserCtlResult&lt;T&gt; =
     <div class="v4-head"><span class="n">L-1</span><h2>当前断点（每次收工必写）</h2><span class="f">resume here</span></div>
     <div class="v4-body">
       <table><tbody>
-        <tr><td class="k">最近 closed</td><td>原子任务 T-DOC-001（文档体系与工作流规范落地，s1~s6）</td></tr>
+        <tr><td class="k">最近 closed</td><td>T-OPS-001（运营 Agent 对话闭环，对应清单 W1.2 / T4-T9，提交 36974ae）+ T-DOC-001（文档体系落地，s1~s10）——M3 里程碑收口</td></tr>
         <tr><td class="k">doing 中断</td><td>无</td></tr>
-        <tr><td class="k">下一步动作</td><td>从 <b>01-工作清单</b> 取下一个未勾选 T 项，按 SPEC G 拆原子任务 open 后开工</td></tr>
-        <tr><td class="k">复现环境</td><td>分支 <code>main</code> · <code>npm run dev</code>（vite:5199）· typecheck/test 均绿</td></tr>
+        <tr><td class="k">下一步动作</td><td><b>M4 第一批（按优先级）</b>：① FR-E8 线索质量六维建模与标签（W4）→ ② FR-E9 标准化去重合并（W4）→ ③ FR-E10 提示词注入防护（W5）→ ④ FR-F4 巡航断点恢复（W6）。取首个未勾选 T 项，按 SPEC G 拆原子任务 open 后开工</td></tr>
+        <tr><td class="k">复现环境</td><td>分支 <code>main</code> · <code>npm run dev</code>（vite:5199）· typecheck 零错误 · 214 用例全绿</td></tr>
         <tr><td class="k">收工时间</td><td>2026-11-14</td></tr>
       </tbody></table>
     </div>
     <div class="v4-head"><span class="n">L-2</span><h2>FLOW 状态</h2><span class="f">one flow at a time</span></div>
     <div class="v4-body">
       <table><tbody>
-        <tr><td class="k">FLOW-001</td><td><span class="chip">OPEN</span>　智客 v0.3：运营 Agent 收口 + W3~W8（FR-A6/A7、E8/E9、E10、F4、§8.6/8.7、NFR）——范围以 <b>00-背景与版本规划</b> 为准</td></tr>
+        <tr><td class="k">FLOW-001</td><td><span class="chip">OPEN</span>　智客 v0.3（范围以 <a href="需求/00-背景与版本规划.html">00-背景与版本规划</a> 为准）　<b>已完成</b>：W1 看板下线 + 运营 Agent 化对话闭环（M1/M3 ✅，FR-A6/A7 主体落地）　<b>进行中</b>：W4 线索质量与治理 / W5 注入防护 / W6 断点恢复 / W7 数据一致性 / W8 NFR 收口　<b>仅方案</b>：2A/2B 海外工作流（M7，P1）</td></tr>
       </tbody></table>
       <p style="font-size:13px;color:var(--soft);">FLOW close 条件 = 范围内原子任务全部 closed + §11 验收矩阵全过 + 清单全部勾选。</p>
     </div>
@@ -596,6 +596,11 @@ type BrowserCtlResult&lt;T&gt; =
     <div class="v4-body">
       <div class="note"><b>任务拆到原子粒度：一次提交可完成、一次门槛可验证、可独立回滚。</b>close 时回填六环链接（需求 FR / 设计 / 提交 / 用例），交付凭证以此表为准。追加式：写错不删行，追加更正行（LOG-NNN）。</div>
       <table><tbody>
+        <tr><td class="k">T-OPS-001</td><td><span class="pass">CLOSED</span> 开发　运营 Agent 对话闭环（会话基建 11 态 + 13 只读工具防幻觉 + 10 写入工具确认卡 FR-A6 + 导航引用 + 40 单测 + 默认页收口）　·　需求：W1.2（FR-A1~A5）　·　设计：<a href="需求/03-运营Agent设计.html">03-运营Agent设计</a>　·　提交：36974ae　·　验证：typecheck 零错误 / 214 用例全绿　·　2026-11-14</td></tr>
+        <tr><td class="k">T-DOC-001-s10</td><td><span class="pass">CLOSED</span> 交付　体系定稿（需求/测试 目录归一 + 背景合并）+ 入口并入工作流（ENTRY 章）　·　提交：2b08463 / 5755c3b　·　验证：链接复验 ✅　·　2026-11-14</td></tr>
+        <tr><td class="k">T-DOC-001-s9</td><td><span class="pass">CLOSED</span> 交付　规范与运行态合并为唯一工作流文件 docs/工作流.html　·　提交：4810685　·　验证：链接复验 ✅　·　2026-11-14</td></tr>
+        <tr><td class="k">T-DOC-001-s8</td><td><span class="pass">CLOSED</span> 交付　SPEC F 文档命名与创建流程定稿（第 5 版）　·　提交：e58d1e0　·　2026-11-14</td></tr>
+        <tr><td class="k">T-DOC-001-s7</td><td><span class="pass">CLOSED</span> 交付　全 HTML 化（dc31c87）+ 唯一入口收敛（1b93b78）　·　2026-11-14</td></tr>
         <tr><td class="k">T-DOC-001-s6</td><td><span class="pass">CLOSED</span> 交付　原子化工作流落地：SPEC G + 运行态日志并入 + 入口断点续作　·　架构/设计：SPEC G　·　验证：链接复验 ✅　·　2026-11-14</td></tr>
         <tr><td class="k">T-DOC-001-s5</td><td><span class="pass">CLOSED</span> 交付　需求→交付全链路（TRACE 章）+ 追踪六环化　·　提交：6e1574c　·　2026-11-14</td></tr>
         <tr><td class="k">T-DOC-001-s4</td><td><span class="pass">CLOSED</span> 交付　文档全 HTML 化 + SPEC F　·　提交：dc31c87 / e58d1e0　·　2026-11-14</td></tr>

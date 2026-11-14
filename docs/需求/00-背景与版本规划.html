@@ -81,7 +81,7 @@
 <td>线上运营整体 Agent 化</td>
 <td>Agent 面板接管默认落地页，含工具执行安全与幂等（FR-A6）、任务规划与部分成功（FR-A7）</td>
 <td>P0</td>
-<td>设计定稿，M3 基建完成（T4 起待开发）</td>
+<td>✅ M3 收口 2026-11-14：对话闭环（13 只读 + 10 写入工具）交付，默认页已切 Agent 面板；FR-A6/A7 主体已落地</td>
 </tr>
 <tr>
 <td>B2B 线索获取闭环</td>
@@ -235,7 +235,7 @@
 <tr>
 <td>线上运营</td>
 <td>OpsAgentPanel 骨架 + OnlineOps 嵌入化 + schedule-mutations 级联服务（M3 T1-T3）；PDCA 降级为工具视图</td>
-<td>🟡 基建完成，对话闭环 T4-T8 待开发</td>
+<td>✅ Agent 化对话闭环完成（T4-T9）：11 态执行状态 / 13 只读工具 / 10 写入工具与确认卡 / 导航引用；PDCA 已降级为工具视图</td>
 </tr>
 <tr>
 <td>智能获客</td>
@@ -270,7 +270,7 @@
 <tr>
 <td>AI 基建</td>
 <td>统一 chat/chatText（退避重试/超时/abort）；现有能力均为「一次性 JSON 生成」模式</td>
-<td>🟡 缺多轮会话与指令循环（v0.2 新增）</td>
+<td>✅ 多轮指令循环已落地（JSON 指令协议 / 5 轮上限 / abort / 会话持久化）；流式输出与工具并行未做</td>
 </tr>
 </tbody>
 </table>
@@ -361,7 +361,7 @@
 <tr>
 <td>9</td>
 <td>渲染层组件零测试</td>
-<td>174 用例全部集中在 B2B 主进程逻辑；运营/Agent/mining UI 无覆盖</td>
+<td>214 用例（b2b 174 + ops 40）覆盖主进程逻辑与 Agent 工具层；mining/UI 端到端与真实站点回归无覆盖</td>
 </tr>
 <tr>
 <td>10</td>
