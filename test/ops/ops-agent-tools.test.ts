@@ -4,7 +4,7 @@
  * 实体版本指纹 / 新鲜度复核、确认卡预览。
  */
 import './helpers/env';
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, vi, afterEach } from 'vitest';
 import {
   validateToolCall,
   executeReadTool,
@@ -16,6 +16,7 @@ import {
   READ_TOOLS,
   WRITE_TOOLS,
 } from '@/services/ops-agent-tools';
+import { bridge } from '@/lib/bridge';
 import { useOnlineOpsStore, todayStr } from '@/store/online-ops';
 import { useTicketsStore } from '@/store/tickets';
 import type { ScheduleItem } from '@/types';
@@ -89,14 +90,16 @@ describe('validateToolCall（FR-A6.1 schema 校验）', () => {
     expect(r.args).toEqual({ id: 'a', patch: { title: '新标题' } });
   });
 
-  it('工具注册表：13 只读 + 10 写入，写入工具均有确认分级', () => {
+  it('工具注册表：13 只读 + 12 写入（含 W9 渠道两工具），写入工具均有确认分级', () => {
     expect(READ_TOOLS).toHaveLength(13);
-    expect(WRITE_TOOLS).toHaveLength(10);
+    expect(WRITE_TOOLS).toHaveLength(12);
     for (const t of WRITE_TOOLS) {
       expect(['none', 'single', 'double']).toContain(t.confirm);
     }
     expect(getToolDef('delete_schedule')?.confirm).toBe('double');
     expect(getToolDef('navigate')?.confirm).toBe('none');
+    expect(getToolDef('configure_channel')?.confirm).toBe('single');
+    expect(getToolDef('publish_article')?.confirm).toBe('single');
   });
 });
 
@@ -312,5 +315,307 @@ describe('buildConfirmationPreview（FR-A7.2 预览）', () => {
     expect(p.impact).toContain('2 条排期');
     expect(p.impact).toContain('今日');
     expect(p.preview).toContain('今日视频');
+  });
+});
+
+/* ------------------------------ W9 渠道写入工具（ADR-0020） ------------------------------ */
+
+const OA_DESCRIPTOR = {
+  platform: 'OfficialAccount',
+  label: '微信公众号',
+  tier: 'L1',
+  tierDesc: '官方 API 直投',
+  capabilities: { apiPublish: true, urlRetrievable: true, contentKinds: ['article'] },
+  modes: ['api'],
+  defaultMode: 'api',
+  fields: [],
+  credentialHelp: {
+    url: 'https://mp.weixin.qq.com/',
+    hint: '获取 AppID / AppSecret',
+    setupSteps: ['登录公众平台获取 AppID/AppSecret', '在 IP 白名单添加本机出口 IP'],
+  },
+} as never;
+
+const OA_ACCOUNT = {
+  id: 'cha-1',
+  platform: 'OfficialAccount',
+  name: '主号',
+  mode: 'api',
+  credentialPreview: {},
+  status: 'connected',
+} as never;
+
+describe('configure_channel（W9 渠道配置工具）', () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it('保存并自动验证通过；凭证明文不回传对话', async () => {
+    vi.spyOn(bridge.channel, 'describeAll').mockResolvedValue([OA_DESCRIPTOR]);
+    const save = vi
+      .spyOn(bridge.channel, 'accountSave')
+      .mockResolvedValue({ id: 'cha-1' });
+    const login = vi
+      .spyOn(bridge.channel, 'testLogin')
+      .mockResolvedValue({ ok: true, message: '连接成功' });
+    vi.spyOn(bridge.channel, 'accountList').mockResolvedValue([OA_ACCOUNT]);
+    const r = await executeWriteTool(
+      'configure_channel',
+      {
+        platform: 'OfficialAccount',
+        name: '主号',
+        credentials: { appId: 'wxAPPIDVALUE', appSecret: 'SECRETVALUE123' },
+      },
+      'op-w9-1'
+    );
+    expect(r.ok).toBe(true);
+    expect((r.data as { verified: boolean; accountId: string }).verified).toBe(true);
+    expect((r.data as { accountId: string }).accountId).toBe('cha-1');
+    expect(save).toHaveBeenCalledTimes(1);
+    expect(login).toHaveBeenCalledWith('cha-1');
+    // 凭证明文绝不回传（回执/数据一律不含明文）
+    const echo = JSON.stringify(r);
+    expect(echo).not.toContain('wxAPPIDVALUE');
+    expect(echo).not.toContain('SECRETVALUE123');
+  });
+
+  it('凭证全空拒绝且不落库', async () => {
+    const save = vi.spyOn(bridge.channel, 'accountSave').mockResolvedValue({ id: 'x' });
+    const r = await executeWriteTool(
+      'configure_channel',
+      { platform: 'OfficialAccount', name: '主号', credentials: {} },
+      'op-w9-2'
+    );
+    expect(r.ok).toBe(false);
+    expect(r.errorCode).toBe('INVALID_ARGS');
+    expect(save).not.toHaveBeenCalled();
+  });
+
+  it('验证失败返回 ok（已保存）+ verified:false + 配置指引', async () => {
+    vi.spyOn(bridge.channel, 'describeAll').mockResolvedValue([OA_DESCRIPTOR]);
+    vi.spyOn(bridge.channel, 'accountSave').mockResolvedValue({ id: 'cha-1' });
+    vi.spyOn(bridge.channel, 'testLogin').mockResolvedValue({
+      ok: false,
+      message: '获取 access_token 失败：40164',
+    });
+    vi.spyOn(bridge.channel, 'accountList').mockResolvedValue([
+      { ...OA_ACCOUNT, status: 'expired' } as never,
+    ]);
+    const r = await executeWriteTool(
+      'configure_channel',
+      {
+        platform: 'OfficialAccount',
+        name: '主号',
+        credentials: { appId: 'wxAPPIDVALUE', appSecret: 'SECRETVALUE123' },
+      },
+      'op-w9-3'
+    );
+    expect(r.ok).toBe(true); // 保存成功，仅验证未过
+    expect((r.data as { verified: boolean }).verified).toBe(false);
+    expect(r.summary).toContain('IP 白名单'); // setupSteps 指引
+    expect(r.summary).toContain('40164');
+  });
+});
+
+describe('publish_article（W9 发布工具）', () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  function seedArticle() {
+    return seedItem({
+      id: 'sch-oa',
+      platform: 'OfficialAccount',
+      type: 'Article',
+      title: '公众号首文',
+      content: '【封面】/tmp/cover.jpg\n> 摘要文案\n正文第一段',
+    });
+  }
+
+  it('幂等防重：已有 Published/DraftSaved 发布记录则跳过，不再登记与直投', async () => {
+    useOnlineOpsStore.setState({ items: [seedArticle()] });
+    const list = vi.spyOn(bridge.channel, 'publishRecordList').mockResolvedValue([
+      { id: 'rec-1', scheduleItemId: 'sch-oa', platform: 'OfficialAccount', status: 'DraftSaved' } as never,
+    ]);
+    const publish = vi.spyOn(bridge.channel, 'publish');
+    const r = await executeWriteTool('publish_article', { itemId: 'sch-oa' }, 'op-w9-4');
+    expect(r.ok).toBe(true);
+    expect((r.data as { skipped: boolean }).skipped).toBe(true);
+    expect(list).toHaveBeenCalledWith('sch-oa');
+    expect(publish).not.toHaveBeenCalled();
+  });
+
+  it('缺封面被渠道校验拦截（VALIDATION_FAILED），不登记不直投', async () => {
+    useOnlineOpsStore.setState({
+      items: [seedItem({ id: 'sch-oa', platform: 'OfficialAccount', type: 'Article', content: '只有正文' })],
+    });
+    vi.spyOn(bridge.channel, 'describeAll').mockResolvedValue([OA_DESCRIPTOR]);
+    const start = vi.spyOn(bridge.channel, 'publishRecordStart');
+    const r = await executeWriteTool('publish_article', { itemId: 'sch-oa' }, 'op-w9-5');
+    expect(r.ok).toBe(false);
+    expect(r.errorCode).toBe('VALIDATION_FAILED');
+    expect(r.message).toContain('封面');
+    expect(start).not.toHaveBeenCalled();
+  });
+
+  it('无可用账号（含重验后仍无）→ 拒绝并引导 configure_channel', async () => {
+    useOnlineOpsStore.setState({ items: [seedArticle()] });
+    vi.spyOn(bridge.channel, 'describeAll').mockResolvedValue([OA_DESCRIPTOR]);
+    vi.spyOn(bridge.channel, 'publishRecordList').mockResolvedValue([]);
+    vi.spyOn(bridge.channel, 'accountList').mockResolvedValue([
+      { ...OA_ACCOUNT, id: 'cha-0', status: 'unverified' } as never,
+    ]);
+    const login = vi
+      .spyOn(bridge.channel, 'testLogin')
+      .mockResolvedValue({ ok: false, message: '验证失败' });
+    const r = await executeWriteTool('publish_article', { itemId: 'sch-oa' }, 'op-w9-6');
+    expect(r.ok).toBe(false);
+    expect(r.errorCode).toBe('NO_ACCOUNT');
+    expect(r.message).toContain('configure_channel');
+    expect(login).toHaveBeenCalledTimes(1); // unverified 自动重验一轮
+  });
+
+  it('快乐路径：登记 → 直投草稿箱 → 推进 Published → 排期状态同步', async () => {
+    useOnlineOpsStore.setState({ items: [seedArticle()] });
+    vi.spyOn(bridge.channel, 'describeAll').mockResolvedValue([OA_DESCRIPTOR]);
+    vi.spyOn(bridge.channel, 'publishRecordList').mockResolvedValue([]);
+    vi.spyOn(bridge.channel, 'accountList').mockResolvedValue([OA_ACCOUNT]);
+    const start = vi
+      .spyOn(bridge.channel, 'publishRecordStart')
+      .mockResolvedValue({ id: 'rec-pub' });
+    const advance = vi
+      .spyOn(bridge.channel, 'publishRecordAdvance')
+      .mockResolvedValue({ id: 'rec-pub', status: 'Published' } as never);
+    vi.spyOn(bridge.channel, 'publish').mockResolvedValue({
+      ok: true,
+      message: '已发送到公众号草稿箱',
+      mode: 'api',
+      draftMediaId: 'MEDIA_X',
+    });
+    const r = await executeWriteTool('publish_article', { itemId: 'sch-oa' }, 'op-w9-7');
+    expect(r.ok).toBe(true);
+    expect(r.summary).toContain('草稿箱');
+    expect((r.data as { draftMediaId: string }).draftMediaId).toBe('MEDIA_X');
+    expect(start).toHaveBeenCalledWith(
+      expect.objectContaining({
+        scheduleItemId: 'sch-oa',
+        platform: 'OfficialAccount',
+        channelAccountId: 'cha-1',
+        mode: 'api',
+      })
+    );
+    expect(advance).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.objectContaining({ status: 'Published', publishedAt: expect.any(String) })
+    );
+    const item = useOnlineOpsStore.getState().items[0];
+    expect(item.status).toBe('Published');
+    expect(item.publishedAt).toBeTruthy();
+    expect(item.channelAccountId).toBe('cha-1');
+  });
+
+  it('直投失败：推进 Failed 留证并返回失败原因', async () => {
+    useOnlineOpsStore.setState({ items: [seedArticle()] });
+    vi.spyOn(bridge.channel, 'describeAll').mockResolvedValue([OA_DESCRIPTOR]);
+    vi.spyOn(bridge.channel, 'publishRecordList').mockResolvedValue([]);
+    vi.spyOn(bridge.channel, 'accountList').mockResolvedValue([OA_ACCOUNT]);
+    vi.spyOn(bridge.channel, 'publishRecordStart').mockResolvedValue({ id: 'rec-fail' });
+    const advance = vi
+      .spyOn(bridge.channel, 'publishRecordAdvance')
+      .mockResolvedValue({ id: 'rec-fail', status: 'Failed' } as never);
+    vi.spyOn(bridge.channel, 'publish').mockResolvedValue({
+      ok: false,
+      message: '封面图上传失败：48001',
+    });
+    const r = await executeWriteTool('publish_article', { itemId: 'sch-oa' }, 'op-w9-8');
+    expect(r.ok).toBe(false);
+    expect(r.message).toContain('48001');
+    expect(advance).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.objectContaining({ status: 'Failed', failReason: expect.stringContaining('48001') })
+    );
+    // 失败不改排期状态
+    expect(useOnlineOpsStore.getState().items[0].status).toBe('Planned');
+  });
+  it('对话驱动全链：configure_channel 保存验证通过后 publish_article 立即可发（同一 connected 账号承接）', async () => {
+    useOnlineOpsStore.setState({ items: [seedArticle()] });
+    vi.spyOn(bridge.channel, 'describeAll').mockResolvedValue([OA_DESCRIPTOR]);
+    // 第一步：configure_channel（保存 + 验证通过）
+    const save = vi.spyOn(bridge.channel, 'accountSave').mockResolvedValue({ id: 'cha-1' });
+    vi.spyOn(bridge.channel, 'testLogin').mockResolvedValue({ ok: true, message: '连接成功' });
+    vi.spyOn(bridge.channel, 'accountList').mockResolvedValue([OA_ACCOUNT]);
+    const cfg = await executeWriteTool(
+      'configure_channel',
+      {
+        platform: 'OfficialAccount',
+        name: '主号',
+        credentials: { appId: 'wxAPPIDVALUE', appSecret: 'SECRETVALUE123' },
+      },
+      'op-w9-9'
+    );
+    expect(cfg.ok).toBe(true);
+    expect(save).toHaveBeenCalledTimes(1);
+    // 第二步：publish_article（无需再次配置，闸门直接命中 connected 账号）
+    vi.spyOn(bridge.channel, 'publishRecordList').mockResolvedValue([]);
+    vi.spyOn(bridge.channel, 'publishRecordStart').mockResolvedValue({ id: 'rec-link' });
+    vi.spyOn(bridge.channel, 'publishRecordAdvance').mockResolvedValue({
+      id: 'rec-link',
+      status: 'Published',
+    } as never);
+    const publish = vi.spyOn(bridge.channel, 'publish').mockResolvedValue({
+      ok: true,
+      message: '已发送到公众号草稿箱',
+      mode: 'api',
+      draftMediaId: 'MEDIA_LINK',
+    });
+    const pub = await executeWriteTool('publish_article', { itemId: 'sch-oa' }, 'op-w9-10');
+    expect(pub.ok).toBe(true);
+    expect(publish).toHaveBeenCalledWith(
+      'cha-1',
+      expect.objectContaining({
+        title: '公众号首文',
+        digest: '摘要文案',
+        coverPath: '/tmp/cover.jpg',
+      })
+    );
+    expect(useOnlineOpsStore.getState().items[0].status).toBe('Published');
+  });
+});
+
+describe('W9 确认卡与版本复核', () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it('configure_channel 确认卡：凭证值打码，字段名可见', () => {
+    const p = buildConfirmationPreview('configure_channel', {
+      platform: 'OfficialAccount',
+      name: '主号',
+      credentials: { appId: 'wxAPPIDVALUE', appSecret: 'SECRETVALUE123' },
+    });
+    expect(p.danger).toBe(false);
+    expect(p.impact).toContain('公众号');
+    expect(p.impact).toContain('主号');
+    expect(p.preview).toContain('appId');
+    expect(p.preview).not.toContain('wxAPPIDVALUE');
+    expect(p.preview).not.toContain('SECRETVALUE123');
+  });
+
+  it('publish_article 确认卡：绑定排期实体与版本指纹', () => {
+    useOnlineOpsStore.setState({ items: [seedItem({ id: 'sch-oa', title: '公众号首文' })] });
+    const p = buildConfirmationPreview('publish_article', { itemId: 'sch-oa' });
+    expect(p.danger).toBe(false);
+    expect(p.impact).toContain('公众号首文');
+    expect(p.impact).toContain('草稿箱');
+    expect(p.entityId).toBe('sch-oa');
+    expect(p.version).toBe(scheduleFingerprint(useOnlineOpsStore.getState().items[0]));
+  });
+
+  it('checkEntityFreshness：publish_article 排期删除/变更 → 确认失效', () => {
+    useOnlineOpsStore.setState({ items: [seedItem({ id: 'sch-oa' })] });
+    const fresh = checkEntityFreshness(
+      'publish_article',
+      { itemId: 'sch-oa' },
+      scheduleFingerprint(useOnlineOpsStore.getState().items[0])
+    );
+    expect(fresh.fresh).toBe(true);
+    useOnlineOpsStore.setState({ items: [] });
+    const gone = checkEntityFreshness('publish_article', { itemId: 'sch-oa' }, 'any');
+    expect(gone.fresh).toBe(false);
+    expect(gone.reason).toContain('删除');
   });
 });

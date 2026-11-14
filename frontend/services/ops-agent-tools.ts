@@ -11,6 +11,12 @@
  * - executeReadTool / executeWriteTool：挂点全部复用既有 store / bridge / schedule-mutations 服务
  */
 import { bridge } from '@/lib/bridge';
+import { uid } from '@/lib/utils';
+import { toChannelPlatform } from './publish/registry';
+import {
+  buildPublishPayload,
+  validatePublish,
+} from '@/components/online-ops/publish/publish-flow';
 import { todayStr, addDays } from '@/store/online-ops';
 import {
   useOnlineOpsStore,
@@ -41,6 +47,11 @@ import {
 import { generateOpsReview, type OpsReview } from './ops-analysis';
 import { planToScheduleItems } from './ops-planning';
 import type { ContentPlatform, ContentType, ScheduleItem, OpsPlan } from '@/types';
+import type {
+  ChannelAccount,
+  ChannelPlatform,
+  PublishRecord,
+} from '../../client/shared/contract';
 
 /* ------------------------------ 参数契约 ------------------------------ */
 
@@ -355,6 +366,35 @@ export const WRITE_TOOLS: ToolDef[] = [
       },
       focusScheduleId: { type: 'string', description: '要高亮定位的排期 ID' },
     },
+  },
+  {
+    name: 'configure_channel',
+    description:
+      '保存/更新渠道账号并自动验证凭证（公众号=appId/appSecret，api 直投）；验证失败返回配置指引（IP 白名单等）',
+    kind: 'write',
+    confirm: 'single',
+    params: {
+      platform: { type: 'string', description: '渠道', required: true, enum: [...PLATFORMS] },
+      name: { type: 'string', description: '账号显示名', required: true, min: 1, max: 40 },
+      credentials: {
+        type: 'object',
+        description: '凭证键值对（公众号：appId / appSecret；明文只在保存这一次传输，回执一律掩码）',
+        required: true,
+        properties: {
+          appId: { type: 'string', description: '公众号 AppID（wx 开头的开发者 ID）' },
+          appSecret: { type: 'string', description: '公众号 AppSecret（开发者密码）' },
+        },
+      },
+      accountId: { type: 'string', description: '更新已有账号时传入，缺省新建' },
+    },
+  },
+  {
+    name: 'publish_article',
+    description:
+      '把指定排期的文章发布到公众号草稿箱（幂等：已有发布记录则跳过；目标为草稿箱，真正群发由人工在公众号后台完成）',
+    kind: 'write',
+    confirm: 'single',
+    params: { itemId: { type: 'string', description: '排期 ID', required: true } },
   },
 ];
 
@@ -762,6 +802,55 @@ function findSchedule(id: unknown): ScheduleItem | undefined {
   return useOnlineOpsStore.getState().items.find((i) => i.id === id);
 }
 
+/* ------------------ 渠道写入工具（W9 · ADR-0020） ------------------ */
+
+/** 按 platform 取渠道 descriptor（label / defaultMode / credentialHelp） */
+async function describePlatform(platform: string) {
+  const descriptors = await bridge.channel.describeAll();
+  return descriptors.find((d) => d.platform === platform);
+}
+
+/** 凭证掩码回显：字段名可见，值一律打码（明文永不回传对话） */
+function maskCredential(value: unknown): string {
+  const s = typeof value === 'string' ? value : '';
+  if (!s) return '（空）';
+  return `${s.slice(0, 2)}${'•'.repeat(6)}`;
+}
+
+/**
+ * 账号闸门（与 PublishModal runAccountGate 同语义）：
+ * 找 platform 下 connected 的 api 账号；没有则对 unverified/expired 的 api 账号
+ * 自动重验一轮后回读；仍没有返回 null（由调用方拒绝并引导 configure_channel）。
+ */
+async function findUsableApiAccount(
+  platform: ChannelPlatform
+): Promise<{ account: ChannelAccount | null; retried: number }> {
+  const load = async () => {
+    const all = await bridge.channel.accountList();
+    return all.filter((a) => a.platform === platform);
+  };
+  let list = await load();
+  const connected = list.find((a) => a.mode === 'api' && a.status === 'connected');
+  if (connected) return { account: connected, retried: 0 };
+
+  const toVerify = list.filter(
+    (a) => a.mode === 'api' && (a.status === 'unverified' || a.status === 'expired')
+  );
+  for (const a of toVerify) {
+    try {
+      await bridge.channel.testLogin(a.id);
+    } catch {
+      /* 重验失败按无效处理，以回读状态为准 */
+    }
+  }
+  if (toVerify.length) list = await load();
+  return {
+    account:
+      list.find((a) => a.mode === 'api' && a.status === 'connected') ?? null,
+    retried: toVerify.length,
+  };
+}
+
 export async function executeWriteTool(
   name: string,
   args: Record<string, unknown>,
@@ -984,6 +1073,161 @@ export async function executeWriteTool(
         data: { navigated: true, view: args.view, focusScheduleId: args.focusScheduleId ?? null },
       };
     }
+    case 'configure_channel': {
+      const platform = args.platform as ChannelPlatform;
+      const name = args.name as string;
+      const credentials = args.credentials as Record<string, string>;
+      const accountId = args.accountId as string | undefined;
+      // 本地校验：至少一个非空凭证值（schema 已限键，防全空保存）
+      if (!Object.values(credentials).some((v) => typeof v === 'string' && v.trim())) {
+        return {
+          ok: false,
+          message: '凭证为空：请提供该渠道必填凭证（公众号=appId / appSecret）',
+          errorCode: 'INVALID_ARGS',
+        };
+      }
+      const desc = await describePlatform(platform);
+      const mode = desc?.defaultMode ?? 'api';
+      const save = await bridge.channel.accountSave({
+        ...(accountId ? { id: accountId } : {}),
+        platform,
+        name,
+        mode,
+        credentials,
+      });
+      // 自动验证：api 模式实调平台接口（wechat-oa → token 接口）
+      let verify: { ok: boolean; message: string } = { ok: false, message: '验证调用异常' };
+      try {
+        verify = await bridge.channel.testLogin(save.id);
+      } catch (e) {
+        verify = { ok: false, message: e instanceof Error ? e.message : String(e) };
+      }
+      const accounts = await bridge.channel.accountList();
+      const status =
+        accounts.find((a) => a.id === save.id)?.status ?? (verify.ok ? 'connected' : 'unverified');
+      if (verify.ok) {
+        return {
+          ok: true,
+          summary: `${desc?.label ?? platform}账号「${name}」已保存并验证通过（状态 connected）`,
+          data: { accountId: save.id, platform, status, verified: true },
+          entities: [{ type: 'channel_account', id: save.id }],
+        };
+      }
+      const hint = desc?.credentialHelp?.setupSteps?.length
+        ? `配置要点：${desc.credentialHelp.setupSteps.join('；')}`
+        : '请到「渠道配置 → 账号管理」核对凭证';
+      return {
+        ok: true,
+        summary: `${desc?.label ?? platform}账号「${name}」已保存，但凭证验证未通过：${verify.message}。${hint}`,
+        data: { accountId: save.id, platform, status, verified: false, verifyMessage: verify.message },
+        entities: [{ type: 'channel_account', id: save.id }],
+      };
+    }
+    case 'publish_article': {
+      const itemId = args.itemId as string;
+      const item = findSchedule(itemId);
+      if (!item) {
+        return { ok: false, message: `排期不存在：${itemId}`, errorCode: 'ENTITY_NOT_FOUND' };
+      }
+      // 幂等防重：已有成功发布记录（Published/DraftSaved）则跳过，不重复登记与直投
+      let records: PublishRecord[] = [];
+      try {
+        records = await bridge.channel.publishRecordList(itemId);
+      } catch {
+        records = [];
+      }
+      const done = records.find((r) => r.status === 'Published' || r.status === 'DraftSaved');
+      if (done) {
+        return {
+          ok: true,
+          summary: `《${item.title}》已有发布记录（${done.status}），跳过重复发布`,
+          data: { skipped: true, recordId: done.id, status: done.status },
+          entities: [{ type: 'schedule', id: itemId }],
+        };
+      }
+      // 渠道与内容形态校验（复用渲染层渠道操作文件，零平台硬编码）
+      const platform = toChannelPlatform(item.platform);
+      if (!platform) {
+        return {
+          ok: false,
+          message: `排期平台 ${item.platform} 未接入渠道投放`,
+          errorCode: 'INVALID_STATE',
+        };
+      }
+      const desc = await describePlatform(platform);
+      if (!desc?.capabilities.contentKinds.includes('article')) {
+        return {
+          ok: false,
+          message: `${desc?.label ?? platform}不支持文章形态，请先在排期中改选支持图文的渠道`,
+          errorCode: 'INVALID_STATE',
+        };
+      }
+      const v = validatePublish(item, platform);
+      if (!v.ok) {
+        return { ok: false, message: v.message, errorCode: 'VALIDATION_FAILED' };
+      }
+      // 账号闸门：connected api 账号（unverified/expired 自动重验一轮）
+      const gate = await findUsableApiAccount(platform);
+      if (!gate.account) {
+        return {
+          ok: false,
+          message: `${desc.label}暂无已验证的 API 直投账号：请先用 configure_channel 保存凭证（${desc.credentialHelp?.url ?? '渠道配置页'}）`,
+          errorCode: 'NO_ACCOUNT',
+        };
+      }
+      // 登记 → 直投 → 推进（与 PublishModal 直投链路同语义）
+      const recordId = uid('pub');
+      await bridge.channel.publishRecordStart({
+        id: recordId,
+        scheduleItemId: item.id,
+        platform,
+        channelAccountId: gate.account.id,
+        mode: gate.account.mode,
+      });
+      let result;
+      try {
+        result = await bridge.channel.publish(
+          gate.account.id,
+          buildPublishPayload(item, platform)
+        );
+      } catch (e) {
+        result = { ok: false, message: e instanceof Error ? e.message : String(e) };
+      }
+      if (result.ok) {
+        await bridge.channel.publishRecordAdvance(recordId, {
+          status: 'Published',
+          publishedAt: new Date().toISOString(),
+          ...(result.url ? { publishedUrl: result.url } : {}),
+        });
+        useOnlineOpsStore.getState().updateItem(itemId, {
+          status: 'Published',
+          publishedAt: new Date().toISOString(),
+          channelAccountId: gate.account.id,
+        });
+        return {
+          ok: true,
+          summary: `《${item.title}》已发布到${desc.label}草稿箱${
+            result.draftMediaId ? `（草稿 media_id ${result.draftMediaId}）` : ''
+          }。真正群发请到公众号后台人工完成`,
+          data: {
+            recordId,
+            accountId: gate.account.id,
+            draftMediaId: result.draftMediaId ?? null,
+            url: result.url ?? null,
+          },
+          entities: [{ type: 'schedule', id: itemId }],
+        };
+      }
+      await bridge.channel
+        .publishRecordAdvance(recordId, { status: 'Failed', failReason: result.message })
+        .catch(() => {});
+      return {
+        ok: false,
+        message: `发布失败：${result.message}`,
+        data: { recordId, failReason: result.message },
+        entities: [{ type: 'schedule', id: itemId }],
+      };
+    }
     default:
       return { ok: false, message: `未知写入工具：${name}`, errorCode: 'UNKNOWN_TOOL' };
   }
@@ -1020,9 +1264,22 @@ export function checkEntityFreshness(
     if (!item) return { fresh: false, reason: '排期已被删除' };
     return { fresh: true, currentVersion: scheduleFingerprint(item) };
   }
+  if (toolName === 'publish_article') {
+    const item = findSchedule(args.itemId);
+    if (!item) return { fresh: false, reason: '排期已被删除' };
+    return { fresh: true, currentVersion: scheduleFingerprint(item) };
+  }
   // 无单一实体绑定的工具（批量/生成类）不做版本复核
   return { fresh: true };
 }
+
+const PLATFORM_LABELS: Record<string, string> = {
+  TikTok: '抖音',
+  WeChatChannels: '视频号',
+  OfficialAccount: '公众号',
+  RedNote: '小红书',
+  Kuaishou: '快手',
+};
 
 /** 确认卡预览摘要（影响范围 + 预览文案，FR-A6.3 / FR-A7.2） */
 export function buildConfirmationPreview(
@@ -1127,6 +1384,30 @@ export function buildConfirmationPreview(
       return {
         impact: `补录《${item?.title ?? args.itemId}》效果数据`,
         preview: parts || '无指标',
+        danger: false,
+        entityId: item ? item.id : (args.itemId as string),
+        version: item ? scheduleFingerprint(item) : undefined,
+      };
+    }
+    case 'configure_channel': {
+      const creds = (args.credentials ?? {}) as Record<string, unknown>;
+      const credLines = Object.entries(creds)
+        .map(([k, v]) => `· ${k}: ${maskCredential(v)}`)
+        .join('\n');
+      return {
+        impact: `保存${PLATFORM_LABELS[String(args.platform)] ?? String(args.platform)}账号「${String(args.name ?? '')}」并自动验证凭证${
+          args.accountId ? '（更新既有账号）' : '（新建）'
+        }`,
+        preview: credLines || '（无凭证）',
+        danger: false,
+        ...(args.accountId ? { entityId: String(args.accountId) } : {}),
+      };
+    }
+    case 'publish_article': {
+      const item = findSchedule(args.itemId);
+      return {
+        impact: `将《${item?.title ?? args.itemId}》发布到公众号草稿箱（幂等：已有发布记录则跳过；群发由人工在公众号后台完成）`,
+        preview: item ? `${item.date} ${item.title}` : String(args.itemId),
         danger: false,
         entityId: item ? item.id : (args.itemId as string),
         version: item ? scheduleFingerprint(item) : undefined,
