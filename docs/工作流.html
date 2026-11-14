@@ -541,8 +541,8 @@ type BrowserCtlResult&lt;T&gt; =
       <table><tbody>
         <tr><td class="k">格式</td><td>文档一律 HTML 单文件自包含（内联 CSS、无外部依赖、无构建步骤）；<b>禁止新建 .md 文档</b>，历史版本由 git 追溯</td></tr>
         <tr><td class="k">统一入口</td><td><code>docs/工作流.html</code>（固定名，不编序号：入口 + 规范 + 运行态四合一）；其他文档页脚回链指向它</td></tr>
-        <tr><td class="k">需求</td><td><code>docs/需求/&lt;一位序号&gt;-&lt;短名&gt;.html</code>：<code>1-规划</code> / <code>2-清单</code> / <code>3-PRD</code> / <code>4-主题设计</code>（序号连续，短名 ≤6 字）；<b>版本号不进文件名</b>，写在文档头部，升版覆盖、git 历史追溯</td></tr></tr>
-        <tr><td class="k">设计 / 测试</td><td>设计文档入需求目录续序号（<code>4-主题设计.html</code>）；测试 <code>docs/测试/&lt;主题&gt;.html</code>（平铺，版本写在文档内部）；ADR 编号记入对应设计文档架构决策节</td></tr></tr>
+        <tr><td class="k">需求</td><td><code>docs/需求/&lt;一位序号&gt;-&lt;短名&gt;.html</code>：<code>1-规划</code> / <code>2-清单</code> / <code>3-PRD</code> / <code>4-主题设计</code>（序号连续，短名 ≤6 字）；<b>版本号不进文件名</b>，写在文档头部，升版覆盖、git 历史追溯</td></tr>
+        <tr><td class="k">设计 / 测试</td><td>设计文档入需求目录续序号（<code>4-主题设计.html</code>）；测试 <code>docs/测试/&lt;主题&gt;.html</code>（平铺，版本写在文档内部）；ADR 编号记入对应设计文档架构决策节</td></tr>
         <tr><td class="k">工作流</td><td><code>docs/工作流.html</code>（固定名：流程规范 + 运行态日志合一，全库唯一工作流文件，不随版本改名）</td></tr>
       </tbody></table>
     </div>
