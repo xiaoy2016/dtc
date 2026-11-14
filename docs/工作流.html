@@ -590,9 +590,20 @@ type BrowserCtlResult&lt;T&gt; =
         <tr><td class="k">hold 挂起</td><td>T-E8-006 golden set 校准——等真机产出数据（≥100 条人工标注样本后评审固化权重，PRD 决议 #6）；用户拍板：暂缓。FR-E9 L5 相似度阈值校准并入同批样本。W8（NFR）用户拍板往后放</td></tr>
         <tr><td class="k">doing 中断</td><td>无</td></tr>
         <tr><td class="k">下一步动作</td><td><b>真机验证 W9 核心发布链路</b>：应用启动 → Agent 对话「配置公众号账号（AppID/AppSecret）→ 发布某排期文章」走确认卡全链，确认草稿箱落稿与排期状态同步（需真实公众号凭证 + IP 白名单）。之后按优先级推进 W3 剩余（A7.1/7.2/7.4）/ W4 / W8（用户拍板 W8 往后放）</td></tr>
-        <tr><td class="k">复现环境</td><td>分支 <code>main</code> · <code>npm run dev</code>（vite:5199）· typecheck 零错误 · 397 用例全绿（vitest --config client/build/vitest.config.ts）</td></tr>
+        <tr><td class="k">复现环境</td><td>分支 <code>main</code> · <code>npm run dev</code>（vite:5199）· typecheck 双跑零错误（frontend + electron）· 409 用例全绿（vitest --config client/build/vitest.config.ts）</td></tr>
         <tr><td class="k">收工时间</td><td>2026-11-14</td></tr>
       </tbody></table>
+    </div>
+    <div class="v4-head"><span class="n">L-1A</span><h2>Agent 代码实现架构速查（常驻 · 每次执行任务先读）</h2><span class="f">architecture map</span></div>
+    <div class="v4-body">
+      <table><tbody>
+        <tr><td class="k">编排层<br>ops-agent.ts</td><td><code>frontend/services/ops-agent.ts</code> 渲染层对话编排。<b>工具清单由 ALL_TOOLS（READ_TOOLS+WRITE_TOOLS）自动生成进 system prompt</b>——改工具注册表即改提示词，ops-agent.ts 本体无需动。写工具 turn 流（FR-A6 既有机制，所有写工具统一走）：<b>模型 toolCalls → validateToolCall 严格 schema 校验（未知字段/未知工具一律拒绝）→ 确认卡（confirm: none/single/double）→ 用户确认 → checkEntityFreshness 版本复核 → executeWriteTool（operationId 幂等 + addAudit 审计）→ 回执摘要注入对话</b></td></tr>
+        <tr><td class="k">工具注册表<br>ops-agent-tools.ts</td><td><code>frontend/services/ops-agent-tools.ts</code>：<b>READ_TOOLS 13 只读 + WRITE_TOOLS 12 写入</b>（排期增删改 / 运营计划 / 生成内容 / 工单 / 补录指标 / navigate / configure_channel / publish_article）。支撑函数：buildConfirmationPreview（确认卡）/ checkEntityFreshness + scheduleFingerprint（版本复核）/ findUsableApiAccount（账号闸门）/ maskCredential（凭证打码）。<b>新增写工具四件套缺一不可</b>：① ToolDef（enum/min/max 全声明）② executeWriteTool case ③ buildConfirmationPreview case ④ 绑定实体时 checkEntityFreshness case ＋ 同步改「工具注册表」用例的 WRITE_TOOLS 数量断言（test/ops/ops-agent-tools.test.ts，现 32 用例）</td></tr>
+        <tr><td class="k">发布链路<br>ADR-0020 两层工厂</td><td>渲染层 <code>frontend/services/publish/channels/&lt;platform&gt;.ts</code>（buildPayload / validateForPublish，publish-flow 纯函数 directPublish 承载「登记→直投→推进」）→ bridge.channel → 主进程 <code>client/services/publish/core/registry.ts</code> 工厂 getAdapter 分发 5 adapter（wechat-oa L1 直投草稿箱 / wechat-channels / tiktok / kuaishou / rednote）；账号 <code>account-store.ts</code> safeStorage 加密（明文只在保存入参出现一次，回显一律 credentialPreview 掩码）；发布事实真值=publish_records（publishRecordStart/Advance）</td></tr>
+        <tr><td class="k">渠道扩展约定</td><td>新渠道 = ① 主进程 adapter 文件 + registry 注册一行（既有约定）② 渲染层 channels 操作文件补 buildPayload/validate ③ Agent 工具仅扩 PLATFORMS 枚举与 PLATFORM_LABELS 映射——<b>工具执行链零改动</b>（经工厂分发）。合规红线：Agent 发布目标=草稿箱，绝不代点群发</td></tr>
+        <tr><td class="k">数据面</td><td>排期/计划/工单/指标 = useOnlineOpsStore（zustand）+ bridge 同步；Agent 读工具直接查 store，写工具改 store 后靠既有持久化链落库；会话/审计/发布记录走 bridge（主进程 SQLite）</td></tr>
+      </tbody></table>
+      <p style="font-size:13px;color:var(--soft);">本区块为<b>常驻参考</b>（不随任务关闭），Agent 域改动后同步更新；细化设计见 <a href="需求/10-核心发布链路.html">10-核心发布链路</a>（ADR-0020）。</p>
     </div>
     <div class="v4-head"><span class="n">L-2</span><h2>FLOW 状态</h2><span class="f">one flow at a time</span></div>
     <div class="v4-body">
