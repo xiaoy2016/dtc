@@ -43,7 +43,7 @@ frontend/
 docs/
   工作流.html      全库唯一入口 + 唯一工作流（ENTRY 启动 / SPEC A~G 规范 / 运行态日志）
   需求/         阶段产物：00 背景与版本规划 / 01 工作清单 / 02 PRD / 03 运营Agent设计
-  测试/         现行测试口径（获客执行台测试规划 3.0）
+  测试/         现行测试口径（获客执行台测试规划）
 test/
   b2b/              B2B 获客 vitest 测试（npm test）
   ops/              运营模块 vitest 测试（npm test）
