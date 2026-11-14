@@ -137,7 +137,7 @@
 <ul>
 <li>✅ T-F4-001 设计出稿：现状盘点（站级持久化已有、页级阶段全内存）+ 检查点数据模型/断点续跑核对/错误分类重试/恢复决策四项设计 + ADR-0011~0014 + T-F4-002..006 拆解（2026-11-14）</li>
 <li>✅ T-F4-002 检查点数据模型与写入埋点（ADR-0011）：b2b_cruise_checkpoints 表 + 引擎五处阶段边界埋点 + 会话骨架两列（2026-11-14，提交 4cfa5ca；typecheck 零错误、全量 340 用例全绿）</li>
-<li>☐ T-F4-003 断点续跑与数据核对（ADR-0012）：interrupted 语义 + 跨重启恢复页级状态 + intent×fact 核对算法（验收：每阶段模拟崩溃恢复后无重复无丢失，FR-F4.2）</li>
+<li>✅ T-F4-003 断点续跑与数据核对（ADR-0012）：interrupted 语义（running 残留不再标 stopped，含 CHECK 扩展的存量库表重建迁移）+ restoreFromDisk 跨重启恢复页级状态 + intent×fact 核对算法（2026-11-14，提交 1ab6f20；崩溃窗口 B/C/D 三例模拟恢复全过：digest 无重复、线索幂等、重读无丢失）</li>
 <li>☐ T-F4-004 错误分类器与重试退避（ADR-0013）：retry-policy.ts 三档分类 + 指数退避 + attempts 落检查点（验收：重试可查、fatal 不循环，FR-F4.3）</li>
 <li>☐ T-F4-005 恢复决策 IPC 与前端决策卡（ADR-0014）：RecoveryList/Recover(mode) + 三选项决策卡 + 红线暂停（验收：恢复不绕过登录/验证码/风控，FR-F4.4）</li>
 <li>☐ T-F4-006 FR-F4 收口：崩溃矩阵集成测试 + typecheck + 全量回归 + 清单勾选回填</li>

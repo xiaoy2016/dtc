@@ -584,10 +584,10 @@ type BrowserCtlResult&lt;T&gt; =
     <div class="v4-head"><span class="n">L-1</span><h2>当前断点（每次收工必写）</h2><span class="f">resume here</span></div>
     <div class="v4-body">
       <table><tbody>
-        <tr><td class="k">最近 closed</td><td>T-F4-002 页级检查点数据模型与写入埋点（ADR-0011）——b2b_cruise_checkpoints 表 + 五处阶段边界埋点 + 会话骨架两列；340 用例全绿（4cfa5ca）</td></tr>
+        <tr><td class="k">最近 closed</td><td>T-F4-003 断点续跑与数据核对（ADR-0012）——interrupted 语义 + restoreFromDisk + intent×fact 核对；崩溃窗口 B/C/D 模拟恢复全过，344 用例全绿（1ab6f20）</td></tr>
         <tr><td class="k">hold 挂起</td><td>T-E8-006 golden set 校准——等真机产出数据（≥100 条人工标注样本后评审固化权重，PRD 决议 #6）；用户拍板：暂缓。FR-E9 L5 相似度阈值校准并入同批样本</td></tr>
         <tr><td class="k">doing 中断</td><td>无</td></tr>
-        <tr><td class="k">下一步动作</td><td><b>T-F4-003 断点续跑与数据核对（ADR-0012）</b>：interrupted 语义（启动防御 running→interrupted 保留恢复对象）+ 跨重启恢复页级状态（pendingDetails/关键词预算/triedUrls 从检查点+browse_logs 重建）+ intent×fact 核对算法（digest 按 url_hash、线索 upsert 幂等）。验收：每阶段模拟崩溃恢复后无重复无丢失。后续 T-F4-004~006</td></tr>
+        <tr><td class="k">下一步动作</td><td><b>T-F4-004 错误分类器与重试退避（ADR-0013）</b>：新建 retry-policy.ts（classifyCruiseError → retryable/fatal/skip 三档）+ 引擎失败点接入 + 指数退避 1/2/4s 最大 3 次 + attempts 落检查点（验收：重试次数和结果可查、fatal 不循环）。后续 T-F4-005（恢复决策 IPC+决策卡）→ T-F4-006（收口）</td></tr>
         <tr><td class="k">复现环境</td><td>分支 <code>main</code> · <code>npm run dev</code>（vite:5199）· typecheck 零错误 · 336 用例全绿（test/security/ 57 用例）</td></tr>
         <tr><td class="k">收工时间</td><td>2026-11-14</td></tr>
       </tbody></table>
@@ -603,6 +603,7 @@ type BrowserCtlResult&lt;T&gt; =
     <div class="v4-body">
       <div class="note"><b>任务拆到原子粒度：一次提交可完成、一次门槛可验证、可独立回滚。</b>close 时回填六环链接（需求 FR / 设计 / 提交 / 用例），交付凭证以此表为准。追加式：写错不删行，追加更正行（LOG-NNN）。</div>
       <table><tbody>
+        <tr><td class="k">T-F4-003</td><td><span class="pass">CLOSED</span> 开发　断点续跑与数据核对（ADR-0012）：status 枚举加 interrupted（存量库 CHECK 迁移走表重建）+ 启动防御 running→interrupted 保留恢复对象 + restoreFromDisk（队列/游标/stats/runSeq+1/预算重起算）+ reconcile intent×fact 核对（「写库成功检查点未写」窗口 fact 补齐跳过重读、无 digest 重读进回环、入库未 done 推重入库段 runLoop 开头幂等消化、关键词预算/定位与详情队列从检查点重建）　·　需求：FR-F4.2　·　设计：<a href="需求/8-巡航恢复.html">8-巡航恢复</a>　·　用例：test/b2b/cruise-recovery.test.ts（4 用例：interrupted 语义/崩溃窗口 B·C·D——digest 无重复、两轮恢复 upsert 幂等、重读无丢失无回环）　·　提交：1ab6f20　·　2026-11-14</td></tr>
         <tr><td class="k">T-F4-002</td><td><span class="pass">CLOSED</span> 开发　页级检查点数据模型与写入埋点（ADR-0011）：b2b_cruise_checkpoints 表（五类 stage 枚举 + session/stage/url_hash 唯一键 UPSERT）+ 会话骨架补 stage_cursor/run_seq 两列（存量 ALTER 兜底）+ 引擎五处阶段边界埋点（keyword-search 含死词 failed、result-page 详情队列 payload、detail-page incomplete→done/failed、digest-saved 先于入库 done、leads-ingested noise 跳过语义）+ last_error 经 redactLog　·　需求：FR-F4.1　·　设计：<a href="需求/8-巡航恢复.html">8-巡航恢复</a>　·　用例：test/b2b/cruise-checkpoint.test.ts（4 用例：快乐路径五节点/搜索链路/死词 failed/UPSERT 覆盖）　·　提交：4cfa5ca　·　2026-11-14</td></tr>
         <tr><td class="k">T-F4-001</td><td><span class="pass">CLOSED</span> 设计　FR-F4 巡航断点恢复设计出稿（现状盘点：站级持久化已有、页级阶段全内存、异常退出标 stopped 消灭恢复对象 / ADR-0011 双层检查点结构 b2b_cruise_checkpoints / ADR-0012 intent×fact 交集恢复核对 / ADR-0013 统一错误分类器 retryable-fatal-skip + 指数退避 / ADR-0014 恢复显式决策卡三选项+红线暂停 / T-F4-002~006 拆解）　·　需求：W6（FR-F4.1~F4.4）　·　产出：<a href="需求/8-巡航恢复.html">8-巡航恢复</a>　·　提交：c053e13　·　2026-11-14</td></tr>
         <tr><td class="k">T-E10-005</td><td><span class="pass">CLOSED</span> 测试　写操作隔离回归 + 注入样本集成（FR-E10.1 验收）：prompt-injection.test.ts 五类样本 × 断言面——①直接指令：黑名单打标+伪造 status/action 被白名单丢弃；②隐藏文本：HTML 注释残留只作数据进包裹层；③编码文本：base64 原样传递（代码侧无解码），模型解码照办 toolCalls 仍丢弃；④摘要转述：转述指令只落展示字段、单次 LLM 调用无二次执行链；⑤结构逃逸：越界枚举归 noise/数值钳制/未知字段计数。写口清单断言：ai-summarizer/cruise/lead-quality 源码不持有 ipcMain 与直接写库入口（leadInsert/leadRemove/leadDelete），cruise AI 输出只经 buildCompanyRows→去重网关既有管线　·　需求：W5（FR-E10.1/E10.2）　·　设计：<a href="需求/7-注入防护.html">7-注入防护</a>（§六）　·　提交：de010b4　·　验证：12 用例 / 336 用例全绿 / typecheck 零错误　·　2026-11-14</td></tr>
