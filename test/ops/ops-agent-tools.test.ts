@@ -9,7 +9,7 @@
  * 两类断言当前无载体（保留的只读工具无必填与枚举参数），随 T-AC-007 一并恢复。
  */
 import './helpers/env';
-import { describe, it, expect, beforeEach, vi, afterEach } from 'vitest';
+import { describe, it, expect, vi, afterEach } from 'vitest';
 import {
   validateToolCall,
   executeReadTool,
@@ -21,11 +21,7 @@ import {
   WRITE_TOOLS,
 } from '@/services/ops-agent-tools';
 import { bridge } from '@/lib/bridge';
-import { useOnlineOpsStore, todayStr } from '@/store/online-ops';
-
-beforeEach(() => {
-  useOnlineOpsStore.setState({ items: [], plans: [], opsPlan: null, businessProfile: '测试业务' });
-});
+import { todayStr } from '@/lib/utils';
 
 describe('validateToolCall（FR-A6.1 schema 校验）', () => {
   it('拒绝未知工具（含已下线的运营写工具）', () => {

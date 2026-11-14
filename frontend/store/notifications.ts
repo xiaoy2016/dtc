@@ -10,7 +10,21 @@ import { uid } from '@/lib/utils';
 import { bridge } from '@/lib/bridge';
 import { persistedStorage } from '@/store/settings';
 import type { TicketRecord } from '@/store/tickets';
-import { selectTodayTickets, selectOverdueTickets } from '@/store/ops-tickets';
+import { isTicketTerminal } from '../../client/shared/ticket-flow';
+
+/** 今日到期且未完成的工单（v0.4 T-DL-002：自 ops-tickets 选择器内联，工单 store 已下线） */
+function selectTodayTickets(items: TicketRecord[], today: string): TicketRecord[] {
+  return items
+    .filter((t) => t.dueDate === today && !isTicketTerminal(t.status))
+    .sort((a, b) => (a.executionTime ?? '').localeCompare(b.executionTime ?? ''));
+}
+
+/** 已逾期且未完成的工单 */
+function selectOverdueTickets(items: TicketRecord[], today: string): TicketRecord[] {
+  return items
+    .filter((t) => !!t.dueDate && t.dueDate < today && !isTicketTerminal(t.status))
+    .sort((a, b) => (a.dueDate ?? '').localeCompare(b.dueDate ?? ''));
+}
 
 export type NotificationKind = 'ticket-due' | 'ticket-overdue' | 'workflow';
 
@@ -79,7 +93,6 @@ export const useNotificationsStore = create<NotificationsState>()(
   clear: () => set({ items: [] }),
 
   syncFromTickets: (tickets, today) => {
-    // 复用 ops-tickets 的选择器，避免此处再写一份今日 / 逾期判定
     const due = selectTodayTickets(tickets, today);
     const overdue = selectOverdueTickets(tickets, today);
 

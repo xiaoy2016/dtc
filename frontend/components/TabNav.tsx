@@ -5,8 +5,6 @@ import {
   TrendingUp,
   Ticket,
   Radar,
-  Rocket,
-  Plug,
   Settings,
   Building2,
   BotMessageSquare,
@@ -24,9 +22,7 @@ interface TabNavProps {
 }
 
 const NAV_ITEMS: NavItem[] = [
-  { id: 'channel-config', label: '渠道配置', icon: Plug },
-  { id: 'marketing', label: '线上运营', icon: TrendingUp },
-  { id: 'publish', label: '投放中心', icon: Rocket },
+  { id: 'marketing', label: 'AI 助手', icon: TrendingUp },
   { id: 'acquisition', label: 'B端获客', icon: Radar },
   { id: 'mining', label: '获客执行台', icon: BotMessageSquare },
   { id: 'leads', label: '线索管理', icon: UserPlus },

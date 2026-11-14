@@ -12,8 +12,7 @@
  * 停止语义（FR-A6.6）四态：尚未提交 / 执行中 / 已提交待回执 / 已完成。
  */
 import { chat, abortChat } from './llm';
-import { extractJson } from '@/lib/utils';
-import { uid } from '@/lib/utils';
+import { extractJson, uid, todayStr } from '@/lib/utils';
 import { useOpsAgentStore, type AgentCard, type AgentMessage } from '@/store/ops-agent';
 import {
   ALL_TOOLS,
@@ -24,7 +23,6 @@ import {
   buildConfirmationPreview,
   type WriteToolOutcome,
 } from './ops-agent-tools';
-import { todayStr } from '@/store/online-ops';
 import { useSettingsStore } from '@/store/settings';
 
 const MAX_ROUNDS = 5;

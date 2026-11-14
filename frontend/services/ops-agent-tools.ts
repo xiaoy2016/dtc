@@ -14,11 +14,7 @@
  * - executeReadTool / executeWriteTool：只读执行挂点 / 写入执行挂点
  */
 import { bridge } from '@/lib/bridge';
-import {
-  useOnlineOpsStore,
-  todayStr,
-  addDays,
-} from '@/store/online-ops';
+import { todayStr, addDays } from '@/lib/utils';
 import { useSettingsStore } from '@/store/settings';
 import type { OpsPlan } from '@/types';
 import type { OpsReview } from './ops-analysis';
@@ -342,12 +338,13 @@ export async function executeReadTool(
     }
     case 'get_business_context': {
       const s = useSettingsStore.getState().settings;
-      const ops = useOnlineOpsStore.getState();
+      // v0.4 T-DL-002：运营条件（businessProfile）随排期域 store 下线，改为直读 JSON store 存量值
+      const businessProfile = await bridge.store.get<string>('dtc-dms:businessProfile');
       return {
         ok: true,
         data: {
           industry: s.industry || '未设置',
-          businessProfile: ops.businessProfile || '未填写',
+          businessProfile: businessProfile || '未填写',
           aiConfigured: Boolean(s.apiKeyConfigured),
           provider: s.provider,
           model: s.model,
