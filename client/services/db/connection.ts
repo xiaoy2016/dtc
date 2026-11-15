@@ -185,6 +185,77 @@ registerMigration({
   },
 });
 
+// v7（BUG-002 真机缺陷修复）：存量老库补齐 W4/FR-E8/E9 线索域 schema。
+// 根因：leads 的 quality/merged_into/identity 三列与 lead_dupes/merge_log 两表只存在于 v1 基线
+// 建表 SQL（及其存量补列防御块）——v1 仅对 user_version<1 的库执行，存量老库的 user_version
+// 已推进到 1+ 后永远不会重跑基线，而 v2~v6 均未覆盖这些对象，真机旧库（user_version=6）启动即
+// lead:list 报 no such column: quality、lead:dupeList 报 no such table: lead_dupes
+// （测试全绿因测试库一律走 v1 基线新建，未覆盖存量升级形态）。
+// 精确列定义与默认值照抄 v1 基线（quality 列默认 '{"label":"pending","history":[],"reviewHistory":[]}'，
+// 与 db/leads.ts QUALITY_DEFAULT 同源）；防御范围覆盖 leadList/leadGet SELECT 全部引用列
+// （SQLite 名字解析先 SELECT 列表后 WHERE，真机首报 quality 不代表 merged_into/identity 健在）
+// 与 lead-dupes 服务/lead:dupeResolve 合并链路共同依赖的两表（merge_log 照抄当前基线定义）。
+// 列/表探测幂等：v1 新库（基线已直建全部对象）与已修复库到此为 no-op，不重复加列建表；
+// 表存在性防御沿用 v6 约定——迁移框架人工构造的旧库用例可能缺 leads 表，跳过列补齐不报错。
+// pre-migrate 备份（runMigrations 框架）先行，旧数据可回溯。
+registerMigration({
+  version: 7,
+  name: 'legacy-w4-lead-schema',
+  up: (d) => {
+    const hasTable = (name: string) =>
+      d.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(name) !== undefined;
+
+    if (hasTable('leads')) {
+      const leadCols = (d.prepare('PRAGMA table_info(leads)').all() as Array<{ name: string }>).map(
+        (c) => c.name
+      );
+      if (!leadCols.includes('quality')) {
+        d.exec(
+          `ALTER TABLE leads ADD COLUMN quality TEXT NOT NULL DEFAULT '{"label":"pending","history":[],"reviewHistory":[]}'`
+        );
+      }
+      if (!leadCols.includes('merged_into')) {
+        d.exec('ALTER TABLE leads ADD COLUMN merged_into TEXT');
+      }
+      if (!leadCols.includes('identity')) {
+        d.exec(`ALTER TABLE leads ADD COLUMN identity TEXT NOT NULL DEFAULT '{}'`);
+      }
+      d.exec('CREATE INDEX IF NOT EXISTS idx_leads_merged ON leads(merged_into)');
+    }
+
+    // lead_dupes / merge_log：照抄 v1 基线定义（含 CHECK 与查询索引），IF NOT EXISTS 幂等
+    d.exec(`
+      CREATE TABLE IF NOT EXISTS lead_dupes (
+        id              TEXT PRIMARY KEY,
+        candidate       TEXT NOT NULL,
+        matched_lead_id TEXT NOT NULL,
+        match           TEXT NOT NULL,
+        status          TEXT NOT NULL CHECK (status IN ('pending','merged','dismissed')) DEFAULT 'pending',
+        created_at      TEXT NOT NULL,
+        resolved_at     TEXT
+      );
+      CREATE INDEX IF NOT EXISTS idx_lead_dupes_status ON lead_dupes(status);
+      CREATE INDEX IF NOT EXISTS idx_lead_dupes_target ON lead_dupes(matched_lead_id);
+
+      CREATE TABLE IF NOT EXISTS merge_log (
+        id            TEXT PRIMARY KEY,
+        master_id     TEXT NOT NULL,
+        slave_id      TEXT NOT NULL,
+        dupe_id       TEXT,
+        field_sources TEXT NOT NULL DEFAULT '{}',
+        relation_moves TEXT NOT NULL DEFAULT '[]',
+        slave_quality_label TEXT,
+        op            TEXT NOT NULL CHECK (op IN ('merge','undo')),
+        by            TEXT NOT NULL DEFAULT 'user',
+        at            TEXT NOT NULL,
+        note          TEXT
+      );
+      CREATE INDEX IF NOT EXISTS idx_merge_log_master ON merge_log(master_id);
+      CREATE INDEX IF NOT EXISTS idx_merge_log_slave  ON merge_log(slave_id);
+    `);
+  },
+});
+
 // ---------- 单例数据库 ----------
 
 let db: any = null;
