@@ -317,7 +317,49 @@ footer{border-top:2px solid var(--ink);margin-top:34px;padding-top:12px;font-siz
 <li><b>门槛</b>：npx tsc 双跑（frontend + electron）0 错误；npm test 全绿报新基线；采集铁律不破（只加截图层过滤，节奏/cursor/判定链零改动）</li>
 </ul>
 
-<footer><span>智客 DTC · 11-获客采集重设计.html</span><span>v1.4 · 2026-11-15 · 工作流 LOG-005 决议落地</span></footer>
+<h2>十一、T-AC-006 线索质检闸门实现设计（原 T-W4-001 线索质量标签 + T-E9-001~004 标准化/去重合并 · 2026-11-15）</h2>
+
+<p style="font-size:13px;color:var(--soft)"><b>域定义</b>：线索质检 = 渲染层判定 qualified 的评论证据入库为线索前的<b>唯一闸门</b>——标准化、去重、质量标签、幂等四件事在闸门一次做完，评论证据不经闸门不成线索（「质检是入库闸门」）。<b>事实校正（基于入库链路盘点）</b>：渲染层 qualified 证据的落库实体是<b>评论线索表 comment_leads</b>（commentLead.upsert + commentEvidence.attach 双通道），闸门即挂在这条路径上并收敛为单通道；线索管理表 leads 另有 FR-E9 入库网关（db/lead-gate.ts，T-E9-005 已落地）与 FR-E8 质量复核体系（quality JSON 列，词汇 pending/verified/excluded/duplicate/invalid-contact）——为避免双标签体系冲突，闸门质量标签（pending_review/verified/invalid/duplicate 四值）落 comment_leads 新增 quality 列，转线索时经既有 commentLeadImportAtomic→leadDedupGate 链路自然映射进 leads 侧复核词汇（闸门侧只做标记与查询透出，不改 FR-E8 行为）。B2B 双入库入口的网关逻辑 T-E9-002~006 已交付，本任务不再重复建设。</p>
+
+<h3>11.1 标准化（昵称/评论键纯函数 · shared/lead-normalize.ts）</h3>
+<table>
+<tr><th style="width:230px">要素</th><th>口径</th></tr>
+<tr><td class="k">normalizeNickname</td><td>纯函数：去首尾空格 → 控制字符（Cc）与零宽字符（\u200B-\u200D/\uFEFF/\u2060/\u00AD）清理 → 全半角统一（foldWidth 全角→半角，含全角空格）→ 内部空白折叠为单空格；<b>不覆盖原始名</b>——raw 昵称保留 author_name_raw 新列，标准化值进 author_name（display 用标准化值）</td></tr>
+<tr><td class="k">normalizeCommentKey</td><td>纯函数（证据幂等键「评论标识」部分）：零宽/控制字符清理 + 全半角统一 + case fold + 空白折叠——同一评论重识别（OCR 噪音在容差内）归一同键</td></tr>
+<tr><td class="k">去重键</td><td>platform + 联系人标识：<b>author_user_id 优先</b>（<code>&lt;platform&gt;::uid:&lt;userId&gt;</code>），缺则标准化昵称（复用既有 author_key = <code>&lt;platform&gt;::normalizeAuthorName(标准化昵称)</code>）。物化为 comment_leads 新增 dedup_key 列（存量回填=author_key，语义无缝），唯一索引由 idx_comment_leads_author(author_key) 重建为 idx_comment_leads_dedup(dedup_key)——同标准化昵称不同 userId 因此可共存为两行（后行打 duplicate）</td></tr>
+</table>
+
+<h3>11.2 去重与质量标签（闸门核心 · db/comment-lead-gate.ts）</h3>
+<table>
+<tr><th style="width:250px">场景（按序判定）</th><th>口径</th></tr>
+<tr><td class="k">幂等跳过（最优先）</td><td>同证据（同内容键 normalizeContentKey(contentRef) + 同评论标识 normalizeCommentKey(commentText)）重复提交 → <b>静默跳过</b>：不新建、不追加证据、不递增计数、不动 last_seen，仅 idempotentSkips++（判据：comment_evidence(lead_id, dedupe_key) 已存在）</td></tr>
+<tr><td class="k">userId 命中</td><td>author_user_id 精确命中 → <b>同一线索正常追加</b>（comment_count+1、last_seen_at 更新、score 取 max、字段非空覆盖），不产生 duplicate 标签；dedupHits++</td></tr>
+<tr><td class="k">昵称命中 · 可认领</td><td>author_key 命中且该行 author_user_id 为空 → 追加 + <b>认领回填</b>（author_user_id/dedup_key 补写为 uid 键）：OCR 历史行与带 uid 新证据同人收敛，避免同人双行</td></tr>
+<tr><td class="k">昵称命中 · 他人占用</td><td>author_key 命中但 author_user_id 为另一 uid → <b>同标准化昵称不同 userId</b>：新建一行（dedup_key=uid 键），quality 记 <b>duplicate</b> 提示人工合并（合并/撤销 UI 属后续任务，本任务只做标记与查询透出）</td></tr>
+<tr><td class="k">未命中</td><td>新建：author_name_raw=raw 昵称 / author_name=标准化值 / author_user_id（可空）/ dedup_key / quality=<b>pending_review</b>（四值枚举默认值）→ created++</td></tr>
+</table>
+
+<h3>11.3 收敛为单通道（mining:intake · 渲染层唯一入库口）</h3>
+<p style="font-size:13px">契约新增 <code>MiningIntakeInput</code>（items=analyzeShotComments 产出 + 可空 platformUserId、evidence={base64, ocrText}）与 <code>MiningIntakeOutcome</code>（records/evidence/stats）。渲染层 createShotDrainer 的「commentLead.upsert + 逐条 commentEvidence.attach」双通道替换为单次 <code>bridge.mining.intake(...)</code>；主进程 mining/intake.ts 编排：normalizeContentKey 归一内容键 → db 闸门（commentLeadGateIntake，单事务）→ evidenceTargets 逐条 attach（带 dedupeKey 落 comment_evidence 新列）→ updatedEvidence 计数。既有 commentLead:upsert 通道保留服务遗留 persistAnalyzed 路径不再演进。</p>
+
+<h3>11.4 迁移 v6 与批次透出</h3>
+<table>
+<tr><th style="width:230px">要素</th><th>口径</th></tr>
+<tr><td class="k">迁移 v6（版本化）</td><td>comment_leads 加列 author_name_raw（<b>回填=author_name 原值</b>）/ author_user_id（可空）/ quality（默认 pending_review）/ dedup_key（回填=author_key）+ author_name 标准化重写（raw 先保住）；comment_evidence 加列 dedupe_key + (lead_id, dedupe_key) 查询索引；唯一索引重建（author_key→dedup_key）；pre-migrate 备份沿用框架既有机制</td></tr>
+<tr><td class="k">闸门统计</td><td><code>MiningIntakeStats</code>（created/updatedEvidence/dedupHits/idempotentSkips）：批次级 owner 在 mining/intake.ts（clearIntakeStats 随 clearShots 归零）；进 MiningRunSummary.intake（批次终值）与 MiningCruiseStatus.intake（实时，ack 终值口径同 shots）</td></tr>
+<tr><td class="k">Agent 透出</td><td>get_comment_leads_stats 增 <code>byQuality</code>（闸门四值分布）与 <code>intake</code>（批次闸门统计，经 cruiseStatus 零新增只读通道）；get_leads/get_leads_stats 增 <code>quality</code> 过滤参数与 <code>byQuality</code> 分布（过滤/统计口径 = leads 侧既有 FR-E8 质量标签 json_extract(quality,'$.label')，词汇 pending/verified/excluded/duplicate/invalid-contact——设计稿记录与闸门四值的对应映射：pending_review→pending、verified→verified、invalid→invalid-contact、duplicate→duplicate）</td></tr>
+<tr><td class="k">UI 透出</td><td>评论线索卡（LeadCard 概要行）quality≠pending_review 时显示质量标签徽标（COMMENT_QUALITY_META）；线索管理列表既有 QualityBadge 不动</td></tr>
+</table>
+
+<h3>11.5 测试与验证门槛</h3>
+<ul style="font-size:13px;margin:6px 0 6px 20px">
+<li><b>闸门单测</b>（test/mining/lead-intake-gate.test.ts）：normalizeNickname/normalizeCommentKey 纯函数（空格/全半角/零宽/控制字符）/ 新建默认 pending_review 且 raw 保留 / 去重命中追加证据不新建（comment_count+1、last_seen 更新、dedupHits）/ userId 优先命中（同 uid 异昵称同人）/ uid 认领 OCR 历史行 / 同标准化昵称不同 userId 记 duplicate / 幂等静默跳过（idempotentSkips 计数、证据数与计数不变）/ commentLeadList({quality}) 过滤与 stats().byQuality</li>
+<li><b>迁移 v6 用例</b>（test/mining/lead-quality-migration.test.ts）：存量库升级——v5 态旧库造 raw 昵称存量行 → openDb 升级后 quality= pending_review、author_name_raw=原 raw、author_name=标准化值、dedup_key=author_key、同 dedup_key 插入冲突（唯一索引语义）、comment_evidence.dedupe_key 可用；备份文件存在</li>
+<li><b>不许动</b>：cruise-recovery / 注入 / 既有迁移框架用例</li>
+<li><b>门槛</b>：npx tsc 双跑（frontend + electron）0 错误；npm test 全绿报新基线；既有入库语义不破（FR-E8 复核链路 / FR-E9 网关 / 转线索原子链零改动）</li>
+</ul>
+
+<footer><span>智客 DTC · 11-获客采集重设计.html</span><span>v1.5 · 2026-11-15 · T-AC-006 线索质检闸门设计</span></footer>
 </div>
 </body>
 </html>

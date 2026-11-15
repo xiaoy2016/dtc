@@ -41,12 +41,12 @@ footer{border-top:2px solid var(--ink);margin-top:34px;padding-top:12px;font-siz
 <div class="topline"><span>智客 DTC · docs/开发/</span><span>开发看板 · DEV BOARD</span></div>
 <h1>开发看板</h1>
 <div class="kicker">任务拆解 · 测试状态 · 影响面追踪</div>
-<div class="dateline">版本：v1.1 ｜ 最后更新：2026-11-15 ｜ 定位：<b>开发任务的唯一拆解与执行追踪事实源</b>——工作流按本板任务执行；<a href="../需求/2-清单.html">2-清单</a> 保留需求验收勾选（结果），<a href="../工作流.html">工作流</a> L-3 保留过程日志（凭证），本板回答「要开发什么 / 测到什么程度 / 谁被影响」</div>
+<div class="dateline">版本：v1.2 ｜ 最后更新：2026-11-15 ｜ 定位：<b>开发任务的唯一拆解与执行追踪事实源</b>——工作流按本板任务执行；<a href="../需求/2-清单.html">2-清单</a> 保留需求验收勾选（结果），<a href="../工作流.html">工作流</a> L-3 保留过程日志（凭证），本板回答「要开发什么 / 测到什么程度 / 谁被影响」</div>
 
 <div class="stat">
   <div><b>36</b><span>任务总数</span></div>
-  <div><b style="color:var(--ok)">31</b><span>CLOSED</span></div>
-  <div><b style="color:var(--red-deep)">3</b><span>待办</span></div>
+  <div><b style="color:var(--ok)">32</b><span>CLOSED</span></div>
+  <div><b style="color:var(--red-deep)">2</b><span>待办</span></div>
   <div><b>2</b><span>HOLD</span></div>
 </div>
 
@@ -64,7 +64,7 @@ footer{border-top:2px solid var(--ink);margin-top:34px;padding-top:12px;font-siz
 <tr><td class="k">T-AC-003</td><td><b>拟人化节奏控制器（ADR-0023）</b>：停留/滚动/间隔随机分布、单会话时长与日限频、超限休眠</td><td><span class="chip done">CLOSED</span></td><td class="t-ok">typecheck 双跑 0 错误 + npm test 424 全绿（新基线，原 413；rhythm 单测新增 11 条）</td><td>新增 client/services/mining/rhythm.ts 随机化决策唯一 owner（rng 可注入；详情页停留对数正态 8~45s 中位 ~15s / 列表 2~4s / 滚动 300~900px+0.5~2.5s / ~10% 回滚 150~350px / 翻页 2~8s，DEFAULT_RHYTHM 落 types.ts 纯模块）+ 单会话 25~40min 启动取定页面边界优雅收尾 + 同账号冷却 10~20min（mining-rhythm.json 持久化，miningRun 入口先于日上限拒绝并报剩余时间，含手动模式）；白名单/日上限不替换（叠加层）；scrollPauseMs 契约字段随删（零消费方）、滚动脚本参数化 stepPx；RhythmStatus 透出 MiningCruiseStatus/MiningRunSummary；detailsToday 补齐持久化（堵重启绕过日上限）；用例：test/mining/rhythm.test.ts（分布/概率桩/会话/冷却/状态组装 + 叠加组合）；采集铁律不破；提交 ce1e712</td></tr>
 <tr><td class="k">T-AC-004</td><td><b>断点记忆（ADR-0024）</b>：content-cursor 粒度（网页/文章/视频）记录已浏览位置，与 FR-F4 check_point 合流，增量续采</td><td><span class="chip done">CLOSED</span></td><td class="t-ok">typecheck 双跑 0 错误 + npm test 435 全绿（新基线，原 424；content-cursor 单测新增 11 条）</td><td>新增 client/services/mining/content-cursor.ts（键=platform+归一化 URL origin+pathname 去参数/fragment、账号+platform 二维分组、mining-cursor.json 独立持久化原子写、每组上限 5000 淘汰最旧 LRU、cursorReload 恢复消费 + cursorReset 显式重置 API 留 T-AC-007 + commentCursor null 占位）；cruise.ts 接线只加导航层过滤：下钻入队与点击兜底 cursor 命中即跳过（不入队不浏览无截图）+ 详情页处理完即 mark（拉黑页不记、中断页照记）+ 首级目标/手动两步不滤；跨批次/次日重跑不再重复浏览已浏览详情页（P1 反复截图核心解）；b2b check_point 独立存储不动恢复语义对齐；skippedByCursor 契约进 MiningCruiseStatus/MiningRunSummary；ContentCursorEntry 落 types.ts 共享结构；用例：test/mining/content-cursor.test.ts；采集铁律不破；提交 2e54d3e</td></tr>
 <tr><td class="k">T-AC-005</td><td><b>截图指纹去重（ADR-0025）</b>：URL/postId/评论集指纹落库，已截图跳过，评论区增量补截</td><td><span class="chip done">CLOSED</span></td><td class="t-ok">typecheck 双跑 0 错误 + npm test 447 全绿（新基线，原 435；shot-fingerprint 单测新增 12 条）</td><td>新增 client/services/mining/shot-fingerprint.ts 截图层第二道防线——内容进了队列也不重复截图（captureShot 入队前查、capturePage 之前命中即不出图不入队）；键=normalizeContentKey 复用 T-AC-004 content-cursor 导出同源内容键 + sourceKind（仅 detail/comment 进指纹，feed/search 入口页不拦不记）、账号+platform 二维分组、mining-fingerprint.json 独立持久化原子写、每组上限 5000 淘汰最旧 LRU、fingerprintReload 恢复消费；判定规则集中注释：detail 24h 内已截跳过/&gt;24h 允许重截一次刷新指纹、comment 评论段上限 3 段无时间豁免（防评论区滚动反复）、手动两步模式不豁免；与 cursor 分工边界写入设计稿 §十（cursor=导航层不进队列省浏览动作，指纹=截图层不重截——cursor 文件丢失/淘汰/重置后指纹仍挡）；skippedByFingerprint 进 MiningCruiseStatus/MiningRunSummary 与收尾日志（clearShots 随批次归零、指纹记忆跨批次持久）；shot-queue.test 12 用例最小适配（shoot 唯一 URL，断言零改动）；采集铁律不破（节奏/cursor/判定链零改动）；指纹重置面评估随 cursorReset 接线落 T-AC-007；提交 9760859</td></tr>
-<tr><td class="k">T-AC-006</td><td><b>质检入库</b>（合并原 T-W4-001/T-E9-001~006）：标准化/去重/质量标签/合并撤销 + 截图来源字段</td><td><span class="chip todo">待办</span></td><td class="t-no">未开发</td><td>leads 表迁移 + mining/B2B 双入库入口 + 复核队列 UI；回归=迁移 + reviewHistory + cruise-recovery 线索幂等</td></tr>
+<tr><td class="k">T-AC-006</td><td><b>质检入库闸门</b>（合并原 T-W4-001/T-E9-001~004）：渲染层 qualified 证据入库唯一闸门——标准化/去重/质量标签/幂等一次完成</td><td><span class="chip done">CLOSED</span></td><td class="t-ok">typecheck 双跑 0 错误 + npm test 461 全绿（新基线，原 447；闸门单测 12 条 + 迁移 v6 用例 2 条）</td><td>mining:intake 单通道收敛入库（createShotDrainer 双通道 upsert+attach 替换）+ db/comment-lead-gate.ts 单事务（normalizeNickname/normalizeCommentKey 纯函数；去重键=platform+联系人标识 uid 优先缺则标准化昵称、命中既有线索追加证据不新建+uid 认领；quality 四值 pending_review 默认、同标准化昵称不同 userId 记 duplicate 提示人工合并——合并/撤销 UI 属后续任务；同证据幂等跳过 idempotentSkips，comment_evidence.dedupe_key）+ 迁移 v6（comment_leads 加 author_name_raw/author_user_id/quality/dedup_key 四列回填+唯一索引 author_key→dedup_key 重建+证据幂等键列，pre-migrate 备份；存量 raw 保留、标准化值进 author_name）+ MiningIntakeStats 透出（批次汇总/cruiseStatus/Agent get_comment_leads_stats byQuality+intake；get_leads/get_leads_stats quality 过滤与 byQuality）+ 线索卡质量徽标；cruise-recovery/注入/迁移框架用例未动；提交 4953c23</td></tr>
 <tr><td class="k">T-AC-007</td><td><b>获客 Agent 工具组</b>（巡航任务创建/启停/进度、线索标记/跟进/合并、账号健康查询）——按 L-1A 四件套 + FR-A6/A7 安全要求；原 T-A7-001~003（意图规划/预览增强/部分成功）作为内置要求随做不再单列</td><td><span class="chip todo">待办</span></td><td class="t-no">未开发</td><td>ops-agent-tools.ts（新写工具）+ ops-agent.ts 回执；回归=ops-agent-tools.test 四类断言 + 全量</td></tr>
 <tr><td class="k">T-E8-006 / W8 · NFR</td><td>golden set 校准 + NFR（性能基线/稳定性/安全/兼容/验收矩阵）——合并一行 HOLD 不变，启动时按 ENTRY 盘点后补拆</td><td><span class="chip hold">HOLD</span></td><td class="t-no">等真机数据 / 未启动</td><td>golden set 恢复后影响 T-AC-006 阈值参数；不影响其余任务</td></tr>
 </table>
@@ -111,7 +111,7 @@ footer{border-top:2px solid var(--ink);margin-top:34px;padding-top:12px;font-siz
 <tr><td class="k">采集组（T-AC-001~007）</td><td>mining/cruise 采集内核（T-AC-004 起含 content-cursor 导航层过滤：mining-cursor.json 持久化 + skippedByCursor 契约；T-AC-005 起含 shot-fingerprint 截图层指纹过滤：mining-fingerprint.json 持久化 + skippedByFingerprint 契约——cursor 与指纹同源内容键双重去重）/ leads 线索域 / 浏览器会话基建 / Agent 工具面（ops-agent-tools 新写工具；T-AC-007 接线 cursorReset 显式重置入口 + 指纹重置面评估）</td><td>cruise-recovery + 迁移用例 + 全量回归</td></tr>
 </table>
 
-<footer><span>智客 DTC · docs/开发/开发看板.html · 任务拆解与执行追踪唯一事实源</span><span>v1.1 · 2026-11-15</span></footer>
+<footer><span>智客 DTC · docs/开发/开发看板.html · 任务拆解与执行追踪唯一事实源</span><span>v1.2 · 2026-11-15</span></footer>
 </div>
 </body>
 </html>
