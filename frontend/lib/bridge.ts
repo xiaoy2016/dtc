@@ -268,23 +268,6 @@ const fallback: BridgeApi = {
       reason: '浏览器模式不支持本地 OCR，请使用桌面端',
     }),
   },
-  ops: {
-    scheduleList: async () => [],
-    scheduleGet: async () => null,
-    scheduleAdd: async (item) => ({ id: item.id }),
-    scheduleUpdate: async () => {},
-    scheduleRemove: async () => {},
-    scheduleClear: async () => {},
-    planList: async () => [],
-    planUpdate: async () => {},
-    opsPlanGet: async () => null,
-    opsPlanSave: async () => {},
-    opsPlanClear: async () => {},
-    ticketLogList: async () => [],
-    ticketLogAdd: async () => {},
-    ticketLogClear: async () => {},
-    dbPath: async () => '-',
-  },
   lead: {
     list: async () => [],
     get: async () => null,
@@ -417,58 +400,12 @@ const fallback: BridgeApi = {
     count: async () => 0,
   },
   channel: {
-    describeAll: async () => [],
     accountList: async () => [],
     accountSave: async (input) => ({ id: input.id ?? 'web' }),
     accountRemove: async () => {},
-    testConnection: async () => ({
-      ok: false,
-      message: '浏览器模式不支持渠道直投，请使用桌面端',
-    }),
-    testLogin: async () => ({
-      ok: false,
-      message: '浏览器模式不支持内嵌浏览器登录，请使用桌面端',
-    }),
-    sessionSnapshot: async (accountId: string) => ({
-      accountId,
-      platform: '',
-      cookieCount: 0,
-      domainCookieCount: 0,
-      earliestExpiry: null,
-      expiresInMs: null,
-      verdict: 'none' as const,
-      checkedAt: new Date().toISOString(),
-    }),
-    sessionProbe: async () => ({
-      ok: false,
-      loggedIn: false,
-      message: '浏览器模式不支持会话探测，请使用桌面端',
-    }),
-    sessionClear: async () => ({
-      ok: false,
-      message: '浏览器模式不支持会话清理，请使用桌面端',
-    }),
-    browserPublishFill: async () => {
-      throw new Error('浏览器模式不支持渠道发布脚本，请使用桌面端');
-    },
-    browserPublishSend: async () => {
-      throw new Error('浏览器模式不支持渠道发布脚本，请使用桌面端');
-    },
-    publish: async () => ({ ok: false, message: '浏览器模式不支持渠道直投，请使用桌面端' }),
     openLoginWindow: async () => ({ ok: false, message: '浏览器模式不支持内嵌浏览器登录，请使用桌面端' }),
     closeLoginWindow: async () => ({ ok: false, message: '浏览器模式不支持' }),
-    checkLoginStatus: async () => ({ loggedIn: false, reason: '浏览器模式不支持' }),
     listOpenLoginWindows: async () => [],
-    // 发布记录：web 预览空列表兜底；写入类操作拒绝并提示（不落库不造假）
-    publishRecordList: async () => [],
-    publishRecordStart: async () => {
-      throw new Error('浏览器模式不支持发布记录写入，请使用桌面端');
-    },
-    publishRecordAdvance: async () => {
-      throw new Error('浏览器模式不支持发布记录写入，请使用桌面端');
-    },
-    publishRecordRemoveByItem: async () => {},
-    publishRecordClear: async () => {},
   },
   cover: {
     generate: async () => ({

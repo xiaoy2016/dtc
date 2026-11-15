@@ -455,13 +455,6 @@ export async function confirmAgentWrite(confirmationId: string): Promise<void> {
           pp.topics.map((t) => ({ platform: pp.platform, title: t.title, time: t.suggestedTime }))
         ),
       };
-    } else if (outcome.review) {
-      s3.appendMessage({
-        role: 'agent',
-        text: `**总评**：${outcome.review.summary}\n**亮点**：${outcome.review.highlights.join('；') || '—'}\n**问题**：${outcome.review.problems.join('；') || '—'}\n**下周建议**：${outcome.review.suggestions.map((sg) => `${sg.platform}：${sg.direction}`).join('；') || '—'}`,
-      });
-      finishTurn('succeeded');
-      return;
     }
     const navigableWrite = ['create_schedules', 'update_schedule', 'delete_schedule', 'apply_ops_plan', 'record_metrics', 'create_ops_ticket'];
     s3.appendMessage({

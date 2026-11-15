@@ -4,14 +4,14 @@
  * browse-logger.ts、测试等）的引用路径与导出面完全不变。
  *
  * 依赖方向（单向无环）：
- *   connection ← ops / leads / comment-leads / tickets / contracts / b2b-tables
+ *   connection ← leads / comment-leads / tickets / contracts / b2b-tables
+ *   （v0.4 T-DL-004：运营域 db/ops.ts 已随 schedule_items/publish_records 等表下线删除）
  *   leads → contracts；comment-leads → leads
  */
 
 export { getDb, getDbPath, closeDb } from './db/connection';
 export * from './db/backup';
 export * from './db/restore';
-export * from './db/ops';
 export * from './db/leads';
 export * from './db/lead-dupes';
 export * from './db/lead-gate';

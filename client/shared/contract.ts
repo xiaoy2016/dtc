@@ -716,102 +716,11 @@ export interface OcrApi {
 
 /* ------------------------------ Ops 线上运营 ------------------------------ */
 
+/**
+ * 运营平台标识（v0.4 起由渠道账号域沿用：ChannelPlatform / channel_accounts 平台枚举）。
+ * 排期/发布域类型（OpsScheduleItem 等）已随 T-DL-003/004 发布域下线删除。
+ */
 export type OpsPlatform = 'TikTok' | 'WeChatChannels' | 'OfficialAccount' | 'RedNote' | 'Kuaishou';
-export type OpsContentType = 'Video' | 'Article' | 'Campaign';
-export type OpsStatus = 'Planned' | 'Published';
-
-export interface OpsScheduleItem {
-  id: string;
-  date: string;
-  platform: OpsPlatform;
-  title: string;
-  type: OpsContentType;
-  status: OpsStatus;
-  time?: string | null;
-  content?: string | null;
-  exposure?: number;
-  clicks?: number;
-  leadsCaptured?: number;
-  /** @deprecated v0.3 起停写：发布明细真值在 publish_records，仅保留兼容读取 */
-  publishedAt?: string | null;
-  /** @deprecated v0.3 起停写：发布明细真值在 publish_records，仅保留兼容读取 */
-  publishedUrl?: string | null;
-  /** @deprecated v0.3 起停写：发布明细真值在 publish_records，仅保留兼容读取 */
-  channelAccountId?: string | null;
-  createdAt?: string;
-  updatedAt?: string;
-}
-
-export interface OpsScheduleQuery {
-  fromDate?: string;
-  toDate?: string;
-  status?: OpsStatus;
-  platform?: OpsPlatform;
-}
-
-export interface OpsContentPlan {
-  platform: OpsPlatform;
-  weeklyTarget: number;
-  directions: string[];
-  updatedAt?: string;
-}
-
-export interface OpsPlanTopic {
-  title: string;
-  category: string;
-  reason: string;
-  suggestedTime: string;
-}
-
-export interface OpsPlatformPlan {
-  platform: OpsPlatform;
-  weeklyTarget: number;
-  topics: OpsPlanTopic[];
-}
-
-export interface OpsPlan {
-  weekStart: string;
-  theme: string;
-  themeDescription: string;
-  platformPlans: OpsPlatformPlan[];
-  generatedAt: string;
-  basedOnReview: boolean;
-}
-
-export interface OpsTicketLog {
-  id: string;
-  title: string;
-  platform: OpsPlatform;
-  at: string;
-}
-
-export interface OpsApi {
-  /** 排期 CRUD */
-  scheduleList(query?: OpsScheduleQuery): Promise<OpsScheduleItem[]>;
-  scheduleGet(id: string): Promise<OpsScheduleItem | null>;
-  scheduleAdd(item: Omit<OpsScheduleItem, 'createdAt' | 'updatedAt'>): Promise<{ id: string }>;
-  scheduleUpdate(id: string, patch: Partial<OpsScheduleItem>): Promise<void>;
-  scheduleRemove(id: string): Promise<void>;
-  scheduleClear(): Promise<void>;
-
-  /** 平台目标 */
-  planList(): Promise<OpsContentPlan[]>;
-  planUpdate(platform: OpsPlatform, patch: Partial<OpsContentPlan>): Promise<void>;
-
-  /** AI 飞轮计划 */
-  opsPlanGet(weekStart: string): Promise<OpsPlan | null>;
-  opsPlanSave(plan: OpsPlan): Promise<void>;
-  /** 清空 AI 飞轮计划（「清空数据」时同步清理，避免脏数据复活） */
-  opsPlanClear(): Promise<void>;
-
-  /** 执行日志 */
-  ticketLogList(limit?: number): Promise<OpsTicketLog[]>;
-  ticketLogAdd(title: string, platform: OpsPlatform): Promise<void>;
-  ticketLogClear(): Promise<void>;
-
-  /** 调试：返回数据库文件路径 */
-  dbPath(): Promise<string>;
-}
 
 /* ------------------------------ Leads 线索 ------------------------------ */
 
@@ -1716,31 +1625,18 @@ export interface ContractApi {
   count(): Promise<number>;
 }
 
-/* ------------------------------ Channel 渠道集成 ------------------------------ */
+/* ------------------------------ Channel 渠道账号 ------------------------------ */
 
-/** 支持投放配置的渠道（含规划中的小红书 / 快手） */
-export type ChannelPlatform = OpsPlatform | 'RedNote' | 'Kuaishou';
+/**
+ * 渠道平台标识（获客采集账号用：视频号/抖音/快手/小红书/公众号）。
+ * 投放配置/直投类型定义已随 v0.4 发布域下线（T-DL-003）删除。
+ */
+export type ChannelPlatform = OpsPlatform;
 
-/** 投放分级：api = 官方接口直投；semi-auto = 半自动发布包 */
+/** 账号形态：api = 官方接口直投（遗留字段，新账号一律浏览器扫码）；semi-auto = 浏览器扫码 */
 export type ChannelAccountMode = 'api' | 'semi-auto';
 
 export type ChannelAccountStatus = 'unverified' | 'connected' | 'expired' | 'disabled';
-
-/** OP-26 会话快照：账号浏览器数据（Cookie）监控视图 */
-export interface ChannelSessionSnapshot {
-  accountId: string;
-  platform: string;
-  /** partition 内 Cookie 总数 */
-  cookieCount: number;
-  /** 平台登录域命中的 Cookie 数（0 = 无会话数据） */
-  domainCookieCount: number;
-  /** 最早过期时间（null = 存在会话级 Cookie） */
-  earliestExpiry: string | null;
-  /** 距最早过期毫秒数 */
-  expiresInMs: number | null;
-  verdict: 'none' | 'present';
-  checkedAt: string;
-}
 
 /** 渠道账号（渲染层视角：凭证已掩码） */
 export interface ChannelAccount {
@@ -1748,7 +1644,7 @@ export interface ChannelAccount {
   platform: ChannelPlatform;
   name: string;
   mode: ChannelAccountMode;
-  /** 凭证预览（掩码），键与该渠道的凭证 schema 对齐 */
+  /** 凭证预览（掩码） */
   credentialPreview: Record<string, string>;
   status: ChannelAccountStatus;
   lastChecked?: string | null;
@@ -1765,215 +1661,20 @@ export interface ChannelAccountInput {
   credentials: Record<string, string>;
 }
 
-export interface ChannelTestResult {
-  ok: boolean;
-  message: string;
-}
-
-/** 直投内容载荷（文章类） */
-export interface ChannelPublishPayload {
-  title: string;
-  /** 摘要（公众号 digest） */
-  digest?: string;
-  /** 正文 markdown（主进程转 HTML） */
-  contentMd?: string;
-  author?: string;
-  /** 视频本地路径（短视频渠道用） */
-  videoPath?: string;
-  /** 封面图本地路径（可选） */
-  coverPath?: string;
-}
-
-export interface ChannelPublishResult {
-  ok: boolean;
-  message: string;
-  /** 投放路径：api = 直投 / semi-auto = 半自动指引（缺省视同 api，向后兼容） */
-  mode?: ChannelAccountMode;
-  /** 发布成功后的作品链接（平台异步审核时可能为空） */
-  url?: string;
-  /** 平台发布任务 id，用于后续查询状态 */
-  publishId?: string;
-  /** 公众号草稿箱 media_id（直投到草稿箱模式下返回） */
-  draftMediaId?: string;
-  /** 半自动指引：平台发布页地址（mode='semi-auto' 时下发） */
-  publishUrl?: string;
-  /** 半自动指引：操作步骤（descriptor.manualEntry.steps） */
-  steps?: string[];
-}
-
-/* ------------------------ 渠道装配（adapter descriptor） ------------------------ */
-
-/** 渠道能力声明：UI 分流与主进程调用都读它，不再硬编码平台名 */
-export interface ChannelCapabilities {
-  /** 是否开放 API 直投（L1） */
-  apiPublish: boolean;
-  /** 发布后能否取回作品链接 */
-  urlRetrievable: boolean;
-  /** 支持的内容形态：article=图文 / video=视频 */
-  contentKinds: Array<'article' | 'video'>;
-}
-
-/** 凭证字段声明：投放中心的配置表单按它自动渲染 */
-export interface CredentialFieldSchema {
-  key: string;
-  label: string;
-  placeholder: string;
-  /** 敏感字段（保存后掩码回显） */
-  secret?: boolean;
-}
-
 /**
- * 渠道自描述 —— 渠道知识的唯一事实来源（主进程 adapter 声明，IPC 下发渲染层）。
- * 新增渠道 = 新增一个 adapter 文件 + 注册一行，UI 与调用链零改动。
+ * 渠道账号 API（v0.4 收缩）：仅保留账号 CRUD/凭证与账号登录窗口管理。
+ * 发布/连接测试/会话监控/发布记录通道已随发布域下线（T-DL-003）。
  */
-export interface ChannelDescriptor {
-  platform: ChannelPlatform;
-  label: string;
-  /** 投放分级：L1 官方直投 / L2 受限直投（需资质）/ L3 半自动 */
-  tier: 'L1' | 'L2' | 'L3';
-  tierDesc: string;
-  capabilities: ChannelCapabilities;
-  /** 可选投放模式 */
-  modes: ChannelAccountMode[];
-  defaultMode: ChannelAccountMode;
-  /** API 凭证字段（纯半自动渠道为空） */
-  fields: CredentialFieldSchema[];
-  /** CDP 登录字段（账号密码 / 手机号验证码 —— 所有渠道都可能需要） */
-  loginFields?: CredentialFieldSchema[];
-  /** 获取凭证的入口与配置指引，纯半自动渠道无需 */
-  credentialHelp?: {
-    url: string;
-    hint?: string;
-    /** 详细配置步骤（按顺序展示） */
-    setupSteps?: string[];
-    /** IP 白名单等额外注意事项 */
-    ipWhitelistHint?: string;
-  };
-  /** 半自动发布包：平台发布页地址 + 操作步骤 */
-  manualEntry: { url: string; steps: string[] };
-  /**
-   * 浏览器登录入口 + 登录成功判定 —— 供 BrowserView 登录会话使用。
-   * API 型渠道（公众号、快手）不需要，它们走凭证 testConnection。
-   * 浏览器型渠道（视频号、小红书、抖音）必须声明这两项。
-   */
-  loginUrl?: string;
-  loginSuccess?: {
-    /** URL 命中即判已登录（如跳转回首页、带特定 query） */
-    urlPattern?: string;
-    /** DOM 选择器出现即判已登录（如"我的"、头像元素） */
-    selector?: string;
-  };
-}
-
-/* ------------------------ 发布记录（一个问题 × 一个渠道 × 一次投放） ------------------------ */
-
-/**
- * OP-25 半自动工作流状态机：
- *   Pending（已登记未执行）→ DraftSaved（脚本已入平台草稿箱，待人工审批发布）
- *   → Published | Failed。WaitingLogin（等待扫码）是执行过程态，不落库，在工单/弹窗体现。
- */
-export type PublishRecordStatus = 'Pending' | 'DraftSaved' | 'Published' | 'Failed';
-
-/**
- * 发布记录 —— 发布明细唯一真值。
- * 自 v0.3 起多渠道发布明细只落本表；schedule_items 的投放置放列
- * （publishedAt / publishedUrl / channelAccountId）停写，仅保留兼容读取。
- */
-export interface PublishRecord {
-  id: string;
-  /** 关联排期任务（一个问题） */
-  scheduleItemId: string;
-  platform: ChannelPlatform;
-  /** 承接账号（半自动未选账号时为空） */
-  channelAccountId?: string | null;
-  mode: ChannelAccountMode;
-  status: PublishRecordStatus;
-  publishedAt?: string | null;
-  publishedUrl?: string | null;
-  /** 失败原因（Failed 时有值） */
-  failReason?: string | null;
-  createdAt: string;
-  updatedAt: string;
-}
-
-/** 登记一次投放动作（append-only：每次投放插入新行，状态从 Pending 起步） */
-export interface PublishRecordStartInput {
-  id: string;
-  scheduleItemId: string;
-  platform: ChannelPlatform;
-  channelAccountId?: string | null;
-  mode: ChannelAccountMode;
-}
-
-/** 状态推进入参：Pending → DraftSaved → Published | Failed（主进程守卫白名单） */
-export interface PublishRecordAdvanceInput {
-  status: Exclude<PublishRecordStatus, 'Pending'>;
-  publishedAt?: string;
-  publishedUrl?: string;
-  failReason?: string;
-}
-
 export interface ChannelApi {
-  /** 渠道自描述列表（注册表下发，驱动渲染层全部 UI） */
-  describeAll(): Promise<ChannelDescriptor[]>;
   /** 渠道账号列表（凭证掩码化，不含明文） */
   accountList(): Promise<ChannelAccount[]>;
   /** 新增 / 更新渠道账号（明文凭证只在本次入参） */
   accountSave(input: ChannelAccountInput): Promise<{ id: string }>;
   accountRemove(id: string): Promise<void>;
-  /** 连接测试：L1 实调平台接口；L3 校验配置完整性 */
-  testConnection(id: string): Promise<ChannelTestResult>;
-  /**
-   * 登录测试（每个账号都有的统一入口，按 mode 自动分流）：
-   *   api 模式 → 实调平台凭证
-   *   semi-auto 模式 → 弹 BrowserView 等用户扫码 + 自动轮询登录态
-   */
-  testLogin(id: string): Promise<{
-    ok: boolean;
-    message: string;
-    browserOpened?: boolean;
-    currentUrl?: string;
-  }>;
-  /**
-   * OP-26 会话监控：账号浏览器数据（Cookie）快照——数量 / 域命中 / 最早过期。
-   * 无窗口零打扰；verdict=none 表示无会话数据（登录态必然失效）。
-   */
-  sessionSnapshot(accountId: string): Promise<ChannelSessionSnapshot>;
-  /** OP-26 会话监控：隐形窗口深度探测登录态（有效→connected / 失效→expired + 清残留） */
-  sessionProbe(accountId: string): Promise<{ ok: boolean; loggedIn: boolean; message: string }>;
-  /** OP-26 会话维护：清理该账号浏览器会话数据（下次扫码干净起步） */
-  sessionClear(accountId: string): Promise<{ ok: boolean; message: string }>;
-  /**
-   * OP-24 渠道发布脚本 · 第一步：幂等登录（Cookie 复用 / 扫码）
-   * + 按渠道脚本仿人工填充内容（不发送，防风控）。未训练渠道返回提示回落手动发布包。
-   */
-  browserPublishFill(
-    accountId: string,
-    payload: ChannelPublishPayload
-  ): Promise<{ ok: boolean; message: string; readyToSend?: boolean }>;
-  /** OP-24 渠道发布脚本 · 第二步：触发发送；平台安全确认由用户在窗口内完成 */
-  browserPublishSend(accountId: string): Promise<{ ok: boolean; message: string; url?: string }>;
-  /** 直投（仅 api 模式账号）；semi-auto 模式返回错误提示走发布包 */
-  publish(id: string, payload: ChannelPublishPayload): Promise<ChannelPublishResult>;
-  /** 浏览器登录会话 —— 内嵌 BrowserView + Cookie 持久化 */
+  /** 账号登录会话 —— 内嵌 BrowserView 扫码 + Cookie 持久化（采集执行窗复用） */
   openLoginWindow(id: string): Promise<{ ok: boolean; message: string }>;
   closeLoginWindow(id: string): Promise<{ ok: boolean; message: string }>;
-  checkLoginStatus(id: string): Promise<{ loggedIn: boolean; currentUrl?: string; reason?: string }>;
   listOpenLoginWindows(): Promise<Array<{ accountId: string; platform: string }>>;
-  /* 发布记录（publish_records 真值表，多渠道发布明细） */
-  /** 发布记录列表（可按排期任务过滤，createdAt 倒序） */
-  publishRecordList(itemId?: string): Promise<PublishRecord[]>;
-  /** 清空全部发布记录（OP-25 测试数据清理，投放中心显式触发 + 二次确认） */
-  publishRecordClear(): Promise<void>;
-  /** 登记一次投放动作（append-only 插入，状态从 Pending 起步） */
-  publishRecordStart(input: PublishRecordStartInput): Promise<{ id: string }>;
-  /** 状态推进（仅 Pending → Published | Failed；非法推进由主进程抛错拒绝） */
-  publishRecordAdvance(
-    id: string,
-    patch: PublishRecordAdvanceInput
-  ): Promise<PublishRecord>;
-  /** 删除某排期任务名下的全部发布记录（删除排期时级联清理，避免投放中心出现孤儿分组） */
-  publishRecordRemoveByItem(scheduleItemId: string): Promise<void>;
 }
 
 /* ------------------------------ 封面图（OP-30 文章投放配图） ------------------------------ */
@@ -2074,7 +1775,6 @@ export interface BridgeApi {
   readonly b2bCruiseRecovery: B2bRecoveryApi;
   readonly llm: LlmApi;
   readonly ocr: OcrApi;
-  readonly ops: OpsApi;
   readonly lead: LeadApi;
   readonly ticket: TicketApi;
   readonly contract: ContractApi;

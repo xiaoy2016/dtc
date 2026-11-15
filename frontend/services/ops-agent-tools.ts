@@ -17,7 +17,6 @@ import { bridge } from '@/lib/bridge';
 import { todayStr, addDays } from '@/lib/utils';
 import { useSettingsStore } from '@/store/settings';
 import type { OpsPlan } from '@/types';
-import type { OpsReview } from './ops-analysis';
 
 /* ------------------------------ 参数契约 ------------------------------ */
 
@@ -365,8 +364,6 @@ export interface WriteToolOutcome extends ToolResult {
   contentPreview?: { itemId: string; title: string; kind: 'article' | 'video'; text: string };
   /** 计划卡数据（apply_ops_plan 成功后展示）——载体随 T-AC-007 重建 */
   plan?: OpsPlan;
-  /** 复盘结果——载体随 T-AC-007 重建 */
-  review?: OpsReview;
 }
 
 /**

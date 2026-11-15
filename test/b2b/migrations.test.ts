@@ -1,7 +1,8 @@
 /**
  * T-07-004（ADR-0015）：版本化迁移框架单测。
  * 覆盖：新库 v1 基线应用并写回 user_version、存量库（v0+有数据）迁移前备份、
- *       迁移失败回滚且 user_version 不推进、备份失败 fail-closed。
+ *       迁移失败回滚且 user_version 不推进、备份失败 fail-closed、
+ *       v4 运营域表 drop（T-DL-004）与备份留存。
  */
 import { describe, it, expect, beforeEach } from 'vitest';
 import fs from 'node:fs';
@@ -39,6 +40,11 @@ describe('迁移框架（ADR-0015）', () => {
         .all() as Array<{ name: string }>
     ).map((r) => r.name);
     expect(tables.length).toBe(3);
+    // T-DL-004：运营发布域表不再出现在新库（v1 基线不建，v4 drop 为 no-op）
+    const dropped = (getDb() as any)
+      .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name IN ('schedule_items','publish_records','content_plans','ops_plans','ticket_logs')")
+      .all() as Array<{ name: string }>;
+    expect(dropped).toHaveLength(0);
 
     const r2 = runMigrations(getDb() as never);
     expect(r2.applied).toEqual([]);
@@ -47,9 +53,10 @@ describe('迁移框架（ADR-0015）', () => {
 
   it('存量库（v0 有数据）：迁移前自动生成 pre-migrate 加密快照，数据不丢', () => {
     const raw = openRaw('legacy');
-    // 旧 schema 的真实形态：列比当前基线少（历史版本遗留），迁移把它升到当前结构
-    raw.exec('CREATE TABLE content_plans (platform TEXT PRIMARY KEY, directions TEXT)');
-    raw.prepare("INSERT INTO content_plans VALUES ('TikTok', '旧配置')")
+    // 旧 schema 的真实形态：列比当前基线少（历史版本遗留），迁移把它升到当前结构。
+    // 注：载体选 b2b_meta（存活表）——content_plans 已随 v4 drop，不再作存量样本。
+    raw.exec('CREATE TABLE b2b_meta (key TEXT PRIMARY KEY, value TEXT)');
+    raw.prepare("INSERT INTO b2b_meta VALUES ('legacy-config', '旧配置')")
       .run();
     raw.pragma('user_version = 0');
     raw.close();
@@ -65,8 +72,46 @@ describe('迁移框架（ADR-0015）', () => {
     const head = fs.readFileSync(r.preMigrateBackup!).subarray(0, 6).toString('utf8');
     expect(head).toBe('ZKBAK1');
     // 数据完好 + 版本推进
-    const row = conn.prepare("SELECT directions FROM content_plans WHERE platform='TikTok'").get() as { directions: string };
-    expect(row.directions).toBe('旧配置');
+    const row = conn.prepare("SELECT value FROM b2b_meta WHERE key='legacy-config'").get() as { value: string };
+    expect(row.value).toBe('旧配置');
+    expect(conn.pragma('user_version', { simple: true })).toBe(latestVersion());
+    conn.close();
+  });
+
+  it('T-DL-004 存量库升级：运营域表（schedule_items/publish_records/content_plans/ops_plans/ticket_logs）drop 且 pre-migrate 备份留存', () => {
+    const raw = openRaw('ops-legacy');
+    // v3 时点的运营域真实形态：五张表齐备且有数据
+    raw.exec(`
+      CREATE TABLE schedule_items (id TEXT PRIMARY KEY, date TEXT, title TEXT);
+      CREATE TABLE publish_records (id TEXT PRIMARY KEY, schedule_item_id TEXT, status TEXT);
+      CREATE TABLE content_plans (platform TEXT PRIMARY KEY, directions TEXT);
+      CREATE TABLE ops_plans (week_start TEXT PRIMARY KEY, theme TEXT);
+      CREATE TABLE ticket_logs (id TEXT PRIMARY KEY, title TEXT);
+      CREATE TABLE channel_accounts (id TEXT PRIMARY KEY, platform TEXT, name TEXT);
+    `);
+    raw.prepare("INSERT INTO schedule_items VALUES ('s1', '2026-02-01', '旧排期')").run();
+    raw.prepare("INSERT INTO publish_records VALUES ('p1', 's1', 'Published')").run();
+    raw.pragma('user_version = 3');
+    raw.close();
+
+    const conn = new (require('better-sqlite3'))(
+      path.join(backupDir(), '..', 'ops-legacy.db')
+    ) as unknown as Database.Database;
+    const r = runMigrations(conn);
+    // v4 迁移被应用
+    expect(r.applied.some((m) => m.version === 4)).toBe(true);
+    // 迁移前备份已生成（旧运营数据可回溯）
+    expect(r.preMigrateBackup).toBeTruthy();
+    expect(fs.existsSync(r.preMigrateBackup!)).toBe(true);
+    // 五张表已不存在
+    const left = conn
+      .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name IN ('schedule_items','publish_records','content_plans','ops_plans','ticket_logs')")
+      .all() as Array<{ name: string }>;
+    expect(left).toHaveLength(0);
+    // 获客域账号表不受影响 + 版本推进到最新
+    expect(
+      (conn.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='channel_accounts'").all() as unknown[]).length
+    ).toBe(1);
     expect(conn.pragma('user_version', { simple: true })).toBe(latestVersion());
     conn.close();
   });

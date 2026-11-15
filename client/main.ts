@@ -18,22 +18,7 @@ import { SECURE_KEY } from './shared/secure-keys';
 import { chat } from './services/llm';
 import { ocrIsAvailable, ocrRecognize } from './services/ocr';
 import {
-  scheduleList,
-  scheduleGet,
-  scheduleAdd,
-  scheduleUpdate,
-  scheduleRemove,
-  scheduleClear,
-  planList,
-  planUpdate,
-  opsPlanGet,
-  opsPlanSave,
-  opsPlanClear,
-  ticketLogList,
-  ticketLogAdd,
-  ticketLogClear,
   getDb,
-  getDbPath,
   leadList,
   leadGet,
   leadUpsert,
@@ -58,11 +43,6 @@ import {
   ticketClear,
   ticketCount,
   ticketAdvance,
-  publishRecordList,
-  publishRecordStart,
-  publishRecordAdvance,
-  publishRecordRemoveByItem,
-  publishRecordClear,
   contractList,
   contractGet,
   contractInsert,
@@ -245,14 +225,6 @@ app.whenReady().then(() => {
     }
   })();
 
-  // OP-26 账号登录态定时巡检：Cookie 消失自动降级 expired + 系统通知
-  channelService.onSessionAlert((title, body) => {
-    try {
-      new Notification({ title, body }).show();
-    } catch {}
-  });
-  channelService.startSessionMonitor();
-
   // macOS 保留原生最小化/最大化快捷键，去掉冗余菜单项
   Menu.setApplicationMenu(
     Menu.buildFromTemplate([
@@ -397,65 +369,6 @@ function registerIpc() {
 
   ipcMain.handle('ocr:isAvailable', () => ocrIsAvailable());
   ipcMain.handle('ocr:recognize', (_e, base64: string) => ocrRecognize(base64));
-
-  /* ---------- Ops 线上运营 ---------- */
-
-  ipcMain.handle('ops:scheduleList', (_e, query) => scheduleList(query ?? {}));
-  ipcMain.handle('ops:scheduleGet', (_e, id: string) => scheduleGet(id));
-  ipcMain.handle('ops:scheduleAdd', (_e, item) => {
-    const id = scheduleAdd(item as Parameters<typeof scheduleAdd>[0]);
-    return { id };
-  });
-  ipcMain.handle('ops:scheduleUpdate', (_e, id: string, patch) => {
-    scheduleUpdate(id, patch);
-  });
-  ipcMain.handle('ops:scheduleRemove', (_e, id: string) => scheduleRemove(id));
-  ipcMain.handle('ops:scheduleClear', () => scheduleClear());
-
-  ipcMain.handle('ops:planList', () => planList());
-  ipcMain.handle('ops:planUpdate', (_e, platform: string, patch) => {
-    const row = planList().find((r) => r.platform === platform);
-    const current = row ?? { weeklyTarget: 2, directions: [] as string[] };
-    const weeklyTarget = (patch as Record<string, unknown>)?.weeklyTarget as number ?? current.weeklyTarget;
-    const directions = (patch as Record<string, unknown>)?.directions as string[] ?? current.directions;
-    planUpdate(platform, weeklyTarget, directions);
-  });
-
-  ipcMain.handle('ops:opsPlanGet', (_e, weekStart: string) => {
-    const row = opsPlanGet(weekStart);
-    if (!row) return null;
-    return {
-      weekStart: row.weekStart,
-      theme: row.theme,
-      themeDescription: row.themeDescription,
-      platformPlans: JSON.parse(row.platformPlans),
-      generatedAt: row.generatedAt,
-      basedOnReview: !!row.basedOnReview,
-    };
-  });
-  ipcMain.handle('ops:opsPlanSave', (_e, plan) => {
-    opsPlanSave({
-      weekStart: plan.weekStart,
-      theme: plan.theme,
-      themeDescription: plan.themeDescription ?? '',
-      platformPlans: JSON.stringify(plan.platformPlans),
-      generatedAt: plan.generatedAt,
-      basedOnReview: plan.basedOnReview ? 1 : 0,
-    });
-  });
-  ipcMain.handle('ops:opsPlanClear', () => {
-    opsPlanClear();
-  });
-
-  ipcMain.handle('ops:ticketLogList', (_e, limit?: number) => ticketLogList(limit));
-  ipcMain.handle('ops:ticketLogAdd', (_e, title: string, platform: string) => {
-    const at = new Date().toISOString();
-    const id = `tkt_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
-    ticketLogAdd(id, title, platform, at);
-  });
-  ipcMain.handle('ops:ticketLogClear', () => ticketLogClear());
-
-  ipcMain.handle('ops:dbPath', () => getDbPath());
 
   /* ---------- Leads 线索 ---------- */
 
@@ -673,35 +586,14 @@ function registerIpc() {
     maybeRunScheduledBackups().catch(() => undefined);
   }, 24 * 3600 * 1000).unref?.();
 
-  /* ---------- Channel 渠道集成 ---------- */
+  /* ---------- Channel 渠道账号（获客采集依赖，账号 CRUD/凭证 + 登录窗口） ---------- */
 
-  ipcMain.handle('channel:describeAll', guard(() => channelService.describeAll()));
   ipcMain.handle('channel:accountList', guard(() => channelService.listAccounts()));
   ipcMain.handle('channel:accountSave', guard((_e: any, input: any) => channelService.saveAccount(input)));
   ipcMain.handle('channel:accountRemove', guard((_e: any, id: string) => channelService.removeAccount(id)));
-  ipcMain.handle('channel:testConnection', safe((_e: any, id: string) => channelService.testConnection(id)));
-  ipcMain.handle('channel:testLogin', safe((_e: any, id: string) => channelService.testLogin(id)));
-  // OP-26 会话监控 / 维护：Cookie 快照（无窗口）、隐形深度探测、清理会话数据
-  ipcMain.handle('channel:sessionSnapshot', safe((_e: any, id: string) => channelService.getSessionSnapshot(id)));
-  ipcMain.handle('channel:sessionProbe', safe((_e: any, id: string) => channelService.probeLogin(id)));
-  ipcMain.handle('channel:sessionClear', safe((_e: any, id: string) => channelService.clearAccountSession(id)));
-  // OP-24 渠道发布脚本：幂等登录 + 仿人工填充 / 触发发送（平台安全确认由人完成）
-  ipcMain.handle('channel:browserPublishFill', safe((_e: any, id: string, payload: any) => channelService.browserPublishFill(id, payload)));
-  ipcMain.handle('channel:browserPublishSend', safe((_e: any, id: string) => channelService.browserPublishSend(id)));
-  ipcMain.handle('channel:publish', safe((_e: any, id: string, payload: any) => channelService.publish(id, payload)));
   ipcMain.handle('channel:openLoginWindow', safe((_e: any, id: string) => channelService.openLoginWindow(id)));
   ipcMain.handle('channel:closeLoginWindow', safe((_e: any, id: string) => channelService.closeLoginWindow(id)));
-  ipcMain.handle('channel:checkLoginStatus', guard((_e: any, id: string) => channelService.checkLoginStatus(id)));
   ipcMain.handle('channel:listOpenLoginWindows', guard(() => channelService.listOpenLoginWindows()));
-
-  /* ---------- 发布记录（publish_records 真值表） ---------- */
-  // 按公共约束§二分流：列表（数组）/ 登记（{id}）/ 推进（实体）均走 guard 抛出，
-  // 渲染层 catch 后 Toast，禁止把错误对象当实体写入 store
-  ipcMain.handle('channel:publishRecordList', guard((_e: any, itemId?: string) => publishRecordList(itemId)));
-  ipcMain.handle('channel:publishRecordClear', guard(() => publishRecordClear()));
-  ipcMain.handle('channel:publishRecordStart', guard((_e: any, input: any) => publishRecordStart(input)));
-  ipcMain.handle('channel:publishRecordAdvance', guard((_e: any, id: string, patch: any) => publishRecordAdvance(id, patch)));
-  ipcMain.handle('channel:publishRecordRemoveByItem', guard((_e: any, scheduleItemId: string) => publishRecordRemoveByItem(scheduleItemId)));
 
   /* ---------- 封面图（OP-30 文章投放配图：文生图 → 落盘 → 随投放载荷进编辑器） ---------- */
   ipcMain.handle('cover:generate', safe((_e: any, title: string, platformLabel: string) => generateCoverImage(title, platformLabel)));

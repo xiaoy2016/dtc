@@ -1,14 +1,18 @@
 /**
- * SQLite 数据库服务 —— 连接与建表（线上运营模块专用持久化层）
+ * SQLite 数据库服务 —— 连接与建表（获客域持久化层）
  *
  * 数据库文件位置：<userData>/ops.db
  * 使用 better-sqlite3（同步 API），适合主进程单次启动的桌面应用。
  *
- * 表结构：
- *   schedule_items — 排期任务
- *   content_plans  — 平台目标配置
- *   ops_plans      — AI 飞轮计划
- *   ticket_logs    — 任务执行日志
+ * 表结构（v0.4 T-DL-004 运营域下线后）：
+ *   channel_accounts — 渠道账号（获客采集凭证，safeStorage 加密）
+ *   leads / lead_dupes / merge_log — 线索与去重
+ *   comment_leads / comment_evidence / lead_followups — 评论线索 / 截图证据 / 跟进
+ *   b2b_* — B2B 企业获客流水线与自主巡航引擎
+ *   tickets / contracts — 服务工单 / 合同（线索跟进域）
+ *   audit_log — 统一审计
+ * （schedule_items / publish_records / content_plans / ops_plans / ticket_logs
+ *   等运营发布域表已随 v0.4 删除，见迁移 v4）
  */
 
 import path from 'node:path';
@@ -66,6 +70,25 @@ registerMigration({
   },
 });
 
+// v4（T-DL-004，v0.4 获客重定向）：运营发布域数据表下线。
+// 排期 / 发布记录 / 内容计划 / AI 飞轮计划 / 任务日志的消费方（运营 UI、运营 store、
+// bridge.ops 与 channel:publishRecord* 通道、db/ops.ts）已全部删除，表体随之 drop。
+// DROP IF EXISTS 保证幂等：新库（v1 基线已不再建这些表）到此为 no-op；
+// 存量旧库升级到此迁移时数据已随 pre-migrate 备份留存（backup.ts），可回溯。
+registerMigration({
+  version: 4,
+  name: 'drop-ops-publish-tables',
+  up: (d) => {
+    d.exec(`
+      DROP TABLE IF EXISTS schedule_items;
+      DROP TABLE IF EXISTS publish_records;
+      DROP TABLE IF EXISTS content_plans;
+      DROP TABLE IF EXISTS ops_plans;
+      DROP TABLE IF EXISTS ticket_logs;
+    `);
+  },
+});
+
 // ---------- 单例数据库 ----------
 
 let db: any = null;
@@ -107,56 +130,6 @@ export function closeDb(): void {
 export function applyBaselineSchema(d: any) {
 
   d.exec(`
-    CREATE TABLE IF NOT EXISTS schedule_items (
-      id            TEXT PRIMARY KEY,
-      date          TEXT NOT NULL,
-      platform      TEXT NOT NULL CHECK (platform IN ('TikTok','WeChatChannels','OfficialAccount')),
-      title         TEXT NOT NULL,
-      type          TEXT NOT NULL CHECK (type IN ('Video','Article','Campaign')),
-      status        TEXT NOT NULL DEFAULT 'Planned' CHECK (status IN ('Planned','Published')),
-      time          TEXT,
-      content       TEXT,
-      exposure      INTEGER DEFAULT 0,
-      clicks        INTEGER DEFAULT 0,
-      leads_captured INTEGER DEFAULT 0,
-      published_at  TEXT,
-      created_at    TEXT NOT NULL,
-      updated_at    TEXT NOT NULL
-    );
-
-    CREATE INDEX IF NOT EXISTS idx_schedule_items_date
-      ON schedule_items(date);
-    CREATE INDEX IF NOT EXISTS idx_schedule_items_platform
-      ON schedule_items(platform);
-    CREATE INDEX IF NOT EXISTS idx_schedule_items_status
-      ON schedule_items(status);
-
-    CREATE TABLE IF NOT EXISTS content_plans (
-      platform      TEXT PRIMARY KEY CHECK (platform IN ('TikTok','WeChatChannels','OfficialAccount')),
-      weekly_target INTEGER NOT NULL DEFAULT 2,
-      directions    TEXT NOT NULL,
-      updated_at    TEXT NOT NULL
-    );
-
-    CREATE TABLE IF NOT EXISTS ops_plans (
-      week_start        TEXT PRIMARY KEY,
-      theme             TEXT NOT NULL,
-      theme_description TEXT,
-      platform_plans    TEXT NOT NULL,
-      generated_at      TEXT NOT NULL,
-      based_on_review   INTEGER NOT NULL DEFAULT 0
-    );
-
-    CREATE TABLE IF NOT EXISTS ticket_logs (
-      id       TEXT PRIMARY KEY,
-      title    TEXT NOT NULL,
-      platform TEXT NOT NULL CHECK (platform IN ('TikTok','WeChatChannels','OfficialAccount')),
-      at       TEXT NOT NULL
-    );
-
-    CREATE INDEX IF NOT EXISTS idx_ticket_logs_at
-      ON ticket_logs(at);
-
     CREATE TABLE IF NOT EXISTS channel_accounts (
       id             TEXT PRIMARY KEY,
       platform       TEXT NOT NULL,
@@ -169,25 +142,6 @@ export function applyBaselineSchema(d: any) {
       created_at     TEXT NOT NULL,
       updated_at     TEXT NOT NULL
     );
-
-    CREATE TABLE IF NOT EXISTS publish_records (
-      id                 TEXT PRIMARY KEY,
-      schedule_item_id   TEXT NOT NULL,
-      platform           TEXT NOT NULL,
-      channel_account_id TEXT,
-      mode               TEXT NOT NULL CHECK (mode IN ('api','semi-auto')),
-      status             TEXT NOT NULL CHECK (status IN ('Pending','Published','Failed')),
-      published_at       TEXT,
-      published_url      TEXT,
-      fail_reason        TEXT,
-      created_at         TEXT NOT NULL,
-      updated_at         TEXT NOT NULL
-    );
-
-    CREATE INDEX IF NOT EXISTS idx_publish_records_item
-      ON publish_records(schedule_item_id);
-    CREATE INDEX IF NOT EXISTS idx_publish_records_status
-      ON publish_records(status);
 
     CREATE TABLE IF NOT EXISTS leads (
       id                    TEXT PRIMARY KEY,
@@ -541,17 +495,6 @@ export function applyBaselineSchema(d: any) {
     CREATE INDEX IF NOT EXISTS idx_contracts_status ON contracts(status);
   `);
 
-  // 存量库迁移：schedule_items 补投放置放列（新库已含在上方建表语句外，统一走 ALTER 兜底）
-  const cols = (d.prepare('PRAGMA table_info(schedule_items)').all() as { name: string }[]).map(
-    (c) => c.name
-  );
-  if (!cols.includes('published_url')) {
-    d.exec('ALTER TABLE schedule_items ADD COLUMN published_url TEXT');
-  }
-  if (!cols.includes('channel_account_id')) {
-    d.exec('ALTER TABLE schedule_items ADD COLUMN channel_account_id TEXT');
-  }
-
   // 存量库迁移：b2b_browse_sessions 补 FR-F4 检查点两列（T-F4-002，ADR-0011）
   const sessCols = (d.prepare('PRAGMA table_info(b2b_browse_sessions)').all() as Array<{ name: string }>).map((c) => c.name);
   if (!sessCols.includes('stage_cursor')) d.exec('ALTER TABLE b2b_browse_sessions ADD COLUMN stage_cursor TEXT');
@@ -622,32 +565,6 @@ export function applyBaselineSchema(d: any) {
     if (!tcols.includes(col)) {
       d.exec(`ALTER TABLE tickets ADD COLUMN ${col} ${def}`);
     }
-  }
-
-  // 首次启动时插入默认 content_plans 记录
-  const existing = d.prepare('SELECT COUNT(*) AS c FROM content_plans').get().c;
-  if (existing === 0) {
-    const now = new Date().toISOString();
-    const insert = d.prepare(`
-      INSERT INTO content_plans (platform, weekly_target, directions, updated_at)
-      VALUES (@platform, @weeklyTarget, @directions, @updatedAt)
-    `);
-    const defaults = [
-      { platform: 'TikTok', directions: ['陶瓷装修案例', '产品实测', '装修避坑', '优惠活动'] },
-      { platform: 'WeChatChannels', directions: ['本地装修案例', '瓷砖铺贴效果', '产品质感实测', '线上专属优惠'] },
-      { platform: 'OfficialAccount', directions: ['陶瓷装修知识', '产品解读', '门店活动', '客户案例复盘'] },
-    ];
-    const tx = d.transaction((rows: typeof defaults) => {
-      for (const r of rows) {
-        insert.run({
-          platform: r.platform,
-          weeklyTarget: 2,
-          directions: JSON.stringify(r.directions),
-          updatedAt: now,
-        });
-      }
-    });
-    tx(defaults);
   }
 
   // 存量库迁移：leads 表 CHECK 约束补 'Converted' 状态

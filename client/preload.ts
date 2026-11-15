@@ -127,23 +127,6 @@ const bridge: BridgeApi = {
     recognize: (base64) => ipcRenderer.invoke('ocr:recognize', base64),
     isAvailable: () => ipcRenderer.invoke('ocr:isAvailable'),
   },
-  ops: {
-    scheduleList: (query) => ipcRenderer.invoke('ops:scheduleList', query),
-    scheduleGet: (id) => ipcRenderer.invoke('ops:scheduleGet', id),
-    scheduleAdd: (item) => ipcRenderer.invoke('ops:scheduleAdd', item),
-    scheduleUpdate: (id, patch) => ipcRenderer.invoke('ops:scheduleUpdate', id, patch),
-    scheduleRemove: (id) => ipcRenderer.invoke('ops:scheduleRemove', id),
-    scheduleClear: () => ipcRenderer.invoke('ops:scheduleClear'),
-    planList: () => ipcRenderer.invoke('ops:planList'),
-    planUpdate: (platform, patch) => ipcRenderer.invoke('ops:planUpdate', platform, patch),
-    opsPlanGet: (weekStart) => ipcRenderer.invoke('ops:opsPlanGet', weekStart),
-    opsPlanSave: (plan) => ipcRenderer.invoke('ops:opsPlanSave', plan),
-    opsPlanClear: () => ipcRenderer.invoke('ops:opsPlanClear'),
-    ticketLogList: (limit) => ipcRenderer.invoke('ops:ticketLogList', limit),
-    ticketLogAdd: (title, platform) => ipcRenderer.invoke('ops:ticketLogAdd', title, platform),
-    ticketLogClear: () => ipcRenderer.invoke('ops:ticketLogClear'),
-    dbPath: () => ipcRenderer.invoke('ops:dbPath'),
-  },
   lead: {
     list: (query) => ipcRenderer.invoke('lead:list', query),
     get: (id) => ipcRenderer.invoke('lead:get', id),
@@ -215,33 +198,13 @@ const bridge: BridgeApi = {
     count: () => ipcRenderer.invoke('ticket:count'),
   },
   channel: {
-    describeAll: () => ipcRenderer.invoke('channel:describeAll'),
     accountList: () => ipcRenderer.invoke('channel:accountList'),
     accountSave: (input) => ipcRenderer.invoke('channel:accountSave', input),
     accountRemove: (id) => ipcRenderer.invoke('channel:accountRemove', id),
-    testConnection: (id) => ipcRenderer.invoke('channel:testConnection', id),
-    testLogin: (id) => ipcRenderer.invoke('channel:testLogin', id),
-    // OP-26 会话监控 / 维护
-    sessionSnapshot: (accountId) => ipcRenderer.invoke('channel:sessionSnapshot', accountId),
-    sessionProbe: (accountId) => ipcRenderer.invoke('channel:sessionProbe', accountId),
-    sessionClear: (accountId) => ipcRenderer.invoke('channel:sessionClear', accountId),
-    // OP-24 渠道发布脚本（半自动架构的自动化发布动作）
-    browserPublishFill: (accountId, payload) =>
-      ipcRenderer.invoke('channel:browserPublishFill', accountId, payload),
-    browserPublishSend: (accountId) => ipcRenderer.invoke('channel:browserPublishSend', accountId),
-    publish: (id, payload) => ipcRenderer.invoke('channel:publish', id, payload),
-    // 浏览器登录会话
+    // 账号登录会话（BrowserView 扫码 + Cookie 持久化）
     openLoginWindow: (id) => ipcRenderer.invoke('channel:openLoginWindow', id),
     closeLoginWindow: (id) => ipcRenderer.invoke('channel:closeLoginWindow', id),
-    checkLoginStatus: (id) => ipcRenderer.invoke('channel:checkLoginStatus', id),
     listOpenLoginWindows: () => ipcRenderer.invoke('channel:listOpenLoginWindows'),
-    // 发布记录（publish_records 真值表）
-    publishRecordList: (itemId) => ipcRenderer.invoke('channel:publishRecordList', itemId),
-    publishRecordClear: () => ipcRenderer.invoke('channel:publishRecordClear'),
-    publishRecordStart: (input) => ipcRenderer.invoke('channel:publishRecordStart', input),
-    publishRecordAdvance: (id, patch) => ipcRenderer.invoke('channel:publishRecordAdvance', id, patch),
-    publishRecordRemoveByItem: (scheduleItemId) =>
-      ipcRenderer.invoke('channel:publishRecordRemoveByItem', scheduleItemId),
   },
   contract: {
     list: (query) => ipcRenderer.invoke('contract:list', query),
