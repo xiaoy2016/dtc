@@ -246,7 +246,43 @@ footer{border-top:2px solid var(--ink);margin-top:34px;padding-top:12px;font-siz
 <li><b>门槛</b>：npx tsc 双跑（frontend + electron）0 错误；npm test 全绿报新基线；采集铁律不破（截图/OCR 管线与判定移交零改动）</li>
 </ul>
 
-<footer><span>智客 DTC · 11-获客采集重设计.html</span><span>v1.2 · 2026-11-15 · 工作流 LOG-005 决议落地</span></footer>
+<h2>九、T-AC-004 断点记忆实现设计（ADR-0024 落实 · 2026-11-15）</h2>
+<p style="font-size:13px;color:var(--soft)"><b>域定义</b>：content-cursor = 巡航导航层的「已浏览内容单元」记忆——只加导航层过滤（已浏览过的内容单元不进详情页队列，省浏览动作），不改节奏/截图/判定（采集铁律不破）。<b>与 T-AC-005 分工边界</b>：cursor 解决「不重复进详情页」（导航层跳过），指纹去重解决「进了队列也不重截」（截图层去重）——两者同源内容键（platform + contentId 归一化 URL），一次记录两用。<b>与 b2b check_point（FR-F4）合流语义</b>：b2b 引擎页级检查点（sqlite UPSERT + interrupted/paused 恢复核对）独立存储不动；mining cursor 独立 JSON 存储但恢复语义对齐——run 恢复/跨批次重跑时先消费 cursor 增量推进，崩溃与次日续跑都不重复浏览。</p>
+
+<h3>9.1 键结构（内容单元级 · ShotMeta 共享结构纪律）</h3>
+<table>
+<tr><th style="width:230px">要素</th><th>口径</th></tr>
+<tr><td class="k">粒度</td><td>内容单元（网页/文章/视频/笔记详情页）——搜索/列表页是关键词入口不是内容单元，不记不滤</td></tr>
+<tr><td class="k">键</td><td>platform + contentId；contentId = URL 归一化（<code>normalizeContentKey</code>：取 origin+pathname，去 query/fragment/尾部斜杠；解析失败回退去 fragment 原串）——<code>?xsec_token</code>/<code>?from</code> 等参数与追踪尾巴不参与键，同内容异参数归一；postId 提取与评论集指纹是 T-AC-005 范畴，本层不做平台 id 抽取</td></tr>
+<tr><td class="k">分组</td><td>账号+platform 二维组（<code>&lt;accountId|public&gt;|&lt;platform&gt;</code>）：同账号同平台互为重复浏览面；公域巡逻组独立（accountId 缺省记 'public'）</td></tr>
+<tr><td class="k">值 ContentCursorEntry</td><td>contentId / lastCapturedAt（ISO）/ runId（记录批次）/ commentCursor（评论采集进度，现有采集无评论分页语义，<b>记 null 占位</b>，分页续采留 T-AC-005 后扩展）——类型落 mining/types.ts（ShotMeta 同款共享结构，contract.ts re-export）</td></tr>
+<tr><td class="k">容量护栏</td><td>每组上限 5000 条（MAX_CURSOR_ENTRIES），超限按 lastCapturedAt 淘汰最旧（LRU：重浏览刷新移尾）</td></tr>
+</table>
+
+<h3>9.2 持久化（mining-cursor.json · 独立文件）</h3>
+<p style="font-size:13px"><b>落 <code>userData/mining-cursor.json</code> 新文件而非扩展 run-state.json 同文件</b>——硬性原因：run-state.json 在 finishRun 被 clearPersistedRunState 整文件删除（批次级现场即抛），cursor 是跨批次长期记忆，共存必丢。写入时机 = <b>每个详情页处理完即写</b>（优雅收尾与崩溃都最多丢一条在途记录）；原子写（tmp + rename，mining-state 同款）；读盘懒加载容错（文件缺失/畸形/字段缺失从空开始——旧版本无此文件即无 cursor，天然兼容）。模块面（client/services/mining/content-cursor.ts，electron 依赖仅 app.getPath）：normalizeContentKey / cursorHas（消费判定）/ cursorMarkCaptured（记录+LRU+落盘）/ cursorReload（重读盘，恢复消费依据）/ cursorReset（显式重置 API——Agent/UI 入口留 T-AC-007 接线，platform/accountId 可选过滤，无参全清）/ cursorSize（可观测）。</p>
+
+<h3>9.3 消费与写入挂点（cruise.ts · 导航层过滤）</h3>
+<table>
+<tr><th style="width:250px">挂点</th><th>语义</th></tr>
+<tr><td class="k">下钻链接入队（extractAndQueueDrills）</td><td>extractLinksScript 抽到的详情链接，visited（run 内）查重后 cursorHas 判定——已浏览内容<b>不入队不浏览</b>，skippedByCursor +1 并 pushLog 跳过原因（批次内每条一条）</td></tr>
+<tr><td class="k">拟人点击兜底（clickDrillScript 后 location.href）</td><td>同判定：命中 cursor 不入队不点击展开，计数+日志</td></tr>
+<tr><td class="k">首级目标（buildTargetUrls）不滤</td><td>首级 URL 是用户任务的搜索/关键词入口（手动两步模式的 drill=true 详情页 = 用户显式指定页面），显式意图不拦；手动两步模式写入照常（记录无害），过滤不消费</td></tr>
+<tr><td class="k">写入时机</td><td>详情页（drill）滚动循环结束且未被验证码拉黑（skipPage=false）→ cursorMarkCaptured（lastCapturedAt=当前/runId=本批）；页面加载失败/黑名单/等待中止不写——下次重试</td></tr>
+</table>
+<p style="font-size:12.5px"><b>跨批次/次日重跑过滤（P1「反复截图」核心解）</b>：新 runId 同账号同关键词批次，下钻抽到的已浏览内容在入队前被 cursor 拦截——不再打开详情页，也就没有滚动与截图；同 run 内仍由 visited 去重（不变）。run 恢复语义：mining run-state 崩溃残留由用户重启批次（批次级互斥不变），cursor 在新批次下钻时直接消费——「恢复先消费 cursor」与 b2b reconcile 对齐。</p>
+
+<h3>9.4 可观测（skippedByCursor · 参照 shots/rhythm 指标模式）</h3>
+<p style="font-size:13px">契约 MiningCruiseStatus 与 MiningRunSummary 新增 <code>skippedByCursor: number</code>（本批次 cursor 命中跳过的详情页数）：① MiningCruiseStatus 随既有轮询进巡航进度面板（跳过发生时刷新）；② MiningRunSummary 批次汇总（终值）；③ 收尾 pushLog「cursor 跳过 X 个已浏览详情页」；④ cursorSize（全组条目数）随设计稿记录，暂不进面板（T-AC-005 指纹表落库后一并透出）。</p>
+
+<h3>9.5 测试与验证门槛</h3>
+<ul style="font-size:13px;margin:6px 0 6px 20px">
+<li><b>content-cursor 单测</b>（test/mining/content-cursor.test.ts）：normalizeContentKey 归一化（去参数/去 fragment/尾部斜杠/解析失败回退）；mark→has 命中与跨 runId 刷新（LRU 移尾）；容量淘汰（5001 条淘汰最旧且后写可查）；持久化往返（cursorReload 跨进程模拟——崩溃/次日重跑恢复消费）与畸形/缺字段容错；cursorReset 过滤维度（组级/全清）；run-state.json 无 cursor 字段兼容（run-state 与 cursor 文件互不干扰）；skippedByCursor 契约零值就位（run-state 初始状态）</li>
+<li><b>不许动</b>：cruise-recovery / 注入 / 迁移框架用例</li>
+<li><b>门槛</b>：npx tsc 双跑（frontend + electron）0 错误；npm test 全绿报新基线；采集铁律不破（只加导航层过滤，节奏/截图/判定零改动）</li>
+</ul>
+
+<footer><span>智客 DTC · 11-获客采集重设计.html</span><span>v1.3 · 2026-11-15 · 工作流 LOG-005 决议落地</span></footer>
 </div>
 </body>
 </html>
