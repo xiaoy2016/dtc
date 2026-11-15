@@ -271,21 +271,32 @@ export function getOrCreateContainer(
     backgroundColor: '#ffffff',
     autoHideMenuBar: true,
     show: false,
+    title: '扫码登录（完成后可直接关闭本窗口回到主界面）',
     webPreferences: {
       session: ses,
       contextIsolation: true, nodeIntegration: false, sandbox: false, partition,
     },
   });
+  // 关联主窗口（T-FIX-005）：同应用分组，登录窗遮挡时可从主窗唤起
+  const parentWin = hostWinGetter();
+  if (parentWin && !parentWin.isDestroyed()) {
+    try { win.setParentWindow(parentWin); } catch {}
+  }
 
   // 每页加载完成后注入反自动化 patch（清 webdriver / plugins / languages 等特征）
   win.webContents.on('did-finish-load', () => {
     win.webContents.executeJavaScript(ANTI_DETECT_JS).catch(() => {});
   });
 
-  // 用户点关闭按钮 → 先 resolve closedPromise（让所有等待立即收到信号）→ 再 hide
+  // 用户点关闭按钮 → 先 resolve closedPromise（让所有等待立即收到信号）→ 再 hide，并把焦点归还主窗
   win.on('close', (e) => {
     try { onClosed(); } catch {}
     if (!win.isDestroyed()) { e.preventDefault(); win.hide(); }
+    const parentWin = hostWinGetter();
+    if (parentWin && !parentWin.isDestroyed()) {
+      parentWin.show();
+      parentWin.focus();
+    }
   });
 
   win.on('closed', () => { containers.delete(accountId); });
