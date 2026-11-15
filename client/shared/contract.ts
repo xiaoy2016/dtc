@@ -1242,11 +1242,13 @@ export interface MiningCruiseStatus {
   shots: ShotMetrics;
   /** 拟人节奏状态组（T-AC-003：本 run 会话取定/冷却截止/今日已浏览数/参数快照） */
   rhythm: RhythmStatus;
+  /** 本批次 cursor 命中跳过的已浏览详情页数（T-AC-004：断点记忆导航层过滤的可观测） */
+  skippedByCursor: number;
 }
 
 /** 巡航截图元数据（T-AC-002 落盘存证：队列只持元数据，原图经 mining:getShotImage 按需读取） */
-import type { ShotMeta, ShotAnalysisReport, ShotMetrics, ShotSourceKind, RhythmParams, RhythmStatus } from '../services/mining/types';
-export type { ShotMeta, ShotAnalysisReport, ShotMetrics, ShotSourceKind, RhythmParams, RhythmStatus } from '../services/mining/types';
+import type { ShotMeta, ShotAnalysisReport, ShotMetrics, ShotSourceKind, RhythmParams, RhythmStatus, ContentCursorEntry } from '../services/mining/types';
+export type { ShotMeta, ShotAnalysisReport, ShotMetrics, ShotSourceKind, RhythmParams, RhythmStatus, ContentCursorEntry } from '../services/mining/types';
 
 /** 采集到的评论候选（主进程解析产出；渲染层 AI 分析后经 commentLead:upsert 入库） */
 export interface MiningCandidate {
@@ -1273,6 +1275,8 @@ export interface MiningRunSummary {
   shots: ShotMetrics;
   /** 拟人节奏状态（T-AC-003；finally 登记冷却后取值，cooldownUntil 反映本批登记结果） */
   rhythm: RhythmStatus;
+  /** 本批次 cursor 命中跳过的已浏览详情页数（T-AC-004：跨批次/次日重跑不重复浏览的度量） */
+  skippedByCursor: number;
 }
 
 /** 待确认互动项（L1 确认队列；私信只有确认后才会发送） */

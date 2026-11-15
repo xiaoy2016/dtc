@@ -76,6 +76,23 @@ export function zeroShotMetrics(): ShotMetrics {
   };
 }
 
+// ---------- 断点记忆 content-cursor（T-AC-004 · ADR-0024；共享结构纪律同 ShotMeta） ----------
+
+/**
+ * 内容单元游标记录（导航层「已浏览」记忆单元；T-AC-005 指纹表同源内容键）。
+ * 持久化于 userData/mining-cursor.json，按「账号|platform」二维分组。
+ */
+export interface ContentCursorEntry {
+  /** 内容键（normalizeContentKey 归一化 URL：origin+pathname，去参数/fragment） */
+  contentId: string;
+  /** 最近一次完整浏览时间（ISO） */
+  lastCapturedAt: string;
+  /** 记录时的批次 runId */
+  runId: string;
+  /** 评论采集进度（现有采集无评论分页语义，null 占位；分页续采留 T-AC-005 后扩展） */
+  commentCursor: string | null;
+}
+
 // ---------- 拟人节奏（T-AC-003 · ADR-0023；共享结构纪律同 ShotMeta） ----------
 
 /** 节奏参数（全部 ms / px；保守默认，注释即口径——DEFAULT_RHYTHM 实现在 rhythm.ts） */

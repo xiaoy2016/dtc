@@ -35,6 +35,7 @@ import {
   startRun,
 } from './run-state';
 import { captureShot, clearShots, shotsMetrics } from './shot-queue';
+import { cursorHas, cursorMarkCaptured } from './content-cursor';
 import {
   buildRhythmStatus,
   createRhythm,
@@ -236,6 +237,8 @@ export async function miningRun(
   let finalStatus: 'Done' | 'Aborted' = 'Done';
   /** 本批次已入队截图数（OCR 盯盘产出度量） */
   let enqueuedShots = 0;
+  /** 本批次 cursor 命中跳过的已浏览详情页数（T-AC-004 断点记忆可观测） */
+  let skippedByCursor = 0;
   /** 本批次验证码出现次数 */
   let captchaCount = 0;
   /** 验证码/登录墙等待超时 → 中止批次 */
@@ -288,6 +291,7 @@ export async function miningRun(
     collected: 0,
     qualified: 0,
     failed,
+    skippedByCursor: 0,
   });
   pushLog(
     'collect',
@@ -454,6 +458,14 @@ export async function miningRun(
       for (const u of rawLinks) {
         if (typeof u !== 'string' || drillItems.length >= budget) break;
         if (visited.has(u) || queue.some((q) => q.url === u) || drillItems.some((d) => d.url === u)) continue;
+        // T-AC-004 断点记忆：跨批次/次日重跑已浏览的内容单元不再入队（省浏览动作，
+        // 不重复打开详情页也就没有滚动与截图）；首级目标不滤（用户任务显式入口）
+        if (cursorHas(item.target.platform, item.target.accountId, u)) {
+          skippedByCursor += 1;
+          setStatus({ skippedByCursor });
+          pushLog('collect', `${collector.label} cursor 命中：已浏览内容跳过（断点记忆）`, u.slice(0, 70));
+          continue;
+        }
         drillItems.push({ target: item.target, url: u, drill: true });
       }
       if (drillItems.length > 0) {
@@ -574,6 +586,8 @@ export async function miningRun(
 
       // 搜索页下钻：抽取详情页链接插到队首，优先进入视频/笔记评论区（仅首级页面下钻）
       const skipPage = cap0 === 'blacklist';
+      /** 本页任一时机被验证码拉黑（拉黑页未正常浏览，不写 cursor——下次重试） */
+      let blacklisted = skipPage;
       let drillBudget = Math.min(cruise.drillPerTarget, collector.maxDrillTargets ?? 6);
       let clickTried = false;
       let pageDrilled = 0;
@@ -661,7 +675,10 @@ export async function miningRun(
 
         // 验证码检测（每轮滚动后；命中即暂停等人工）
         const cap = await handleCaptcha(container, collector.label, item.url);
-        if (cap === 'stopped' || cap === 'blacklist') break;
+        if (cap === 'stopped' || cap === 'blacklist') {
+          if (cap === 'blacklist') blacklisted = true;
+          break;
+        }
         if (cap === 'resumed') {
           // 刚过验证处于风控敏感期：放慢恢复节奏
           await sleep(rhythm.resumeCalmMs());
@@ -699,6 +716,14 @@ export async function miningRun(
                   (href.includes('/video/') || href.includes('/note/') || href.includes('modal_id=')) &&
                   !visited.has(href)
                 ) {
+                  // T-AC-004 断点记忆：点击已发生但目标已浏览过 → 不入队不重看
+                  //（浏览器随队列下一目标自然跳走，不重复打开与截图）
+                  if (cursorHas(item.target.platform, item.target.accountId, href)) {
+                    skippedByCursor += 1;
+                    setStatus({ skippedByCursor });
+                    pushLog('collect', `${collector.label} cursor 命中：已浏览内容跳过（断点记忆）`, href.slice(0, 70));
+                    break;
+                  }
                   queue.unshift({ target: item.target, url: href, drill: true });
                   setStatus({ targetsTotal: getCruiseStatus().targetsTotal + 1 });
                   pageDrilled += 1;
@@ -744,6 +769,18 @@ export async function miningRun(
         );
       }
 
+      // T-AC-004 断点记忆：详情页完整处理完即记录（写入时机 = 每个详情页处理完，
+      // 优雅收尾与崩溃都最多丢一条在途记录）；验证码拉黑页未正常浏览不记——下次重试。
+      // 人工停止/超时中断时页面已浏览过一部分（截图已发生），照记——重跑不再重截。
+      if (item.drill && !blacklisted) {
+        cursorMarkCaptured({
+          platform: item.target.platform,
+          ...(item.target.accountId ? { accountId: item.target.accountId } : {}),
+          url: item.url,
+          runId,
+        });
+      }
+
       setStatus({ targetsDone: getCruiseStatus().targetsDone + 1 });
       pushLog('collect', `${collector.label} 本页巡航完成：本批截图累计 ${enqueuedShots} 张`);
     }
@@ -752,7 +789,7 @@ export async function miningRun(
     const shots = shotsMetrics();
     pushLog(
       'collect',
-      `巡航结束：截图 ${shots.enqueued} 张（护栏淘汰 ${shots.dropped}，拉取 ${shots.pulled}）｜验证码 ${captchaCount} 次｜页面失败 ${failed}`
+      `巡航结束：截图 ${shots.enqueued} 张（护栏淘汰 ${shots.dropped}，拉取 ${shots.pulled}）｜验证码 ${captchaCount} 次｜页面失败 ${failed}｜cursor 跳过已浏览详情页 ${skippedByCursor} 个`
     );
   } finally {
     finishRun();
@@ -801,6 +838,7 @@ export async function miningRun(
       detailsToday: limits.getDetailsToday?.() ?? 0,
       dailyDetailCap: limits.dailyDetailCap ?? 0,
     }),
+    skippedByCursor,
   };
 }
 

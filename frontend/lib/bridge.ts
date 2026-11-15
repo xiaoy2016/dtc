@@ -382,6 +382,7 @@ const fallback: BridgeApi = {
         dailyDetailCap: 0,
         params: DEFAULT_RHYTHM,
       },
+      skippedByCursor: 0,
     }),
     pullShots: async () => [],
     getShotImage: async () => '',
