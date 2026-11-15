@@ -16,7 +16,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { app, session } from 'electron';
-import type { CollectorAccount, CollectorAccountInput } from '../../shared/contract';
+import type { AccountStatus, CollectorAccount, CollectorAccountInput } from '../../shared/contract';
 import {
   accountList,
   accountGet,
@@ -37,6 +37,46 @@ const LOGIN_COOKIE_HINTS: Record<string, string[]> = {
 };
 
 const loginMarkedWindows = new WeakSet<Electron.BrowserWindow>();
+const loginWatchedSessions = new WeakSet<Electron.Session>();
+
+/**
+ * 登录窗 cookie 实时监听（T-FIX-009，用户拍板「就登录和退出」的行为闭环）：
+ * 平台页内点「退出」后提示 cookie 消失 → 立即落「未登录」；扫码成功 cookie 出现 →
+ * 立即落「已登录」（不必等关窗判定）。WeakSet 按 session 防重复注册（同分区多次开窗）。
+ * 边界：平台退出不删本地 cookie 只吊销服务端会话时无法感知（cookie 在=已登录），
+ * 此时走「重新登录」强制清数据。
+ */
+function watchLoginWindow(
+  id: string,
+  platform: string,
+  nativeWin: Electron.BrowserWindow
+): void {
+  const ses = nativeWin.webContents.session;
+  if (loginWatchedSessions.has(ses)) return;
+  loginWatchedSessions.add(ses);
+  const hints = LOGIN_COOKIE_HINTS[platform] ?? [];
+  const rejudge = async () => {
+    try {
+      if (nativeWin.isDestroyed()) return;
+      const cookies = await ses.cookies.get({});
+      const hit =
+        hints.length === 0
+          ? cookies.length > 0
+          : cookies.some((c) => hints.some((h) => c.name.includes(h)));
+      const cur = accountGet(id);
+      if (!cur) return;
+      const next: AccountStatus = hit ? 'connected' : 'unverified';
+      if (cur.status !== next) accountUpdateStatus(id, next);
+    } catch {
+      /* 读取竞态：忽略，等下一次 change */
+    }
+  };
+  ses.cookies.on('changed', (_e, cookie) => {
+    // 只对提示名相关 cookie 反应，过滤登录页噪音
+    if (hints.length > 0 && !hints.some((h) => cookie.name.includes(h))) return;
+    void rejudge();
+  });
+}
 
 async function markLoginFromCookies(accountId: string, platform: string, win: Electron.BrowserWindow) {
   if (loginMarkedWindows.has(win) || win.isDestroyed()) return;
@@ -171,6 +211,7 @@ export async function openLoginWindow(accountId: string) {
   // 窗口模式 c.win 即原生 BrowserWindow（类型被 ContainerHost 包装）；内嵌模式无 close 语义，跳过
   const nativeWin = c.win as unknown as Electron.BrowserWindow;
   if (!c.embedded && typeof nativeWin.on === 'function') {
+    watchLoginWindow(account.id, account.platform, nativeWin);
     nativeWin.on('close', () => {
       void markLoginFromCookies(account.id, account.platform, nativeWin);
     });
