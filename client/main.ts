@@ -6,6 +6,7 @@ import type {
   OpenFileOptions,
   SaveFileOptions,
   CommentLeadStage,
+  CommentLeadQuality,
 } from './shared/contract';
 import { store } from './services/store';
 import {
@@ -55,6 +56,7 @@ import {
   commentLeadGet,
   commentLeadUpsertBatch,
   commentLeadAdvance,
+  commentLeadSetQuality,
   commentLeadLinkLead,
   commentLeadImportAtomic,
   commentLeadRemove,
@@ -605,6 +607,10 @@ function registerIpc() {
   ipcMain.handle('commentLead:upsert', guard((_e: any, items: any) => commentLeadUpsertBatch(items)));
   ipcMain.handle('commentLead:advance', guard((_e: any, id: string, toStage: string, logEntry?: any) =>
     commentLeadAdvance(id, toStage as CommentLeadStage, logEntry)
+  ));
+  // T-AC-007 mark_lead：人工质检标记（quality 更新 + mark 轨迹留痕，duplicate 不可人工设置）
+  ipcMain.handle('commentLead:setQuality', guard((_e: any, id: string, quality: string, logEntry?: any) =>
+    commentLeadSetQuality(id, quality as Exclude<CommentLeadQuality, 'duplicate'>, logEntry)
   ));
   ipcMain.handle('commentLead:linkLead', guard((_e: any, id: string, leadId: string) =>
     commentLeadLinkLead(id, leadId)

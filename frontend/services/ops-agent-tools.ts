@@ -1,23 +1,27 @@
 /**
  * 获客 Agent 工具层（v0.3 M3 · T5/T6，FR-A6；v0.4 T-DL-001 运营工具组下线后收缩，
- * T-AC-001 采集账号写工具四件套重建 WRITE_TOOLS 0→2）
+ * T-AC-001 采集账号写工具四件套重建 WRITE_TOOLS 0→2，T-AC-007 获客写工具组 2→5）
  *
  * 安全约束（PRD §4.7）：LLM 只提出工具调用意图，不拥有工具权限。
  * 权限、参数合法性、实体状态、确认有效性和幂等性由本层应用代码执行，
  * 禁止仅依靠 system prompt 保证安全。
  *
  * 结构：
- * - TOOLS：6 只读 + 2 写入工具的声明式注册表（唯一名称/用途/参数契约/确认分级）
+ * - TOOLS：6 只读 + 5 写入工具的声明式注册表（唯一名称/用途/参数契约/确认分级）
  *   ——原 12 个运营写工具与 7 个运营只读工具已随 v0.4 内容运营域下线删除；
- *   采集账号写工具（save_account/remove_account）按 L-1A 四件套约定随 T-AC-001 注册；
- *   其余获客写工具组随 T-AC-007 重建
+ *   采集账号写工具（save_account/remove_account）随 T-AC-001 注册；
+ *   获客写工具 mark_lead/add_followup/start_cruise 随 T-AC-007 注册（四件套齐备）
  * - validateToolCall：schema 校验（缺字段/错类型/非法枚举/超范围/未知字段/未知工具均拒绝）
+ * - precheckWriteTool：写意图确认前预检（实体存在性校验，拒绝则不进确认卡零写入）
  * - executeReadTool / executeWriteTool：只读执行挂点 / 写入执行挂点
+ *   （mark_lead 支持批量 1~20 与部分成功语义：成功 N/跳过 M/失败 K，失败项不中断）
  */
 import { bridge } from '@/lib/bridge';
 import { todayStr, addDays } from '@/lib/utils';
 import { useSettingsStore } from '@/store/settings';
+import { useMiningStore } from '@/store/mining';
 import type { OpsPlan } from '@/types';
+import type { CommentLeadRecord, MiningRunTarget } from '../../client/shared/contract';
 
 /* ------------------------------ 参数契约 ------------------------------ */
 
@@ -107,9 +111,8 @@ export const READ_TOOLS: ToolDef[] = [
 ];
 
 /**
- * 写入工具（v0.4 T-AC-001 采集账号域：2 项，四件套齐备）；
- * 其余获客写工具组随 T-AC-007 重建——按 L-1A 四件套约定补 ToolDef /
- * executeWriteTool case / buildConfirmationPreview case / checkEntityFreshness 分支。
+ * 写入工具（v0.4 T-AC-001 采集账号域 2 项 + T-AC-007 获客写工具组 3 项，四件套齐备）；
+ * 确认分级纪律：全部 single（线索标记/跟进可逆，巡航发起有日上限+节奏护栏兜底）。
  */
 export const WRITE_TOOLS: ToolDef[] = [
   {
@@ -134,6 +137,77 @@ export const WRITE_TOOLS: ToolDef[] = [
     confirm: 'single',
     params: {
       id: { type: 'string', description: '采集账号 id（先经 get_accounts 查询获得）', required: true, min: 1 },
+    },
+  },
+  {
+    name: 'mark_lead',
+    description: '标记评论线索的质检质量标签（verified=复核通过 / invalid=无效线索 / pending_review=待复核），支持单条或批量（最多 20 条），标记理由随执行轨迹留档；不合并重复线索、不改系统 duplicate 标签、不动 leads 表复核体系',
+    kind: 'write',
+    confirm: 'single',
+    params: {
+      leadId: { type: 'string', description: '单条线索 id（先经 get_leads 查询获得；与 leadIds 二选一）', min: 1 },
+      leadIds: {
+        type: 'array',
+        description: '批量线索 id 列表（1~20 条；与 leadId 二选一，同时给出时以 leadIds 为准）',
+        min: 1,
+        max: 20,
+        items: { type: 'string', description: '线索 id', min: 1 },
+      },
+      quality: {
+        type: 'string',
+        description: '目标质量标签',
+        required: true,
+        enum: ['verified', 'invalid', 'pending_review'],
+      },
+      reason: { type: 'string', description: '标记理由（可选，≤200 字，随执行轨迹留档）', max: 200 },
+    },
+  },
+  {
+    name: 'add_followup',
+    description: '为评论线索登记一条人工跟进任务（备注必填，可指定到期日期，到期后进入今日待跟进清单）；不代发任何消息、不推进线索阶段',
+    kind: 'write',
+    confirm: 'single',
+    params: {
+      leadId: { type: 'string', description: '线索 id（先经 get_leads 查询获得）', required: true, min: 1 },
+      note: { type: 'string', description: '跟进备注（≤500 字）', required: true, min: 1, max: 500 },
+      dueDate: { type: 'string', description: '到期日期 YYYY-MM-DD（可选；填写后进入到期提醒清单）' },
+    },
+  },
+  {
+    name: 'start_cruise',
+    description: '发起一次公域巡航采集批次（平台+关键词搜索，单批次互斥；浏览节奏/时段白名单/日上限等护栏由系统控制，你无权调整），进度见巡航执行台；不能中止进行中的批次',
+    kind: 'write',
+    confirm: 'single',
+    params: {
+      targets: {
+        type: 'array',
+        description: '巡航目标组（1~3 组，每组一个平台）',
+        required: true,
+        min: 1,
+        max: 3,
+        items: {
+          type: 'object',
+          description: '巡航目标组：一个平台 + 一组搜索关键词',
+          properties: {
+            platform: {
+              type: 'string',
+              description: '公域采集平台',
+              required: true,
+              enum: ['PublicDouyin', 'PublicRedNote', 'PublicKuaishou', 'PublicZhihu', 'PublicTieba'],
+            },
+            keywords: {
+              type: 'array',
+              description: '搜索关键词（每组 1~5 个，每个关键词一个搜索页目标）',
+              required: true,
+              min: 1,
+              max: 5,
+              items: { type: 'string', description: '搜索关键词', min: 1 },
+            },
+          },
+        },
+      },
+      accountId: { type: 'string', description: '采集账号 id（可选；缺省自动选择已连接账号，无可用账号时以公域巡逻模式执行）', min: 1 },
+      maxDetails: { type: 'number', description: '每组目标下钻详情页上限（可选，1~120，不超过日上限）', min: 1, max: 120 },
     },
   },
 ];
@@ -408,14 +482,14 @@ export async function executeReadTool(
   }
 }
 
-/* ------------------------------ 写入工具执行（T6） ------------------------------ */
+/* ------------------------------ 写入工具执行（T6 · T-AC-007 扩充） ------------------------------ */
 
 export interface WriteToolOutcome extends ToolResult {
   /** 执行摘要（回执话术由服务层组织） */
   summary?: string;
-  /** 生成内容工具的完整内容预览（内容卡展示）——载体随 T-AC-007 重建 */
+  /** 生成内容工具的完整内容预览（内容卡展示）——运营内容工具已下线，暂无载体 */
   contentPreview?: { itemId: string; title: string; kind: 'article' | 'video'; text: string };
-  /** 计划卡数据（apply_ops_plan 成功后展示）——载体随 T-AC-007 重建 */
+  /** 计划卡数据（apply_ops_plan 成功后展示）——运营计划工具已下线，暂无载体 */
   plan?: OpsPlan;
 }
 
@@ -428,9 +502,157 @@ const ACCOUNT_PLATFORM_LABEL: Record<string, string> = {
   Kuaishou: '快手',
 };
 
+/** 公域巡航平台中文名（start_cruise 回执/确认卡可读性） */
+const CRUISE_PLATFORM_LABEL: Record<string, string> = {
+  PublicDouyin: '抖音',
+  PublicRedNote: '小红书',
+  PublicKuaishou: '快手',
+  PublicZhihu: '知乎',
+  PublicTieba: '贴吧',
+};
+
+/** 质检质量标签中文名（mark_lead 回执/确认卡可读性） */
+const QUALITY_LABEL: Record<string, string> = {
+  pending_review: '待复核',
+  verified: '复核通过',
+  invalid: '无效线索',
+  duplicate: '疑似同人',
+};
+
+/** 解析 mark_lead 目标线索 id 列表：leadIds（批量 1~20）优先，leadId 单条兼容 */
+function resolveLeadIds(args: Record<string, unknown>): string[] {
+  const arr = args.leadIds as string[] | undefined;
+  if (Array.isArray(arr) && arr.length > 0) return arr;
+  const single = args.leadId as string | undefined;
+  if (typeof single === 'string' && single.trim()) return [single.trim()];
+  return [];
+}
+
+/** 批量拉取线索行（mark_lead/add_followup 预检、预览、freshness 共用通道） */
+async function fetchLeadRows(
+  ids: string[]
+): Promise<{ rows: CommentLeadRecord[]; missing: string[] }> {
+  const rows: CommentLeadRecord[] = [];
+  const missing: string[] = [];
+  for (const id of ids) {
+    const row = await bridge.commentLead.get(id);
+    if (row) rows.push(row);
+    else missing.push(id);
+  }
+  return { rows, missing };
+}
+
+/** 线索实体版本摘要：id:updatedAt 串接（确认卡与 freshness 共用口径） */
+function leadVersionDigest(rows: CommentLeadRecord[]): string {
+  return rows.map((r) => `${r.id}:${r.updatedAt}`).join('|');
+}
+
 /**
- * 写入执行挂点：当前注册采集账号写工具（T-AC-001）；
- * 其余获客写工具随 T-AC-007 重建时在此补 case。
+ * 写意图确认前预检（T-AC-007）：编排层在进确认卡<b>之前</b>调用，
+ * 校验实体存在性等前置条件——拒绝则不进确认、零写入，回传原因引导模型纠错。
+ * 编排层不 if 工具名，裁决仍在本工具层（意图封闭性纪律）。
+ */
+export async function precheckWriteTool(
+  toolName: string,
+  args: Record<string, unknown>
+): Promise<{ ok: boolean; message?: string }> {
+  switch (toolName) {
+    case 'mark_lead': {
+      const ids = resolveLeadIds(args);
+      if (ids.length === 0) {
+        return { ok: false, message: '未提供目标线索：请给 leadId（单条）或 leadIds（1~20 条数组），线索 id 先经 get_leads 查询获得' };
+      }
+      const { missing } = await fetchLeadRows(ids);
+      if (missing.length > 0) {
+        return { ok: false, message: `以下线索不存在（可能已被删除），请先经 get_leads 确认：${missing.join('、')}` };
+      }
+      return { ok: true };
+    }
+    case 'add_followup': {
+      const leadId = args.leadId as string | undefined;
+      if (!leadId) {
+        return { ok: false, message: '缺少线索 id（leadId），请先经 get_leads 查询获得' };
+      }
+      const { missing } = await fetchLeadRows([leadId]);
+      if (missing.length > 0) {
+        return { ok: false, message: `线索 ${leadId} 不存在（可能已被删除），请先经 get_leads 确认` };
+      }
+      return { ok: true };
+    }
+    case 'start_cruise': {
+      const accountId = args.accountId as string | undefined;
+      if (accountId) {
+        const accounts = await bridge.accounts.list();
+        if (!accounts.some((a) => a.id === accountId)) {
+          return { ok: false, message: `采集账号 ${accountId} 不存在，请先经 get_accounts 查询获得账号 id` };
+        }
+      }
+      return { ok: true };
+    }
+    default:
+      return { ok: true };
+  }
+}
+
+/** mark_lead 部分成功明细项 */
+interface LeadMarkDelta {
+  succeeded: string[];
+  skipped: { id: string; why: string }[];
+  failed: { id: string; error: string }[];
+}
+
+/** mark_lead 执行体：逐条处理失败不中断，返回部分成功明细 */
+async function runMarkLead(
+  ids: string[],
+  quality: 'verified' | 'invalid' | 'pending_review',
+  reason: string
+): Promise<LeadMarkDelta> {
+  const delta: LeadMarkDelta = { succeeded: [], skipped: [], failed: [] };
+  for (const id of ids) {
+    try {
+      const row = await bridge.commentLead.get(id);
+      if (!row) {
+        delta.skipped.push({ id, why: '线索不存在' });
+        continue;
+      }
+      if (row.quality === quality) {
+        delta.skipped.push({ id, why: '已是该标签' });
+        continue;
+      }
+      await bridge.commentLead.setQuality(
+        id,
+        quality,
+        reason ? { at: new Date().toISOString(), action: 'mark', detail: reason } : undefined
+      );
+      delta.succeeded.push(id);
+    } catch (e) {
+      delta.failed.push({ id, error: (e as Error)?.message || String(e) });
+    }
+  }
+  return delta;
+}
+
+/** mark_lead 部分成功回执摘要：成功 N / 跳过 M / 失败 K */
+function markLeadSummary(delta: LeadMarkDelta, quality: string, reason: string): string {
+  const label = QUALITY_LABEL[quality] ?? quality;
+  const parts: string[] = [];
+  if (delta.succeeded.length > 0) {
+    parts.push(`已将 ${delta.succeeded.length} 条线索标记为「${label}」（${delta.succeeded.join('、')}）`);
+  }
+  if (delta.skipped.length > 0) {
+    parts.push(`跳过 ${delta.skipped.length} 条：${delta.skipped.map((s) => `${s.id}（${s.why}）`).join('、')}`);
+  }
+  if (delta.failed.length > 0) {
+    parts.push(`失败 ${delta.failed.length} 条：${delta.failed.map((f) => `${f.id}（${f.error}）`).join('、')}`);
+  }
+  if (reason) parts.push('标记理由已随执行轨迹留档');
+  return parts.join('；');
+}
+
+/**
+ * 写入执行挂点：采集账号写工具（T-AC-001）+ 获客写工具 mark_lead / add_followup / start_cruise（T-AC-007）。
+ * start_cruise 走既有巡航发起链路（useMiningStore.runPipeline → bridge.mining.run 同一入口，
+ * 截图消费管线在 store 内闭环），fire-and-forget 不挂住确认执行流；节奏/护栏全部主进程常量。
  */
 export async function executeWriteTool(
   name: string,
@@ -460,27 +682,169 @@ export async function executeWriteTool(
         data: { id },
       };
     }
+    case 'mark_lead': {
+      const ids = resolveLeadIds(args);
+      if (ids.length === 0) {
+        return { ok: false, message: '未提供目标线索（leadId / leadIds）', errorCode: 'LEAD_TARGET_MISSING' };
+      }
+      const quality = args.quality as 'verified' | 'invalid' | 'pending_review';
+      const reason = (typeof args.reason === 'string' ? args.reason : '').trim();
+      const delta = await runMarkLead(ids, quality, reason);
+      const total = ids.length;
+      const entities = delta.succeeded.map((id) => ({ type: 'comment_lead', id }));
+      // 部分成功语义：全部失败才算工具失败（ok:false）；有失败即带 PARTIAL_FAILED 明细
+      if (delta.failed.length === total) {
+        return {
+          ok: false,
+          message: `全部 ${total} 条线索标记失败：${delta.failed.map((f) => `${f.id}（${f.error}）`).join('、')}`,
+          errorCode: 'LEAD_MARK_FAILED',
+        };
+      }
+      return {
+        ok: true,
+        summary: markLeadSummary(delta, quality, reason),
+        data: { quality, reason: reason || null, ...delta },
+        errorCode: delta.failed.length > 0 ? 'PARTIAL_FAILED' : undefined,
+        entities,
+      };
+    }
+    case 'add_followup': {
+      const leadId = args.leadId as string;
+      const note = args.note as string;
+      const dueDate = (typeof args.dueDate === 'string' ? args.dueDate : '').trim();
+      const lead = await bridge.commentLead.get(leadId);
+      if (!lead) {
+        return { ok: false, message: `线索 ${leadId} 不存在，可能已被删除`, errorCode: 'LEAD_NOT_FOUND' };
+      }
+      // dueDate（YYYY-MM-DD）→ nextAt ISO（与 FollowUpPanel 既有约定一致）；nextAt 非空即进入期清单
+      const nextAt = dueDate ? new Date(dueDate).toISOString() : null;
+      const record = await bridge.followup.add({ leadId, note, nextAt });
+      return {
+        ok: true,
+        summary: `已为线索「${lead.authorName}」（${lead.id}）登记跟进：${note.slice(0, 60)}${note.length > 60 ? '…' : ''}${dueDate ? `；到期 ${dueDate}，届时进入今日待跟进清单` : '；未设到期日，仅记录不提醒'}`,
+        data: { followupId: record.id, leadId, dueDate: dueDate || null },
+        entities: [{ type: 'comment_lead', id: leadId }],
+      };
+    }
+    case 'start_cruise': {
+      // 占用检查（UX 前置）：主进程 startRun 仍是互斥最终裁决
+      const statusBefore = await bridge.mining.cruiseStatus();
+      if (statusBefore.running) {
+        return { ok: false, message: '巡航进行中，勿重复发起——可在巡航执行台查看当前批次进度', errorCode: 'CRUISE_BUSY' };
+      }
+      // 账号解析：缺省自动选 connected；无可用账号照常发起（公域巡逻模式，回执明示）
+      let accountId = (typeof args.accountId === 'string' ? args.accountId : '').trim();
+      let accountNote: string;
+      const accounts = await bridge.accounts.list();
+      if (accountId) {
+        const acc = accounts.find((a) => a.id === accountId);
+        if (!acc) {
+          return { ok: false, message: `采集账号 ${accountId} 不存在`, errorCode: 'ACCOUNT_NOT_FOUND' };
+        }
+        accountNote = `使用指定账号「${acc.name}」`;
+      } else {
+        const connected = accounts.find((a) => a.status === 'connected');
+        if (connected) {
+          accountId = connected.id;
+          accountNote = `自动选择已连接账号「${connected.name}」`;
+        } else {
+          accountNote = '无已连接账号，以公域巡逻模式执行（无登录态）';
+        }
+      }
+      // targets 组展开：一关键词一条搜索页目标；maxDetails → drillPerTarget（≤日上限由 schema 钳制）
+      const groups = args.targets as Array<{ platform: string; keywords: string[] }>;
+      const targets: MiningRunTarget[] = [];
+      for (const g of groups) {
+        for (const kw of g.keywords) {
+          targets.push(accountId ? { platform: g.platform, keyword: kw, accountId } : { platform: g.platform, keyword: kw });
+        }
+      }
+      const cruise = typeof args.maxDetails === 'number' ? { drillPerTarget: args.maxDetails } : undefined;
+      // fire-and-forget：批次 25~40min 不能挂住确认执行流；发起链路 + 截图消费管线在 runPipeline 内闭环
+      void useMiningStore.getState().runPipeline(targets);
+      // 轮询确认批次已启动并取回 runId 与节奏摘要（发起失败如实回执，不伪装成功）
+      let status = statusBefore;
+      for (let i = 0; i < 8; i += 1) {
+        await new Promise((r) => setTimeout(r, 250));
+        status = await bridge.mining.cruiseStatus();
+        if (status.running && status.runId) break;
+      }
+      if (!status.running || !status.runId) {
+        return {
+          ok: false,
+          message: '巡航未能启动（可能处于会话冷却、时段白名单外或已达日上限），详见巡航执行台进度信息',
+          errorCode: 'CRUISE_NOT_STARTED',
+        };
+      }
+      const targetsText = groups
+        .map((g) => `${CRUISE_PLATFORM_LABEL[g.platform] ?? g.platform}（${g.keywords.join('、')}）`)
+        .join(' + ');
+      const rhythm = status.rhythm;
+      const sessionMin = Math.round(rhythm.sessionMs / 60000);
+      const cooldownMin = Math.round(rhythm.cooldownMs / 60000);
+      const summary = [
+        `巡航已发起（批次 ${status.runId}）：${targetsText}`,
+        accountNote,
+        typeof args.maxDetails === 'number' ? `每组下钻上限 ${args.maxDetails}` : null,
+        `本会话上限 ${sessionMin} 分钟`,
+        `批次结束后同账号冷却 ${cooldownMin} 分钟`,
+        `今日已浏览详情 ${rhythm.detailsToday}/${rhythm.dailyDetailCap || '—'}`,
+        '进度见巡航执行台，批次完成另有汇总',
+      ]
+        .filter(Boolean)
+        .join('｜');
+      return {
+        ok: true,
+        summary,
+        data: {
+          runId: status.runId,
+          targets: targets,
+          account: accountId || null,
+          maxDetails: args.maxDetails ?? null,
+          rhythm: { sessionMs: rhythm.sessionMs, cooldownMs: rhythm.cooldownMs, detailsToday: rhythm.detailsToday, dailyDetailCap: rhythm.dailyDetailCap },
+        },
+      };
+    }
     default:
       return { ok: false, message: `未知写入工具：${name}`, errorCode: 'UNKNOWN_TOOL' };
   }
 }
 
 /**
- * 确认前复核实体状态与版本（FR-A6.3：数据变化则旧确认失效）。
- * 采集账号工具（T-AC-001）不绑定单一排期实体（保存/删除即时生效），返回默认 fresh；
- * T-AC-007 重建写工具时在此补回对应实体分支。
+ * 确认前复核实体状态与版本（FR-A6.3：数据变化则旧确认失效；T-AC-007 起为异步）。
+ * mark_lead / add_followup 绑定 comment_leads 行：重取行重算 updatedAt 摘要与确认时比对，
+ * 行缺失或摘要变化 → 确认失效；账号/巡航工具无单一实体版本绑定，返回默认 fresh。
  */
-export function checkEntityFreshness(
+export async function checkEntityFreshness(
   toolName: string,
   args: Record<string, unknown>,
   versionAtConfirm: string
-): { fresh: boolean; currentVersion?: string; reason?: string } {
-  void args;
-  void versionAtConfirm;
+): Promise<{ fresh: boolean; currentVersion?: string; reason?: string }> {
   switch (toolName) {
+    case 'mark_lead': {
+      const ids = resolveLeadIds(args);
+      if (ids.length === 0) return { fresh: false, reason: '目标线索缺失' };
+      const { rows } = await fetchLeadRows(ids);
+      if (rows.length !== ids.length) return { fresh: false, reason: '部分线索已不存在' };
+      const digest = leadVersionDigest(rows);
+      return digest === versionAtConfirm
+        ? { fresh: true, currentVersion: digest }
+        : { fresh: false, currentVersion: digest, reason: '线索数据在你确认前发生了变化' };
+    }
+    case 'add_followup': {
+      const leadId = args.leadId as string | undefined;
+      if (!leadId) return { fresh: false, reason: '目标线索缺失' };
+      const { rows, missing } = await fetchLeadRows([leadId]);
+      if (missing.length > 0) return { fresh: false, reason: '线索已不存在' };
+      const digest = leadVersionDigest(rows);
+      return digest === versionAtConfirm
+        ? { fresh: true, currentVersion: digest }
+        : { fresh: false, currentVersion: digest, reason: '线索数据在你确认前发生了变化' };
+    }
     case 'save_account':
     case 'remove_account':
-      // 账号工具无单一实体版本绑定：确认到执行间隙不存在并发改写
+    case 'start_cruise':
+      // 账号工具无单一实体版本绑定；巡航发起不绑定静态实体（占用检查在执行期做）
       return { fresh: true };
     default:
       return { fresh: true };
@@ -488,13 +852,14 @@ export function checkEntityFreshness(
 }
 
 /**
- * 确认卡预览摘要（影响范围 + 预览文案，FR-A6.3 / FR-A7.2）。
- * 未注册工具走默认占位；其余获客写工具随 T-AC-007 重建时在此补回对应 case。
+ * 确认卡预览摘要（影响范围 + 预览文案，FR-A6.3 / FR-A7.2；T-AC-007 起为异步）。
+ * mark_lead / add_followup 拉取线索行列出将操作线索摘要（id/昵称/当前 quality），
+ * entityId/version 绑定实体版本摘要（与 freshness 同口径）；未注册工具走默认占位。
  */
-export function buildConfirmationPreview(
+export async function buildConfirmationPreview(
   toolName: string,
   args: Record<string, unknown>
-): { impact: string; preview: string; danger: boolean; entityId?: string; version?: string } {
+): Promise<{ impact: string; preview: string; danger: boolean; entityId?: string; version?: string }> {
   switch (toolName) {
     case 'save_account':
       return {
@@ -508,6 +873,49 @@ export function buildConfirmationPreview(
         preview: `删除采集账号 ${String(args.id ?? '')}，其浏览器会话与登录态将随之清除且不可恢复`,
         danger: true,
       };
+    case 'mark_lead': {
+      const ids = resolveLeadIds(args);
+      const quality = String(args.quality ?? '');
+      const reason = (typeof args.reason === 'string' ? args.reason : '').trim();
+      const { rows } = await fetchLeadRows(ids);
+      const listText = rows.length
+        ? rows.map((r) => `${r.id}「${r.authorName}」当前:${QUALITY_LABEL[r.quality] ?? r.quality}`).join('；')
+        : '（线索未找到）';
+      return {
+        impact: '评论线索',
+        preview: `将 ${rows.length} 条线索标记为「${QUALITY_LABEL[quality] ?? quality}」：${listText}${reason ? `；理由：${reason}` : ''}${rows.length < ids.length ? '（其余线索未找到）' : ''}`,
+        danger: false,
+        entityId: rows[0]?.id,
+        version: rows.length > 0 ? leadVersionDigest(rows) : undefined,
+      };
+    }
+    case 'add_followup': {
+      const leadId = String(args.leadId ?? '');
+      const note = String(args.note ?? '');
+      const dueDate = (typeof args.dueDate === 'string' ? args.dueDate : '').trim();
+      const { rows } = await fetchLeadRows([leadId]);
+      const lead = rows[0];
+      return {
+        impact: '跟进任务',
+        preview: `为线索 ${lead ? `${lead.id}「${lead.authorName}」（当前:${QUALITY_LABEL[lead.quality] ?? lead.quality}）` : leadId} 登记跟进：${note.slice(0, 80)}${note.length > 80 ? '…' : ''}${dueDate ? `；到期 ${dueDate}` : '；未设到期日'}`,
+        danger: false,
+        entityId: lead?.id ?? leadId,
+        version: lead ? leadVersionDigest(rows) : undefined,
+      };
+    }
+    case 'start_cruise': {
+      const groups = (Array.isArray(args.targets) ? args.targets : []) as Array<{ platform?: string; keywords?: string[] }>;
+      const targetsText = groups
+        .map((g) => `${CRUISE_PLATFORM_LABEL[String(g.platform)] ?? String(g.platform)}（${(g.keywords ?? []).join('、')}）`)
+        .join(' + ');
+      const accountId = typeof args.accountId === 'string' ? args.accountId.trim() : '';
+      const maxDetails = typeof args.maxDetails === 'number' ? args.maxDetails : undefined;
+      return {
+        impact: '巡航批次',
+        preview: `发起公域巡航：${targetsText}${maxDetails ? `｜每组下钻上限 ${maxDetails}` : ''}｜${accountId ? `指定账号 ${accountId}` : '自动选择已连接账号（无则以公域巡逻执行）'}｜浏览节奏与限频由系统护栏控制`,
+        danger: false,
+      };
+    }
     default:
       return { impact: String(toolName), preview: JSON.stringify(args).slice(0, 200), danger: false };
   }

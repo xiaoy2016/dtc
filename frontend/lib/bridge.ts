@@ -306,6 +306,10 @@ const fallback: BridgeApi = {
     advance: async () => {
       throw new Error('浏览器模式不支持评论线索推进，请使用桌面端');
     },
+    // 浏览器模式不支持人工质检标记（T-AC-007 mark_lead 落库通道）
+    setQuality: async () => {
+      throw new Error('浏览器模式不支持评论线索质量标记，请使用桌面端');
+    },
     linkLead: async () => {
       throw new Error('浏览器模式不支持评论线索转线索，请使用桌面端');
     },
@@ -354,6 +358,7 @@ const fallback: BridgeApi = {
       throw new Error('浏览器模式不支持自动挖掘，请使用桌面端');
     },
     cruiseStatus: async () => ({
+      runId: '',
       running: false,
       phase: 'idle' as const,
       detail: '空闲',

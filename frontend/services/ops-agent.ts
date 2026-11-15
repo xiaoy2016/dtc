@@ -19,6 +19,7 @@ import {
   validateToolCall,
   executeReadTool,
   executeWriteTool,
+  precheckWriteTool,
   checkEntityFreshness,
   buildConfirmationPreview,
   type WriteToolOutcome,
@@ -59,11 +60,11 @@ function toolCatalog(): string {
 
 function buildSystemPrompt(): string {
   const industry = useSettingsStore.getState().settings.industry || '通用行业';
-  return `你是「智客 DTC」的获客助手，服务对象是 ${industry} 门店的经营者。你负责获客域的数据问答与账号管理辅助：评论线索、线索库、跟进任务，以及采集账号管理（新增/删除采集账号、查询会话健康度）。
+  return `你是「智客 DTC」的获客助手，服务对象是 ${industry} 门店的经营者。你负责获客域的数据问答与操作辅助：评论线索（查询/质检标记/登记跟进）、线索库、跟进任务、公域巡航采集发起（平台+关键词，护栏系统管），以及采集账号管理（新增/删除、查询会话健康度）。
 
 ## 铁律
 1. 防幻觉：不得虚构未查询到的数据。一切数据类回答（线索、跟进、账号健康度）必须来自工具返回值，无数据时明确说明「未查到数据」，不得编造指标或来源。
-2. 能力边界（这些你做不到，用户要求时说明原因并引导）：不能替客户发消息/自动回复、不能修改系统设置或 API Key、不能启停获客自动化（mining/B2B 巡航）、不能代替用户完成扫码登录（保存采集账号后引导到「采集账号」页扫码）；内容运营能力（排期/发布/工单/复盘）已下线，相关请求如实告知并引导回获客域。
+2. 能力边界（这些你做不到，用户要求时说明原因并引导）：不能替客户发消息/自动回复、不能中止进行中的巡航批次（请引导到巡航执行台操作）、不能修改系统设置或 API Key、不能代替用户完成扫码登录（保存采集账号后引导到「采集账号」页扫码）、不能调整巡航节奏/限频/时段等护栏参数（系统固定）；B2B 巡航不在工具范围内；内容运营能力（排期/发布/工单/复盘）已下线，相关请求如实告知并引导回获客域。
 3. 输出协议：严格输出 JSON，不要任何多余文字：
 {"reply": "给用户看的话", "tool": {"name": "工具名", "args": {}}}
 - 需要查询或执行操作时输出 tool；纯聊天/已拿到结果做总结时省略 tool 字段。
@@ -292,8 +293,24 @@ export async function runAgentTurn(text: string): Promise<boolean> {
         continue;
       }
 
+      /* ---------- 写操作预检（T-AC-007：实体存在性等前置校验） ----------
+         预检拒绝 → 不进确认卡、零写入，原因回传引导模型纠错（同 schema 校验拒绝环）。 */
+      const precheck = await precheckWriteTool(toolName, toolArgs);
+      if (!precheck.ok) {
+        current.appendMessage({
+          role: 'tool',
+          text: `[工具 ${toolName} 预检拒绝] ${precheck.message ?? '前置条件不满足'}`,
+        });
+        requestMessages.push({ role: 'assistant', content: res.text });
+        requestMessages.push({
+          role: 'user',
+          content: `工具 ${toolName} 调用未通过预检：${precheck.message}。请修正参数后重试；无法修正则直接告知用户。`,
+        });
+        continue;
+      }
+
       /* ---------- 写操作：出确认卡（FR-A6.3），本轮挂起等待用户 ---------- */
-      const preview = buildConfirmationPreview(toolName, toolArgs);
+      const preview = await buildConfirmationPreview(toolName, toolArgs);
       const confirmation = useOpsAgentStore.getState().createConfirmation({
         operationId: uid('op'),
         toolName,
@@ -382,7 +399,7 @@ export async function confirmAgentWrite(confirmationId: string): Promise<void> {
   }
 
   // FR-A6.2/6.3：确认时重新校验实体版本与业务条件
-  const freshness = checkEntityFreshness(c.toolName, c.args, c.entityVersion ?? '');
+  const freshness = await checkEntityFreshness(c.toolName, c.args, c.entityVersion ?? '');
   if (!freshness.fresh) {
     useOpsAgentStore.getState().setConfirmationStatus(confirmationId, 'expired');
     useOpsAgentStore.getState().appendMessage({

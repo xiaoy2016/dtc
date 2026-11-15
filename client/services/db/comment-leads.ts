@@ -319,6 +319,47 @@ export function commentLeadRemove(id: string): void {
   d.prepare('DELETE FROM comment_leads WHERE id = ?').run(id);
 }
 
+/**
+ * 人工质检标记（T-AC-007 mark_lead 唯一落库通道）：更新 quality + mark 轨迹留痕。
+ * duplicate 为闸门系统标签不可人工设置（契约层类型约束 + 此处 parseQuality 守卫兜底）；
+ * 实体缺失抛错（渲染层 Toast / Agent 工具层转失败明细）。
+ */
+export function commentLeadSetQuality(
+  id: string,
+  quality: Exclude<CommentLeadQuality, 'duplicate'>,
+  logEntry?: ExecutionLogEntry
+): CommentLeadRecord {
+  // IPC 边界为弱类型：运行时守卫兜底（duplicate 为闸门系统标签，人工通道拒绝）
+  const q = String(quality) as CommentLeadQuality;
+  if (!COMMENT_QUALITY_VALUES.includes(q) || q === 'duplicate') {
+    throw new Error(`非法质量标签：${String(quality)}`);
+  }
+  const d = getDb();
+  const current = commentLeadGet(id);
+  if (!current) throw new Error(`评论线索 ${id} 不存在`);
+  const now = new Date().toISOString();
+  const logs: ExecutionLogEntry[] = [
+    ...current.executionLog,
+    {
+      at: now,
+      action: 'mark',
+      detail: `人工标记质量:${q}`,
+      ...(logEntry?.detail ? { result: logEntry.detail } : {}),
+    },
+  ];
+  d.prepare(
+    'UPDATE comment_leads SET quality = @quality, execution_log = @log, updated_at = @updatedAt WHERE id = @id'
+  ).run({
+    quality: q,
+    log: JSON.stringify(logs.length > 50 ? logs.slice(logs.length - 50) : logs),
+    updatedAt: now,
+    id,
+  });
+  const updated = commentLeadGet(id);
+  if (!updated) throw new Error(`评论线索 ${id} 标记后读取失败`);
+  return updated;
+}
+
 /** 转线索后回写 leads.id 关联（真值在 comment_leads 侧，A00 ADR） */
 export function commentLeadLinkLead(id: string, leadId: string): CommentLeadRecord {
   const d = getDb();

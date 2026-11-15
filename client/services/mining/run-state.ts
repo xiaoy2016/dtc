@@ -21,6 +21,7 @@ interface PersistedRunState {
 let currentRunId: string | null = null;
 let abortRequested = false;
 let cruiseStatus: MiningCruiseStatus = {
+  runId: '',
   running: false,
   phase: 'idle',
   detail: '空闲',
@@ -87,12 +88,15 @@ export function startRun(): string {
   const runId = `run_${Date.now().toString(36)}`;
   currentRunId = runId;
   abortRequested = false;
+  // T-AC-007：runId 进实时状态（Agent start_cruise 发起即取回批次 id）
+  cruiseStatus = { ...cruiseStatus, runId };
   persistRunState();
   return runId;
 }
 
 export function finishRun(): void {
   currentRunId = null;
+  cruiseStatus = { ...cruiseStatus, runId: '', running: false };
   clearPersistedRunState();
 }
 

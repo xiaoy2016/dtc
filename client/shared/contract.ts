@@ -985,8 +985,8 @@ export type CommentLeadStage =
   | 'Imported'   // 已转线索（进入 leads 表）
   | 'Discarded'; // 弃用
 
-/** 执行轨迹动作（execution_log 条目，主进程统一追加，渲染层只读） */
-export type ExecutionAction = 'collect' | 'analyze' | 'reply' | 'dm' | 'advance' | 'error' | 'pause' | 'dedup';
+/** 执行轨迹动作（execution_log 条目，主进程统一追加，渲染层只读；mark=人工质量标记，T-AC-007） */
+export type ExecutionAction = 'collect' | 'analyze' | 'reply' | 'dm' | 'advance' | 'mark' | 'error' | 'pause' | 'dedup';
 
 export interface ExecutionLogEntry {
   at: string;
@@ -1086,6 +1086,15 @@ export interface CommentLeadApi {
   }>;
   /** 阶段推进（非法迁移由主进程抛错拒绝；logEntry 随推进写入执行轨迹） */
   advance(id: string, toStage: CommentLeadStage, logEntry?: ExecutionLogEntry): Promise<CommentLeadRecord>;
+  /**
+   * 人工质检标记（T-AC-007 mark_lead 唯一落库通道）：更新 quality 并以 mark 轨迹留痕。
+   * duplicate 为闸门系统标签不可人工设置；实体缺失抛错。
+   */
+  setQuality(
+    id: string,
+    quality: Exclude<CommentLeadQuality, 'duplicate'>,
+    logEntry?: ExecutionLogEntry
+  ): Promise<CommentLeadRecord>;
   /** 转线索后回写 leads.id 关联（imported_lead_id 真值在 comment_leads 侧） */
   linkLead(id: string, leadId: string): Promise<CommentLeadRecord>;
   /**
@@ -1242,6 +1251,8 @@ export interface MiningCaptchaState {
 
 /** 巡航实时状态（渲染层在批次进行中轮询，驱动执行流进度展示） */
 export interface MiningCruiseStatus {
+  /** 当前批次 id（T-AC-007：Agent start_cruise 发起即取回；空闲为空串） */
+  runId: string;
   running: boolean;
   phase: 'idle' | 'loading' | 'cruising' | 'drilling' | 'captcha' | 'analyzing' | 'done' | 'aborted';
   detail: string;

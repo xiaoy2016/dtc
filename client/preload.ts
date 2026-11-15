@@ -150,6 +150,8 @@ const bridge: BridgeApi = {
     upsert: (items) => ipcRenderer.invoke('commentLead:upsert', items),
     advance: (id, toStage, logEntry) =>
       ipcRenderer.invoke('commentLead:advance', id, toStage, logEntry),
+    setQuality: (id, quality, logEntry) =>
+      ipcRenderer.invoke('commentLead:setQuality', id, quality, logEntry),
     linkLead: (id, leadId) => ipcRenderer.invoke('commentLead:linkLead', id, leadId),
     importAsLead: (commentLeadId, lead, logEntry) =>
       ipcRenderer.invoke('commentLead:importAsLead', commentLeadId, lead, logEntry),
