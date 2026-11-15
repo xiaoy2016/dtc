@@ -245,7 +245,7 @@ export default function AgentConversation({ onNavigateSettings }: Props) {
   ];
 
   return (
-    <aside className="w-full max-w-2xl">
+    <aside className="w-full flex-1 min-w-0">
       <div className="bg-white rounded-2xl border border-slate-200 shadow-sm flex lg:max-h-[calc(100vh-11rem)] overflow-hidden">
         {/* 左侧会话栏（T-AC-008 反馈：历史会话放左侧） */}
         <div className="w-40 shrink-0 border-r border-slate-100 bg-slate-50/70 flex flex-col">

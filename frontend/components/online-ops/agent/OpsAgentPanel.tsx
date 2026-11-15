@@ -9,7 +9,7 @@ import AgentConversation from './AgentConversation';
  */
 export default function OpsAgentPanel({ onNavigateSettings }: { onNavigateSettings?: () => void }) {
   return (
-    <div className="flex justify-center w-full">
+    <div className="flex w-full">
       <AgentConversation onNavigateSettings={onNavigateSettings} />
     </div>
   );
