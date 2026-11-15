@@ -65,7 +65,7 @@ export default function App() {
       case 'accounts':
         return (
           <ErrorBoundary label="采集账号">
-            <AccountsView />
+            <AccountsView onGoAgent={() => setActiveTab('marketing')} />
           </ErrorBoundary>
         );
       case 'settings':

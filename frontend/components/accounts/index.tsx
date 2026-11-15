@@ -121,7 +121,7 @@ function AccountRow({ account, onChanged }: { account: CollectorAccount; onChang
   );
 }
 
-export default function AccountsView() {
+export default function AccountsView({ onGoAgent }: { onGoAgent?: () => void }) {
   const accounts = useAccountsStore((s) => s.accounts);
   const loaded = useAccountsStore((s) => s.loaded);
   const error = useAccountsStore((s) => s.error);
@@ -158,13 +158,22 @@ export default function AccountsView() {
       )}
 
       {loaded && accounts.length === 0 && (
-        <div className="flex flex-col items-center gap-2 rounded-xl border border-dashed border-slate-300 bg-white px-6 py-12 text-center">
+        <div className="flex flex-col items-center gap-3 rounded-xl border border-dashed border-slate-300 bg-white px-6 py-12 text-center">
           <UserRoundX size={28} className="text-slate-300" />
           <p className="text-sm font-medium text-slate-500">还没有采集账号</p>
           <p className="max-w-md text-xs text-slate-400">
             到「AI 助手」对话里说「帮我添加一个小红书采集账号」，保存后回到这里点「扫码登录」完成平台授权；
             巡航采集将复用该登录态。
           </p>
+          {onGoAgent && (
+            <button
+              onClick={onGoAgent}
+              className="mt-1 inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-blue-700"
+            >
+              <ScanFace size={16} />
+              去 AI 助手添加账号
+            </button>
+          )}
         </div>
       )}
 
