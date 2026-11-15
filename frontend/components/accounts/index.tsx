@@ -47,6 +47,10 @@ function AccountRow({ account, onChanged }: { account: CollectorAccount; onChang
   const enabled = account.enabled !== false;
 
   const openLogin = async () => {
+    // 重新登录 = 清除旧登录数据重置状态（T-FIX-008），破坏性动作先确认
+    if (connected && !window.confirm(`重新登录将清除「${account.name}」已保存的登录数据并重置状态，确定继续？`)) {
+      return;
+    }
     setBusy(true);
     try {
       const r = await bridge.accounts.openLoginWindow(account.id);
