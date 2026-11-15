@@ -30,8 +30,8 @@ export const publicRedNoteCollector: CommentCollector = {
     });
   },
 
-  scrollScript() {
-    return buildDefaultScrollScript(['[class*="comment"] [class*="list"]', '[class*="CommentList"]']);
+  scrollScript(_url: string, stepPx: number) {
+    return buildDefaultScrollScript(['[class*="comment"] [class*="list"]', '[class*="CommentList"]'], stepPx);
   },
 
   extractLinksScript() {

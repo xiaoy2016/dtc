@@ -29,10 +29,12 @@ export interface CommentCollector {
   parseScript(url: string): string;
   /**
    * 可选：滚动脚本（巡航引擎每轮注入）。
+   * stepPx = 本轮滚动步长（px），由主进程节奏控制器（rhythm.ts）逐轮随机取定注入，
+   * 页内脚本不再自带 Math.random 步长（T-AC-003 随机化集中收编）。
    * 返回 { h: 页面总高, y: 当前滚动位 }，用于判断是否到底。
    * 缺省时引擎使用通用页面滚动（buildDefaultScrollScript）。
    */
-  scrollScript?(url: string): string;
+  scrollScript?(url: string, stepPx: number): string;
   /**
    * 可选：下钻链接抽取脚本（如搜索页 → 视频详情页）。
    * 巡航引擎把抽取到的链接追加为二级目标（数量受 cruise.drillPerTarget 限制）。
@@ -96,9 +98,10 @@ export function buildRowExtractScript(spec: RowSelectorSpec): string {
 /**
  * 通用滚动脚本：优先滚动「内部可滚动的列表容器」（如视频页评论侧栏），
  * 否则滚动整页；返回页面总高与当前滚动位，供引擎判断到底。
- * 步长随机化（0.5~1.1 屏）：拟人不规律滚动。
+ * 步长 stepPx 由主进程节奏控制器逐轮取定注入（T-AC-003：随机化集中收编，
+ * 页内不再散落 Math.random）；内部可滚容器的跳底行为保持不变。
  */
-export function buildDefaultScrollScript(scrollContainerSelectors: string[] = []): string {
+export function buildDefaultScrollScript(scrollContainerSelectors: string[] = [], stepPx = 600): string {
   const sels = JSON.stringify(scrollContainerSelectors);
   return `(() => {
     const sels = ${sels};
@@ -111,7 +114,7 @@ export function buildDefaultScrollScript(scrollContainerSelectors: string[] = []
         }
       } catch (e) {}
     }
-    window.scrollBy(0, Math.round(window.innerHeight * (0.5 + Math.random() * 0.6)));
+    window.scrollBy(0, ${Math.round(stepPx)});
     return { h: document.body.scrollHeight, y: window.scrollY };
   })()`;
 }

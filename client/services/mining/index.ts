@@ -72,6 +72,7 @@ export function miningSaveConfig(config: Partial<MiningAutomationConfig>): Minin
 
 import { getOrCreateContainer, runJs, sleepWaitUrl } from '../publish/browser/container';
 import { accountGet } from '../accounts/account-store';
+import { checkCooldown } from './rhythm';
 import {
   isRunning,
   shouldAbort,
@@ -90,16 +91,30 @@ export { runSelfTest } from './self-test';
 const DAILY_DETAIL_CAP = 120;
 
 /**
- * 巡航批次入口：注入拟人保护限制（工作时段白名单 + 每日详情页上限）。
- * limits.onDetailVisited 由巡航引擎在每个详情页开始时回调，这里累计持久化。
- * 手动两步模式（targets 全部带 drill=true）：用户手动指定当前浏览器页面，跳过时段白名单与每日上限。
+ * 巡航批次入口：注入拟人保护限制（工作时段白名单 + 每日详情页上限 + 节奏会话冷却）。
+ * limits.onDetailVisited 由巡航引擎在每个详情页开始时回调，这里累计持久化；
+ * limits.getDetailsToday 桥接每日计数供节奏状态（RhythmStatus）实时透出。
+ * 手动两步模式（targets 全部带 drill=true）：用户手动指定当前浏览器页面，跳过时段白名单与每日上限；
+ * 节奏会话冷却不豁免（保护语义针对账号会话本身，T-AC-003 · ADR-0023）。
  */
 export async function miningRun(input: import('../../shared/contract').MiningRunInput) {
   const config = miningGetConfig();
   const state = loadState();
   const manual =
     input.targets.length > 0 && input.targets.every((t) => t.drill);
-  const detailsToday = Number((state as MiningState & { detailsToday?: number }).detailsToday) || 0;
+  // 节奏会话冷却：上一会话结束后同账号 10~20min（随机取定）内拒绝新批次，
+  // 到点前直接拒绝并报剩余时间（mining-rhythm.json 持久化，重启不绕过）
+  const targetAccountIds = [
+    ...new Set(input.targets.map((t) => t.accountId).filter((v): v is string => Boolean(v))),
+  ];
+  const cooldown = checkCooldown(targetAccountIds, Date.now());
+  if (cooldown.blocked) {
+    const remainMin = Math.max(1, Math.ceil(cooldown.remainingMs / 60000));
+    throw new Error(
+      `上一会话结束后的拟人冷却未到（剩余约 ${remainMin} 分钟）——让账号休息一会儿，到点后再启动`
+    );
+  }
+  const detailsToday = state.detailsToday;
   if (!manual && detailsToday >= DAILY_DETAIL_CAP) {
     throw new Error(
       `已达每日浏览详情页上限（${DAILY_DETAIL_CAP} 个，拟人保护）——明日再试或调低挖掘频率`
@@ -110,10 +125,10 @@ export async function miningRun(input: import('../../shared/contract').MiningRun
     dailyDetailCap: DAILY_DETAIL_CAP,
     onDetailVisited: () => {
       const st = loadState();
-      const cur = Number((st as MiningState & { detailsToday?: number }).detailsToday) || 0;
-      (st as MiningState & { detailsToday: number }).detailsToday = cur + 1;
+      st.detailsToday += 1;
       saveState();
     },
+    getDetailsToday: () => loadState().detailsToday,
   });
 }
 
@@ -148,11 +163,13 @@ import type {
 
 const todayStr = () => new Date().toISOString().slice(0, 10);
 
-/** 执行状态持久化（今日发送计数 + 待确认队列；非敏感，JSON 落盘） */
+/** 执行状态持久化（今日发送计数 + 待确认队列 + 今日详情页计数；非敏感，JSON 落盘） */
 interface MiningState {
   date: string;
   sentToday: number;
   pending: MiningPendingAction[];
+  /** 今日已浏览详情页数（日上限拟人保护；持久化防重启绕过，T-AC-003 加固） */
+  detailsToday: number;
 }
 
 let stateCache: MiningState | null = null;
@@ -163,10 +180,10 @@ function statePath(): string {
 
 function loadState(): MiningState {
   const today = todayStr();
-  // 缓存命中也要检查跨天：桌面端长期驻留，跨天后 sentToday 必须清零（原实现只在首次读盘时判定）
+  // 缓存命中也要检查跨天：桌面端长期驻留，跨天后 sentToday/detailsToday 必须清零（原实现只在首次读盘时判定）
   if (stateCache) {
     if (stateCache.date !== today) {
-      stateCache = { date: today, sentToday: 0, pending: stateCache.pending };
+      stateCache = { date: today, sentToday: 0, pending: stateCache.pending, detailsToday: 0 };
       saveState();
     }
     return stateCache;
@@ -178,9 +195,11 @@ function loadState(): MiningState {
       sentToday: raw.date === today ? Number(raw.sentToday) || 0 : 0,
       date: today,
       pending: Array.isArray(raw.pending) ? raw.pending : [],
+      // 今日详情页计数跨天清零（日上限口径不变，仅补齐持久化）
+      detailsToday: raw.date === today ? Number(raw.detailsToday) || 0 : 0,
     };
   } catch {
-    stateCache = { date: today, sentToday: 0, pending: [] };
+    stateCache = { date: today, sentToday: 0, pending: [], detailsToday: 0 };
   }
   return stateCache;
 }

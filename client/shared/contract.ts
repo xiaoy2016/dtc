@@ -1198,8 +1198,6 @@ export interface MiningRunTarget {
 export interface MiningCruiseOptions {
   /** 每个目标页最大滚动轮数（默认 40） */
   maxScrollsPerTarget?: number;
-  /** 每轮滚动后停顿毫秒区间（模拟人工节奏，默认 [1200, 2600]） */
-  scrollPauseMs?: [number, number];
   /** 「合适线索」配额：本地启发式命中的候选达到该数即自动停止巡航（默认 20） */
   candidateQuota?: number;
   /** 搜索页下钻视频/笔记详情页数量上限（默认 6；0 = 不下钻） */
@@ -1242,11 +1240,13 @@ export interface MiningCruiseStatus {
   shotsDropped: number;
   /** 截图管线指标组（T-AC-002：enqueued/dropped/pending/pulled/analyzed/qualified/failed/ocrFailureRate） */
   shots: ShotMetrics;
+  /** 拟人节奏状态组（T-AC-003：本 run 会话取定/冷却截止/今日已浏览数/参数快照） */
+  rhythm: RhythmStatus;
 }
 
 /** 巡航截图元数据（T-AC-002 落盘存证：队列只持元数据，原图经 mining:getShotImage 按需读取） */
-import type { ShotMeta, ShotAnalysisReport, ShotMetrics, ShotSourceKind } from '../services/mining/types';
-export type { ShotMeta, ShotAnalysisReport, ShotMetrics, ShotSourceKind } from '../services/mining/types';
+import type { ShotMeta, ShotAnalysisReport, ShotMetrics, ShotSourceKind, RhythmParams, RhythmStatus } from '../services/mining/types';
+export type { ShotMeta, ShotAnalysisReport, ShotMetrics, ShotSourceKind, RhythmParams, RhythmStatus } from '../services/mining/types';
 
 /** 采集到的评论候选（主进程解析产出；渲染层 AI 分析后经 commentLead:upsert 入库） */
 export interface MiningCandidate {
@@ -1271,6 +1271,8 @@ export interface MiningRunSummary {
   candidates: MiningCandidate[];
   /** 截图管线指标（T-AC-002；返回时刻快照，ack 回写后经 cruiseStatus/Agent 查询取终值） */
   shots: ShotMetrics;
+  /** 拟人节奏状态（T-AC-003；finally 登记冷却后取值，cooldownUntil 反映本批登记结果） */
+  rhythm: RhythmStatus;
 }
 
 /** 待确认互动项（L1 确认队列；私信只有确认后才会发送） */

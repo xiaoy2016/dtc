@@ -1,4 +1,5 @@
 import type { BridgeApi } from '../../client/shared/contract';
+import { DEFAULT_RHYTHM } from '../../client/services/mining/types';
 
 declare global {
   interface Window {
@@ -371,6 +372,15 @@ const fallback: BridgeApi = {
         qualified: 0,
         failed: 0,
         ocrFailureRate: 0,
+      },
+      rhythm: {
+        sessionMs: 0,
+        sessionDeadline: 0,
+        cooldownMs: 0,
+        cooldownUntil: 0,
+        detailsToday: 0,
+        dailyDetailCap: 0,
+        params: DEFAULT_RHYTHM,
       },
     }),
     pullShots: async () => [],

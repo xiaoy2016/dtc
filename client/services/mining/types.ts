@@ -75,3 +75,77 @@ export function zeroShotMetrics(): ShotMetrics {
     ocrFailureRate: 0,
   };
 }
+
+// ---------- 拟人节奏（T-AC-003 · ADR-0023；共享结构纪律同 ShotMeta） ----------
+
+/** 节奏参数（全部 ms / px；保守默认，注释即口径——DEFAULT_RHYTHM 实现在 rhythm.ts） */
+export interface RhythmParams {
+  /** 详情页落地停留：对数正态偏态的钳制下限/上限与中位数（真人阅读分布，非均匀） */
+  detailStay: { minMs: number; maxMs: number; medianMs: number };
+  /** 列表/搜索页落地停留（均匀区间）：扫一眼结果卡片就滚 */
+  listStay: { minMs: number; maxMs: number };
+  /** 滚动：单步步长（px）与步间停顿（ms）均匀区间 */
+  scroll: { stepMinPx: number; stepMaxPx: number; intervalMinMs: number; intervalMaxMs: number };
+  /** 回滚（真人回看上面内容）：触发概率与幅度 px、回滚后停顿 ms */
+  scrollBack: { probability: number; minPx: number; maxPx: number; pauseMinMs: number; pauseMaxMs: number };
+  /** 页面间导航间隔（均匀区间）：批次首页不插入 */
+  navigateGap: { minMs: number; maxMs: number };
+  /** 验证码/登录墙人工处理恢复后的放慢间隔（均匀区间） */
+  resumeCalm: { minMs: number; maxMs: number };
+  /** 单会话时长上限：启动时在区间内随机取定值（整批恒定） */
+  session: { minMs: number; maxMs: number };
+  /** 会话结束冷却：同账号下一批次拒绝窗口（启动时随机取定） */
+  cooldown: { minMs: number; maxMs: number };
+}
+
+/** 节奏控制器状态组（T-AC-003 可观测：透出 MiningCruiseStatus.rhythm 与 MiningRunSummary.rhythm） */
+export interface RhythmStatus {
+  /** 本 run 取定的会话时长上限（ms；无会话时 0） */
+  sessionMs: number;
+  /** 本 run 会话截止时间戳（epoch ms；无会话时 0） */
+  sessionDeadline: number;
+  /** 本 run 取定的会话结束冷却时长（ms；无会话时 0） */
+  cooldownMs: number;
+  /** 生效中的最近冷却截止（epoch ms；0 = 无冷却） */
+  cooldownUntil: number;
+  /** 今日已浏览详情页数（与每日上限对照） */
+  detailsToday: number;
+  /** 每日浏览详情页上限（0 = 未注入） */
+  dailyDetailCap: number;
+  /** 节奏参数快照（当前 = DEFAULT_RHYTHM，暂无 UI 配置面） */
+  params: RhythmParams;
+}
+
+/** 节奏参数默认值（保守取值，注释即口径；决策实现见 rhythm.ts。落本纯模块：前端可无 electron 引用） */
+export const DEFAULT_RHYTHM: RhythmParams = {
+  // 详情页停留：对数正态偏态 8~45s、中位数 ~15s——多数页面停留不长，偶尔
+  // 遇到感兴趣的内容停留显著更久（真人阅读分布形态，非均匀）
+  detailStay: { minMs: 8_000, maxMs: 45_000, medianMs: 15_000 },
+  // 列表/搜索页只扫结果卡片：2~4s 短停留（承接原实现口径）
+  listStay: { minMs: 2_000, maxMs: 4_000 },
+  // 滚动小步快看：步长 300~900px、步间 0.5~2.5s（评论区一屏一屏看）
+  scroll: { stepMinPx: 300, stepMaxPx: 900, intervalMinMs: 500, intervalMaxMs: 2_500 },
+  // ~10% 概率回滚 150~350px 回看上面内容，回滚后停 400~900ms（真人回看）
+  scrollBack: { probability: 0.1, minPx: 150, maxPx: 350, pauseMinMs: 400, pauseMaxMs: 900 },
+  // 翻页间隔 2~8s 均匀：页面之间歇口气再点开下一个（批次首页不插入）
+  navigateGap: { minMs: 2_000, maxMs: 8_000 },
+  // 验证码/登录墙人工处理刚过：4~8s 放慢恢复（风控敏感期不立刻猛滚，承接原口径）
+  resumeCalm: { minMs: 4_000, maxMs: 8_000 },
+  // 单会话时长 25~40min（启动随机取定）：到点在页面边界优雅收尾，不中途硬断
+  session: { minMs: 25 * 60_000, maxMs: 40 * 60_000 },
+  // 会话结束冷却 10~20min（随机取定）：同账号下一批次在此之前直接拒绝
+  cooldown: { minMs: 10 * 60_000, maxMs: 20 * 60_000 },
+};
+
+/** 空闲态节奏状态（run-state 初始 cruiseStatus 用） */
+export function zeroRhythm(): RhythmStatus {
+  return {
+    sessionMs: 0,
+    sessionDeadline: 0,
+    cooldownMs: 0,
+    cooldownUntil: 0,
+    detailsToday: 0,
+    dailyDetailCap: 0,
+    params: DEFAULT_RHYTHM,
+  };
+}

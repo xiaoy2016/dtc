@@ -29,8 +29,8 @@ export const publicKuaishouCollector: CommentCollector = {
     });
   },
 
-  scrollScript() {
-    return buildDefaultScrollScript(['[class*="comment"] [class*="list"]']);
+  scrollScript(_url: string, stepPx: number) {
+    return buildDefaultScrollScript(['[class*="comment"] [class*="list"]'], stepPx);
   },
 
   extractLinksScript() {

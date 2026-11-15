@@ -35,6 +35,13 @@ import {
   startRun,
 } from './run-state';
 import { captureShot, clearShots, shotsMetrics } from './shot-queue';
+import {
+  buildRhythmStatus,
+  createRhythm,
+  endRhythmSession,
+  planRhythmSession,
+  sessionExpired,
+} from './rhythm';
 
 // 兼容 re-export：mining/index.ts、self-test 仍从 cruise 入口取这些接口
 export {
@@ -49,26 +56,19 @@ export { pullShots } from './shot-queue';
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-function randBetween(min: number, max: number): number {
-  return Math.floor(min + Math.random() * Math.max(1, max - min));
-}
-
 const DEFAULT_CRUISE: Required<MiningCruiseOptions> = {
   maxScrollsPerTarget: 40,
-  scrollPauseMs: [2200, 5000],
   candidateQuota: 20,
   drillPerTarget: 6,
 };
 
-/** 批次时长上限（拟人保护：一次盯盘不超过 40 分钟） */
-const MAX_BATCH_MS = 40 * 60 * 1000;
 /** 同一 URL 验证码出现次数上限（超过即拉黑本批次该 URL） */
 const CAPTCHA_PER_URL_LIMIT = 3;
 /** 单批次验证码总次数上限（频次过高 = 风控信号，提前收工） */
 const CAPTCHA_BATCH_LIMIT = 5;
 
 /**
- * 巡航外部限制（由 mining/index.ts 注入：自动化配置 + 每日量保护） */
+ * 巡航外部限制（由 mining/index.ts 注入：自动化配置 + 每日量保护 + 节奏可观测桥接） */
 export interface CruiseLimits {
   /** 工作时段白名单 [起始小时, 结束小时)（自动化配置 activeHours） */
   activeHours?: [number, number];
@@ -76,6 +76,8 @@ export interface CruiseLimits {
   dailyDetailCap?: number;
   /** 每访问一个详情页回调（主进程累计每日计数） */
   onDetailVisited?: () => void;
+  /** 当前每日已浏览详情页数（节奏状态可观测桥接，mining/index.ts 注入） */
+  getDetailsToday?: () => number;
 }
 
 /**
@@ -210,10 +212,19 @@ export async function miningRun(
   }
   const cruise: Required<MiningCruiseOptions> = {
     maxScrollsPerTarget: input.cruise?.maxScrollsPerTarget ?? DEFAULT_CRUISE.maxScrollsPerTarget,
-    scrollPauseMs: input.cruise?.scrollPauseMs ?? DEFAULT_CRUISE.scrollPauseMs,
     candidateQuota: input.cruise?.candidateQuota ?? DEFAULT_CRUISE.candidateQuota,
     drillPerTarget: input.cruise?.drillPerTarget ?? DEFAULT_CRUISE.drillPerTarget,
   };
+
+  // T-AC-003 拟人节奏：本 run 随机决策组 + 会话计划（启动时取定，整批恒定）
+  const rhythm = createRhythm();
+  const rhythmPlan = planRhythmSession(Date.now());
+  /** 本批次涉及的采集账号（会话冷却登记对象；公域巡逻无账号不登记） */
+  const targetAccountIds = [
+    ...new Set(input.targets.map((t) => t.accountId).filter((v): v is string => Boolean(v))),
+  ];
+  /** 本批次实际进入浏览阶段的页数（≥1 才登记会话冷却） */
+  let pagesBrowsed = 0;
 
   const logs: ExecutionLogEntry[] = [];
   const failures: { platform: string; reason: string }[] = [];
@@ -238,6 +249,18 @@ export async function miningRun(
 
   const pushLog = (action: ExecutionLogEntry['action'], detail: string, result?: string) => {
     logs.push({ at: new Date().toISOString(), action, detail, ...(result ? { result } : {}) });
+  };
+
+  // 节奏状态透出（参照 T-AC-002 shots 指标模式：随既有轮询进进度面板）
+  const syncRhythm = () => {
+    setStatus({
+      rhythm: buildRhythmStatus({
+        plan: rhythmPlan,
+        accountIds: targetAccountIds,
+        detailsToday: limits.getDetailsToday?.() ?? 0,
+        dailyDetailCap: limits.dailyDetailCap ?? 0,
+      }),
+    });
   };
 
   // 组装首级目标队列
@@ -268,8 +291,9 @@ export async function miningRun(
   });
   pushLog(
     'collect',
-    `巡航开始：${queue.length} 个目标｜滚动上限 ${cruise.maxScrollsPerTarget} 轮/页｜OCR 盯盘模式`
+    `巡航开始：${queue.length} 个目标｜滚动上限 ${cruise.maxScrollsPerTarget} 轮/页｜OCR 盯盘模式｜拟人节奏：会话上限 ${Math.round(rhythmPlan.sessionMs / 60000)} 分钟（25~40 随机取定）· 结束冷却 ${Math.round(rhythmPlan.cooldownMs / 60000)} 分钟（10~20 随机取定）`
   );
+  syncRhythm();
 
   /**
    * 验证码/登录墙人工协助：命中 → 暂停 → 现场截图 + OCR → 等待人工在执行窗操作。
@@ -445,8 +469,7 @@ export async function miningRun(
     }
   };
 
-  // 拟人保护：批次时长上限 + 工作时段白名单
-  const batchDeadline = Date.now() + MAX_BATCH_MS;
+  // 拟人保护：工作时段白名单（会话时长上限与随机分布由 rhythm 模块承担）
   const withinActiveHours = (): boolean => {
     if (!limits.activeHours) return true;
     const [start, end] = limits.activeHours;
@@ -470,8 +493,11 @@ export async function miningRun(
         pushLog('pause', '验证码频次过高，提前结束批次（保护账号）');
         break;
       }
-      if (Date.now() > batchDeadline) {
-        pushLog('pause', `已达批次时长上限（${MAX_BATCH_MS / 60000} 分钟），巡航自动收尾`);
+      if (sessionExpired(rhythmPlan, Date.now())) {
+        pushLog(
+          'pause',
+          `拟人节奏：单会话时长上限已到（本 run 取定 ${Math.round(rhythmPlan.sessionMs / 60000)} 分钟），巡航自动收尾`
+        );
         break;
       }
       if (!withinActiveHours()) {
@@ -511,6 +537,11 @@ export async function miningRun(
         break;
       }
 
+      // 拟人节奏：页面之间歇口气再点开下一个（均匀 2~8s；批次首页不插入）
+      if (pagesBrowsed > 0) {
+        await sleep(rhythm.navigateGapMs());
+      }
+
       setStatus({
         phase: item.drill ? 'drilling' : 'loading',
         detail: `${collector.label}：打开 ${item.url.slice(0, 60)}…`,
@@ -521,8 +552,9 @@ export async function miningRun(
         await container.win.loadURL(item.url);
         // 详情页评论区加载明显慢于搜索列表页，加长等待
         await sleepWaitUrl(container, item.drill ? 8000 : 4500);
-        // 拟人节奏：页面加载后先停留观看（人在读页面，不是脚本一落地就滚）
-        await sleep(randBetween(2000, 4000));
+        // 拟人节奏：页面加载后先停留观看（人在读页面，不是脚本一落地就滚）——
+        // 详情页对数正态偏态停留 8~45s（中位 ~15s），搜索/列表页短停留 2~4s
+        await sleep(item.drill ? rhythm.detailStayMs() : rhythm.listStayMs());
       } catch (e) {
         failed += 1;
         const reason = e instanceof Error ? e.message : String(e);
@@ -534,8 +566,11 @@ export async function miningRun(
       // 验证码检测（页面加载后第一时机）
       const cap0 = await handleCaptcha(container, collector.label, item.url);
       if (cap0 === 'stopped') break;
-      // 详情页计数（每日拟人浏览量保护）
-      if (item.drill) limits.onDetailVisited?.();
+      // 详情页计数（每日拟人浏览量保护）+ 节奏状态实时刷新（今日已浏览数透出）
+      if (item.drill) {
+        limits.onDetailVisited?.();
+        syncRhythm();
+      }
 
       // 搜索页下钻：抽取详情页链接插到队首，优先进入视频/笔记评论区（仅首级页面下钻）
       const skipPage = cap0 === 'blacklist';
@@ -575,9 +610,7 @@ export async function miningRun(
       const pageMaxScrolls = item.drill
         ? cruise.maxScrollsPerTarget
         : Math.min(cruise.maxScrollsPerTarget, SEARCH_PAGE_MAX_SCROLLS);
-      const scrollJs = collector.scrollScript?.(item.url) ?? buildDefaultScrollScript();
-      // 每 3-5 轮插入一次"阅读停顿"：像人停下来看评论
-      const readEvery = randBetween(3, 5);
+      pagesBrowsed += 1; // 进入浏览阶段（会话冷却登记的依据）
       let stable = 0;
       let lastHeight = 0;
       for (let round = 1; round <= pageMaxScrolls; round++) {
@@ -588,15 +621,22 @@ export async function miningRun(
         }
         if (skipPage) break;
 
-        // 拟人：偶尔往回滚一点再看（约 12% 概率，像人回看上面评论）
-        if (item.drill && Math.random() < 0.12) {
-          try {
-            await runJs(container, `(() => { window.scrollBy(0, -${randBetween(150, 350)}); return true; })()`);
-            await sleep(600);
-          } catch {
-            // 回滚失败忽略
+        // 拟人节奏：偶尔往回滚一点再看（~10% 概率，像人回看上面评论）
+        if (item.drill) {
+          const back = rhythm.scrollBack();
+          if (back.back) {
+            try {
+              await runJs(container, `(() => { window.scrollBy(0, -${back.px}); return true; })()`);
+              await sleep(back.pauseMs);
+            } catch {
+              // 回滚失败忽略
+            }
           }
         }
+
+        // 拟人节奏：本轮滚动步长与停顿由节奏控制器逐轮取定（300~900px + 0.5~2.5s）
+        const step = rhythm.scrollStep();
+        const scrollJs = collector.scrollScript?.(item.url, step.stepPx) ?? buildDefaultScrollScript([], step.stepPx);
 
         let height = 0;
         let scrollY = 0;
@@ -616,20 +656,15 @@ export async function miningRun(
             : `${collector.label} 搜索页快滚抽链接：第 ${round}/${pageMaxScrolls} 轮`,
         });
 
-        // 随机停顿，模拟人工浏览节奏
-        const pauseMs = randBetween(cruise.scrollPauseMs[0], cruise.scrollPauseMs[1]);
-        await sleep(pauseMs);
-        // 阅读停顿：偶尔停下来"看"一会儿评论
-        if (item.drill && round % readEvery === 0) {
-          await sleep(randBetween(4000, 9000));
-        }
+        // 随机停顿，模拟人工浏览节奏（0.5~2.5s）
+        await sleep(step.pauseMs);
 
         // 验证码检测（每轮滚动后；命中即暂停等人工）
         const cap = await handleCaptcha(container, collector.label, item.url);
         if (cap === 'stopped' || cap === 'blacklist') break;
         if (cap === 'resumed') {
           // 刚过验证处于风控敏感期：放慢恢复节奏
-          await sleep(randBetween(4000, 8000));
+          await sleep(rhythm.resumeCalmMs());
         }
 
         // 截图采集（OCR 盯盘主通道）：仅在详情页截——搜索页没有评论区，截了也是浪费 OCR/AI
@@ -722,12 +757,22 @@ export async function miningRun(
   } finally {
     finishRun();
     clearCaptcha();
+    // T-AC-003 会话收尾：本批实际浏览 ≥1 页时登记同账号会话冷却（随机取定 10~20min；
+    // 零浏览退出/纯公域无账号批次不登记）
+    if (pagesBrowsed > 0 && targetAccountIds.length > 0) {
+      const until = endRhythmSession(rhythmPlan, targetAccountIds, Date.now());
+      pushLog(
+        'pause',
+        `拟人节奏：会话结束，同账号冷却至 ${new Date(until).toLocaleTimeString('zh-CN')}（本 run 取定 ${Math.round(rhythmPlan.cooldownMs / 60000)} 分钟）`
+      );
+    }
     // 执行完毕：收起执行现场（内嵌视图摘除），把浏览器列还给用户继续手动浏览
     listContainers()
       .filter((c) => c.embedded && c.attached)
       .forEach((c) => {
         try { c.win.hide(); } catch {}
       });
+    syncRhythm(); // 冷却登记后刷新节奏状态（cooldownUntil 反映本批登记结果）
     setStatus({
       running: false,
       phase: finalStatus === 'Aborted' || shouldAbort() ? 'aborted' : 'done',
@@ -750,6 +795,12 @@ export async function miningRun(
     logs,
     candidates,
     shots: shotsMetrics(),
+    rhythm: buildRhythmStatus({
+      plan: rhythmPlan,
+      accountIds: targetAccountIds,
+      detailsToday: limits.getDetailsToday?.() ?? 0,
+      dailyDetailCap: limits.dailyDetailCap ?? 0,
+    }),
   };
 }
 

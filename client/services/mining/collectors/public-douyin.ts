@@ -53,13 +53,16 @@ export const publicDouyinCollector: CommentCollector = {
     });
   },
 
-  scrollScript() {
+  scrollScript(_url: string, stepPx: number) {
     // 视频页评论侧栏内部滚动优先，兜底整页滚动
-    return buildDefaultScrollScript([
-      '[data-e2e="comment-list"]',
-      '[class*="comment"] [class*="list"]',
-      '[class*="CommentList"]',
-    ]);
+    return buildDefaultScrollScript(
+      [
+        '[data-e2e="comment-list"]',
+        '[class*="comment"] [class*="list"]',
+        '[class*="CommentList"]',
+      ],
+      stepPx
+    );
   },
 
   extractLinksScript() {
