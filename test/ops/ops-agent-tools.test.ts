@@ -168,6 +168,21 @@ describe('validateToolCall（FR-A6.1 schema 校验）', () => {
     expect(r.errors.join()).toContain('非法枚举');
   });
 
+  it('save_account platform 中文口语别名归一（T-FIX-004）：抖音→TikTok 通过且归一', () => {
+    const r = validateToolCall('save_account', { platform: '抖音', name: '抖音主号' });
+    expect(r.ok).toBe(true);
+    if (r.ok) expect(r.args.platform).toBe('TikTok');
+    const r2 = validateToolCall('save_account', { platform: '小红书', name: 'xhs主号' });
+    expect(r2.ok).toBe(true);
+    if (r2.ok) expect(r2.args.platform).toBe('RedNote');
+  });
+
+  it('save_account platform 别名之外的值仍拒绝（意图封闭不扩散）', () => {
+    const r = validateToolCall('save_account', { platform: '微博', name: '主号' });
+    expect(r.ok).toBe(false);
+    expect(r.errors.join()).toContain('非法枚举');
+  });
+
   it('save_account schema 四类断言：未知工具拒绝', () => {
     expect(validateToolCall('save_accounts', { platform: 'RedNote', name: 'x' }).ok).toBe(false);
   });

@@ -32,6 +32,8 @@ export interface ToolParamSpec {
   description: string;
   required?: boolean;
   enum?: (string | number)[];
+  /** 枚举别名归一（中文口语→规范枚举值），仅窄化不扩散：别名之外的值仍拒绝 */
+  aliases?: Record<string, string>;
   min?: number;
   max?: number;
   /** array 元素约束 */
@@ -117,15 +119,16 @@ export const READ_TOOLS: ToolDef[] = [
 export const WRITE_TOOLS: ToolDef[] = [
   {
     name: 'save_account',
-    description: '新增采集账号（平台+备注名），保存后引导用户到「采集账号」页扫码登录建立会话；不做改名之外的账号信息维护，不经手任何密码凭证',
+    description: '新增采集账号（平台+备注名），保存后引导用户到「采集账号」页扫码登录建立会话；不做改名之外的账号信息维护，不经手任何密码凭证。平台取值对应中文口语：TikTok=抖音、WeChatChannels=微信视频号、OfficialAccount=微信公众号、RedNote=小红书、Kuaishou=快手——用户说中文平台名时直接映射到对应枚举值，不要反问',
     kind: 'write',
     confirm: 'single',
     params: {
       platform: {
         type: 'string',
-        description: '采集平台',
+        description: '采集平台：TikTok(抖音)/WeChatChannels(微信视频号)/OfficialAccount(微信公众号)/RedNote(小红书)/Kuaishou(快手)',
         required: true,
         enum: ['TikTok', 'WeChatChannels', 'OfficialAccount', 'RedNote', 'Kuaishou'],
+        aliases: { 抖音: 'TikTok', douyin: 'TikTok', 视频号: 'WeChatChannels', 微信视频号: 'WeChatChannels', 公众号: 'OfficialAccount', 微信公众号: 'OfficialAccount', 小红书: 'RedNote', 快手: 'Kuaishou' },
       },
       name: { type: 'string', description: '账号备注名（如「小红书-主号」）', required: true, min: 1, max: 30 },
     },
@@ -255,8 +258,14 @@ function validateValue(
     return { ok: false };
   }
   if (spec.enum && !spec.enum.includes(value as string | number)) {
-    errors.push(`参数 ${name} 非法枚举：${JSON.stringify(value)}，允许值：${spec.enum.join('/')}`);
-    return { ok: false };
+    // 别名归一：模型漏映射中文口语时的兜底（如「抖音」→TikTok），非别名仍拒绝
+    const alias = spec.aliases?.[value as string];
+    if (alias != null && spec.enum.includes(alias)) {
+      value = alias;
+    } else {
+      errors.push(`参数 ${name} 非法枚举：${JSON.stringify(value)}，允许值：${spec.enum.join('/')}`);
+      return { ok: false };
+    }
   }
   if (spec.type === 'string') {
     const s = value as string;
