@@ -37,7 +37,7 @@ footer{border-top:2px solid var(--ink);margin-top:34px;padding-top:12px;font-siz
 <div class="topline"><span>智客 DTC · docs/需求/11-获客采集重设计.html</span><span>PRODUCT REDIRECT · v0.4</span></div>
 <h1>获客采集重设计与版本规划 v0.4</h1>
 <div class="kicker">产品聚焦获客 · 截图驱动 · 账号独立</div>
-<div class="dateline">版本：v1.1 ｜ 日期：2026-11-15 ｜ 决议：工作流 LOG-005（推翻 LOG-004「暂缓保留」升级为「内容运营域删除」）｜ 状态：规划定稿 + T-AC-001 实现设计出稿（第六节），代码按开发看板 T-DL/T-AC 任务分步执行</div>
+<div class="dateline">版本：v1.1 ｜ 日期：2026-11-15 ｜ 决议：工作流 LOG-005（推翻 LOG-004「暂缓保留」升级为「内容运营域删除」）｜ 状态：规划定稿 + T-AC-001 实现设计出稿（第六节，CLOSED）+ T-AC-002 实现设计出稿（第七节，CLOSED 提交 2b21d45），代码按开发看板 T-DL/T-AC 任务分步执行</div>
 
 <div class="note"><b>用户决议原文要点（2026-11-15）</b>：① 账号是必须的；② 核心功能 = 浏览网页 + 截图 + 获取线索，<b>不暴力，必须跟正常人节奏一样浏览</b>；③ 要记录上次浏览了哪个网页/文章/视频（断点续采）；④ 主要采集方式是<b>截图</b>（评论截图等），要<b>去重、不反复截图</b>；⑤ 有了线索之后核心就是这个，<b>无关的内容运营全部删掉</b>；⑥ <b>账号管理功能独立处理</b>。</div>
 
@@ -146,6 +146,57 @@ footer{border-top:2px solid var(--ink);margin-top:34px;padding-top:12px;font-siz
 <li><b>ops-agent-tools.test</b>：数量断言更新（READ 6 + WRITE 2）；save_account 补 schema 四类断言（合法通过 / 未知工具拒绝 / 缺必填拒绝 / platform 枚举越界拒绝）；确认卡断言（preview/freshness/executeWriteTool 回执）——<b>确认流载体用例就此恢复</b></li>
 <li><b>不许动</b>：cruise-recovery / 注入 / 备份迁移框架用例（迁移框架用例仅 v4 用例尾部「账号表不受影响」断言随账号域落位校正为 collector_accounts）</li>
 <li><b>门槛</b>：npx tsc 双跑（frontend + electron）0 错误；npm test 全绿报新基线；grep 无 publish/account-store 旧路径残留 import</li>
+</ul>
+
+<h2>七、T-AC-002 截图采集管线实现设计（ADR-0022 落实 · 2026-11-15）</h2>
+<p style="font-size:13px;color:var(--soft)"><b>域定义</b>：截图管线 = 巡航执行窗的视觉证据采集与消费闭环——落盘存证（文件即证据）+ 元数据关联（T-AC-004 cursor / T-AC-005 指纹的共享地基）+ 渲染层分析 ack 回写（可观测闭环）。采集铁律不破：只动截图管线与可观测，不改拟人浏览/节奏/限频（T-AC-003 范畴）；截图分析不是线索实体，<b>分析结果不进 sqlite</b>（线索仍走既有 commentLead.upsert 入库链）。</p>
+
+<h3>7.1 落盘存证与目录布局</h3>
+<p style="font-size:13px"><code>captureShot</code> 重写：capturePage → 长边 ≤1280 压缩（竖屏高度超限同步压缩，JPEG 70，逻辑不变）→ <b>JPEG 落盘 <code>userData/screenshots/&lt;runId&gt;/&lt;seq&gt;-&lt;platform&gt;-&lt;时间戳&gt;.jpg</code></b>（seq 四位补零，run 内递增）→ 返回 ShotMeta。base64 大字段从内存队列消失：队列项只持元数据+filePath，渲染层需要原图时经 <code>mining:getShotImage(shotId)</code> 按需读文件转 base64（OCR 与证据 attach 共用）。DEBUG 诊断分支保留（选择器校准额外落 mining-debug 目录）。</p>
+
+<h3>7.2 ShotMeta 元数据（client/services/mining/types.ts · 独立导出）</h3>
+<table>
+<tr><th style="width:150px">字段</th><th>说明</th></tr>
+<tr><td class="k">id</td><td><code>shot_&lt;seq&gt;</code>（run 内唯一，ack 回写的关联键）</td></tr>
+<tr><td class="k">runId</td><td>批次 id（落盘目录与 jsonl 存证关联）</td></tr>
+<tr><td class="k">platform / url</td><td>采集平台 / 截图时页面 URL（继承原 MiningShot）</td></tr>
+<tr><td class="k">accountId?</td><td>采集账号 id（公域巡逻可空）</td></tr>
+<tr><td class="k">sourceKind</td><td>内容来源形态枚举：<code>feed | search | detail | comment</code>——当前巡航详情页评论区截图 = comment、搜索页 = search</td></tr>
+<tr><td class="k">postId?</td><td>关联内容 id（视频/笔记/帖子，可空——导航层暂未解析，T-AC-004/005 补齐）</td></tr>
+<tr><td class="k">filePath</td><td>落盘文件绝对路径（证据回溯与按需读图）</td></tr>
+<tr><td class="k">capturedAt / seq</td><td>截图时间 ISO / run 内序号</td></tr>
+</table>
+<p style="font-size:13px"><b>共享结构纪律</b>：ShotMeta 与 ShotAnalysisReport、ShotMetrics 均从 <code>mining/types.ts</code> 导出（contract.ts re-export 保持 IPC 契约单一事实源），T-AC-004 content-cursor 与 T-AC-005 指纹表直接复用，不再散落 inline。</p>
+
+<h3>7.3 分析结果回写（ack 协议 · 闭环）</h3>
+<table>
+<tr><th style="width:260px">通道（mining 域扩展）</th><th>契约</th></tr>
+<tr><td class="k">mining:pullShots</td><td>返回 <code>ShotMeta[]</code>（不再含 base64）；拉走即出队，pulled 计数</td></tr>
+<tr><td class="k">mining:getShotImage</td><td><code>shotId → base64</code>（读 filePath；文件被护栏淘汰/缺失返回空串，渲染层按 failed 处理）</td></tr>
+<tr><td class="k">mining:reportShotAnalysis</td><td><code>{ shotId, verdict: 'qualified'|'not_qualified'|'failed', confidence?: 0~1, summary? }</code>——渲染层分析完成后逐张回写；主进程校验 shotId 已拉取才计数</td></tr>
+</table>
+<p style="font-size:13px"><b>渲染层映射</b>（store/mining.ts createShotDrainer）：getShotImage → OCR → analyzeShotComments——提取 ≥1 条 = qualified（confidence = 最高 intentScore/100，summary = 前 3 条作者+诉求摘要）、0 条 = not_qualified、读图/OCR/AI 异常 = failed；<b>finally 保证逐张 ack</b>（异常也回写 failed，pulled−analyzed 差值即渲染层丢消息面）。<b>存证</b>：每次回写在 <code>userData/screenshots/&lt;runId&gt;.jsonl</code> 追加一行（at/shotId/verdict/confidence/summary），append-only 调优依据；主进程内存统计同步 run-state。</p>
+
+<h3>7.4 队列指标组 ShotMetrics（P4 可观测闭环）</h3>
+<table>
+<tr><th style="width:150px">指标</th><th>口径</th></tr>
+<tr><td class="k">enqueued / dropped</td><td>本 run 落盘入队总数 / 护栏淘汰数</td></tr>
+<tr><td class="k">pending</td><td>内存队列待拉取数</td></tr>
+<tr><td class="k">pulled / analyzed</td><td>渲染层拉走数 / ack 回写数（差值 = 分析滞后或丢失）</td></tr>
+<tr><td class="k">qualified / failed</td><td>verdict=qualified 数 / verdict=failed 数（not_qualified = analyzed−qualified−failed 可推算）</td></tr>
+<tr><td class="k">ocrFailureRate</td><td>failed / pulled（pulled=0 时 0）——OCR 盯盘健康度主指标</td></tr>
+</table>
+<p style="font-size:13px"><b>透出位置（最小改动路径）</b>：① <code>MiningCruiseStatus.shots</code>——巡航实时状态随既有轮询进进度面板（顶层 shotsPending/shotsDropped 兼容字段保留，现有轮询判断不动）；② <code>MiningRunSummary.shots</code>——批次汇总；③ Agent <code>get_comment_leads_stats</code> 返回值组合 <code>shots</code> 组（经既有 bridge.mining.cruiseStatus 通道取 shots，零新增只读通道）。批次开始（clearShots）指标归零，结束保留供 Agent 查询。</p>
+
+<h3>7.5 磁盘护栏</h3>
+<p style="font-size:13px"><b>单 run 截图上限 200 张（MAX_SHOTS_PER_RUN）</b>：落盘时本 run 文件数达上限 → 淘汰最旧一张（删文件 + 出队 + dropped 计数），<b>不中断巡航</b>；被淘汰项若已被拉走则渲染层 getShotImage 落空按 failed 计。内存待分析队列上限 80（MAX_SHOT_QUEUE）保持不变——磁盘护栏管文件总量，内存护栏管队列积压，两层正交。</p>
+
+<h3>7.6 测试与验证门槛</h3>
+<ul style="font-size:13px;margin:6px 0 6px 20px">
+<li><b>shot-queue 单测</b>（test/mining/shot-queue.test.ts，electron mock 复用 test/b2b/helpers/mock-electron）：落盘命名与文件存在 / ShotMeta 元数据完整 / pullShots 出队 + pulled 计数 / 201 张触发护栏淘汰最旧文件 + dropped=1 + 不中断 / ack 回写统计（qualified/not_qualified/failed + ocrFailureRate）/ runId.jsonl 追加行数与内容可解析</li>
+<li><b>cruise 指标透出用例</b>：指标变化同步 MiningCruiseStatus.shots（run-state setStatus 集成面）</li>
+<li><b>不许动</b>：cruise-recovery / 注入 / 迁移框架用例</li>
+<li><b>门槛</b>：npx tsc 双跑（frontend + electron）0 错误；npm test 全绿报新基线；grep 无旧 pullShots 裸协议（MiningShot base64 直传）残留</li>
 </ul>
 
 <footer><span>智客 DTC · 11-获客采集重设计.html</span><span>v1.1 · 2026-11-15 · 工作流 LOG-005 决议落地</span></footer>
