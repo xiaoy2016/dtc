@@ -1,10 +1,16 @@
 /**
- * 运营 Agent 会话 store（v0.3 M3 · T4 会话基建）
+ * 运营 Agent 会话 store（v0.3 M3 · T4 会话基建；T-AC-008 多会话）
  *
  * 承载：消息流、11 态执行状态（FR-A7.3）、写操作确认记录（FR-A6.3）、
- * 幂等执行缓存（FR-A6.4）、执行审计（FR-A6.5）、会话持久化与恢复（§5.5）。
+ * 幂等执行缓存（FR-A6.4）、执行审计（FR-A6.5）、会话持久化与恢复（§5.5）、
+ * 多会话（新建/切换，仅保留有内容会话，最多 10 个）。
  *
  * 安全约束：确认卡有效性、幂等性在此层由应用代码保证，不依赖模型自我约束。
+ *
+ * 多会话模型（T-AC-008）：conversations 为会话列表；顶层
+ * messages/confirmations/pendingConfirmationId/lastUserText 恒为 active 会话投影，
+ * 现有 action（appendMessage/createConfirmation/…）全部作用于 active 会话；
+ * phase/activeSignalId/idempotency/audit 为全局状态，不随会话切换。
  */
 import { create } from 'zustand';
 import { bridge } from '@/lib/bridge';
@@ -108,20 +114,47 @@ interface IdempotencyRecord {
   at: number;
 }
 
+/** 多会话单条会话（T-AC-008） */
+export interface AgentConversationSession {
+  sessionId: string;
+  /** 会话标题：首条用户消息前 20 字，无消息为「新会话」 */
+  title: string;
+  messages: AgentMessage[];
+  confirmations: Record<string, AgentConfirmation>;
+  pendingConfirmationId: string | null;
+  lastUserText: string | null;
+  updatedAt: number;
+}
+
+/** 旧版单会话持久化结构（升级迁移兼容用） */
 interface PersistedSession {
   sessionId: string;
   messages: AgentMessage[];
   confirmations: Record<string, AgentConfirmation>;
 }
 
+/** 多会话持久化结构（T-AC-008） */
+interface PersistedConversations {
+  conversations: AgentConversationSession[];
+  activeSessionId: string;
+}
+
 interface OpsAgentState {
+  /** 当前 active 会话 id（与 activeSessionId 同步，保留旧字段名兼容调用方） */
   sessionId: string;
+  activeSessionId: string;
+  /** active 会话标题 */
+  title: string;
+  /** 有内容的会话列表（按 updatedAt 降序，最多 10 个） */
+  conversations: AgentConversationSession[];
+  /** active 会话投影 */
   messages: AgentMessage[];
   phase: AgentPhase;
   /** 本轮 abort 的 signalId（停止按钮用） */
   activeSignalId: string | null;
   /** 当前待确认（同一时刻最多一张） */
   pendingConfirmationId: string | null;
+  /** active 会话投影 */
   confirmations: Record<string, AgentConfirmation>;
   idempotency: Record<string, IdempotencyRecord>;
   audit: AgentAuditEntry[];
@@ -131,7 +164,12 @@ interface OpsAgentState {
 
   hydrate: () => Promise<void>;
   persist: () => void;
+  /** 旧「清空开新」入口：保留导出兼容调用方，内部委托 newConversation */
   resetSession: () => void;
+  /** 新建会话：仅当 phase 为终止态允许；active 会话有消息时已天然在列表 */
+  newConversation: () => boolean;
+  /** 切换会话：ACTIVE_PHASES 期间禁止；恢复该会话消息/确认卡/待确认/最近输入 */
+  switchConversation: (id: string) => void;
 
   appendMessage: (msg: Omit<AgentMessage, 'id' | 'at'>) => AgentMessage;
   setPhase: (phase: AgentPhase) => void;
@@ -153,15 +191,18 @@ interface OpsAgentState {
 /* ------------------------------ 常量 ------------------------------ */
 
 const SESSION_KEY = 'dtc-dms:agentSession';
+const CONVERSATIONS_KEY = 'dtc-dms:agentConversations';
 const AUDIT_KEY = 'dtc-dms:agentAudit';
 /** 确认卡有效期（毫秒）：超时自动失效，要求重新预览 */
 export const CONFIRM_TTL_MS = 5 * 60 * 1000;
-/** 持久化消息上限 */
+/** 持久化消息上限（每会话） */
 const PERSIST_MESSAGES = 80;
 /** 审计留存上限 */
 const AUDIT_LIMIT = 200;
 /** 轮次裁剪阈值（§5.5：超过 20 轮早期轮次摘要化） */
 const TRIM_ROUNDS = 20;
+/** 会话列表上限（超出按 updatedAt 淘汰最旧，T-AC-008） */
+const MAX_CONVERSATIONS = 10;
 
 let persistTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -174,10 +215,63 @@ function summarizeMessages(messages: AgentMessage[]): string {
   return lines.join('\n');
 }
 
+/** 会话标题：首条用户消息前 20 字；无消息时「新会话」 */
+function deriveTitle(messages: AgentMessage[]): string {
+  const firstUser = messages.find((m) => m.role === 'user' && m.text);
+  return firstUser ? firstUser.text.slice(0, 20) : '新会话';
+}
+
+/** active 会话 upsert 进列表：仅收录有内容的会话，超限按 updatedAt 淘汰最旧 */
+function upsertConversations(s: {
+  activeSessionId: string;
+  title?: string;
+  messages: AgentMessage[];
+  confirmations: Record<string, AgentConfirmation>;
+  pendingConfirmationId: string | null;
+  lastUserText: string | null;
+  conversations: AgentConversationSession[];
+}): AgentConversationSession[] {
+  const rest = s.conversations.filter((c) => c.sessionId !== s.activeSessionId);
+  const hasContent = s.messages.length > 0 || Object.keys(s.confirmations).length > 0;
+  if (!hasContent) return rest;
+  const record: AgentConversationSession = {
+    sessionId: s.activeSessionId,
+    title: s.title || deriveTitle(s.messages),
+    messages: s.messages,
+    confirmations: s.confirmations,
+    pendingConfirmationId: s.pendingConfirmationId,
+    lastUserText: s.lastUserText,
+    updatedAt: Date.now(),
+  };
+  return [record, ...rest].sort((a, b) => b.updatedAt - a.updatedAt).slice(0, MAX_CONVERSATIONS);
+}
+
+/** 恢复会话规范化：重启后 pending 确认一律 expired（跨进程无法保证实体新鲜度） */
+function normalizeConversation(c: AgentConversationSession): AgentConversationSession {
+  const pending = Object.values(c.confirmations ?? {}).find((x) => x.status === 'pending');
+  const confirmations = pending
+    ? {
+        ...(c.confirmations ?? {}),
+        [pending.confirmationId]: { ...pending, status: 'expired' as const },
+      }
+    : (c.confirmations ?? {});
+  return {
+    ...c,
+    title: c.title || deriveTitle(c.messages),
+    confirmations,
+    pendingConfirmationId: null,
+  };
+}
+
 /* ------------------------------ Store ------------------------------ */
 
+const initialSessionId = uid('sess');
+
 export const useOpsAgentStore = create<OpsAgentState>()((set, get) => ({
-  sessionId: uid('sess'),
+  sessionId: initialSessionId,
+  activeSessionId: initialSessionId,
+  title: '新会话',
+  conversations: [],
   messages: [],
   phase: 'idle',
   activeSignalId: null,
@@ -191,25 +285,52 @@ export const useOpsAgentStore = create<OpsAgentState>()((set, get) => ({
   hydrate: async () => {
     if (get().hydrated) return;
     try {
-      const saved = await bridge.store.get<PersistedSession>(SESSION_KEY);
-      if (saved?.sessionId && Array.isArray(saved.messages)) {
-        const pending = Object.values(saved.confirmations ?? {}).find((c) => c.status === 'pending');
+      // 优先读多会话新 key（T-AC-008）
+      const saved = await bridge.store.get<PersistedConversations>(CONVERSATIONS_KEY);
+      if (saved && Array.isArray(saved.conversations) && saved.conversations.length > 0) {
+        const conversations = saved.conversations.map(normalizeConversation);
+        const activeId = conversations.some((c) => c.sessionId === saved.activeSessionId)
+          ? saved.activeSessionId
+          : conversations[0].sessionId;
+        const active = conversations.find((c) => c.sessionId === activeId)!;
         set({
-          sessionId: saved.sessionId,
-          messages: saved.messages,
-          confirmations: saved.confirmations ?? {},
-          // 重启后待确认一律作废（跨进程无法保证实体新鲜度）
+          conversations,
+          activeSessionId: activeId,
+          sessionId: activeId,
+          title: active.title,
+          messages: active.messages,
+          confirmations: active.confirmations,
+          // 重启后待确认一律作废
           pendingConfirmationId: null,
-          ...(pending
-            ? {
-                confirmations: {
-                  ...saved.confirmations,
-                  [pending.confirmationId]: { ...pending, status: 'expired' as const },
-                },
-              }
-            : {}),
+          lastUserText: active.lastUserText,
           hydrated: true,
         });
+        return;
+      }
+      // 降级：旧单会话 key 迁移为 conversations[0]（兼容升级）
+      const legacy = await bridge.store.get<PersistedSession>(SESSION_KEY);
+      if (legacy?.sessionId && Array.isArray(legacy.messages)) {
+        const migrated = normalizeConversation({
+          sessionId: legacy.sessionId,
+          title: '',
+          messages: legacy.messages,
+          confirmations: legacy.confirmations ?? {},
+          pendingConfirmationId: null,
+          lastUserText: null,
+          updatedAt: Date.now(),
+        });
+        set({
+          conversations: migrated.messages.length > 0 ? [migrated] : [],
+          activeSessionId: migrated.sessionId,
+          sessionId: migrated.sessionId,
+          title: migrated.title,
+          messages: migrated.messages,
+          confirmations: migrated.confirmations,
+          pendingConfirmationId: null,
+          lastUserText: null,
+          hydrated: true,
+        });
+        get().persist(); // 尽快落新 key，后续启动走新格式
         return;
       }
     } catch (e) {
@@ -221,13 +342,12 @@ export const useOpsAgentStore = create<OpsAgentState>()((set, get) => ({
   persist: () => {
     if (persistTimer) clearTimeout(persistTimer);
     persistTimer = setTimeout(() => {
-      const { sessionId, messages, confirmations, audit, idempotency } = get();
-      const payload: PersistedSession = {
-        sessionId,
-        messages: messages.slice(-PERSIST_MESSAGES),
-        confirmations,
+      const { conversations, activeSessionId, audit, idempotency } = get();
+      const payload: PersistedConversations = {
+        activeSessionId,
+        conversations: conversations.map((c) => ({ ...c, messages: c.messages.slice(-PERSIST_MESSAGES) })),
       };
-      void bridge.store.set(SESSION_KEY, payload).catch(() => {});
+      void bridge.store.set(CONVERSATIONS_KEY, payload).catch(() => {});
       void bridge.store
         .set(AUDIT_KEY, { audit: audit.slice(-AUDIT_LIMIT), idempotency: Object.fromEntries(
           Object.entries(idempotency).slice(-AUDIT_LIMIT)
@@ -237,14 +357,42 @@ export const useOpsAgentStore = create<OpsAgentState>()((set, get) => ({
   },
 
   resetSession: () => {
+    get().newConversation();
+  },
+
+  newConversation: () => {
+    const s = get();
+    if (!TERMINAL_PHASES.includes(s.phase)) return false; // 仅终止态允许（UI 侧同时禁用入口）
+    const id = uid('sess');
     set({
-      sessionId: uid('sess'),
+      sessionId: id,
+      activeSessionId: id,
+      title: '新会话',
       messages: [],
       phase: 'idle',
       activeSignalId: null,
       pendingConfirmationId: null,
       confirmations: {},
       lastUserText: null,
+    });
+    get().persist();
+    return true;
+  },
+
+  switchConversation: (id) => {
+    const s = get();
+    if (ACTIVE_PHASES.includes(s.phase)) return; // 执行中禁止切换
+    if (id === s.activeSessionId) return;
+    const target = s.conversations.find((c) => c.sessionId === id);
+    if (!target) return;
+    set({
+      sessionId: target.sessionId,
+      activeSessionId: target.sessionId,
+      title: target.title,
+      messages: target.messages,
+      confirmations: target.confirmations,
+      pendingConfirmationId: target.pendingConfirmationId,
+      lastUserText: target.lastUserText,
     });
     get().persist();
   },
@@ -268,7 +416,13 @@ export const useOpsAgentStore = create<OpsAgentState>()((set, get) => ({
           ...keep,
         ];
       }
-      return { messages };
+      // 首条用户消息 → 会话标题（前 20 字）
+      const title =
+        !s.messages.some((m) => m.role === 'user') && msg.role === 'user' && msg.text
+          ? msg.text.slice(0, 20) || '新会话'
+          : s.title || deriveTitle(messages);
+      const next = { ...s, messages, title };
+      return { messages, title, conversations: upsertConversations(next) };
     });
     get().persist();
     return full;
@@ -285,10 +439,16 @@ export const useOpsAgentStore = create<OpsAgentState>()((set, get) => ({
       createdAt: Date.now(),
       status: 'pending',
     };
-    set((s) => ({
-      confirmations: { ...s.confirmations, [record.confirmationId]: record },
-      pendingConfirmationId: record.confirmationId,
-    }));
+    set((s) => {
+      const confirmations = { ...s.confirmations, [record.confirmationId]: record };
+      const pendingConfirmationId = record.confirmationId;
+      const next = { ...s, confirmations, pendingConfirmationId };
+      return {
+        confirmations,
+        pendingConfirmationId,
+        conversations: upsertConversations(next),
+      };
+    });
     get().persist();
     return record;
   },
@@ -299,9 +459,13 @@ export const useOpsAgentStore = create<OpsAgentState>()((set, get) => ({
     set((s) => {
       const c = s.confirmations[id];
       if (!c) return {};
+      const confirmations = { ...s.confirmations, [id]: { ...c, status } };
+      const pendingConfirmationId = s.pendingConfirmationId === id ? null : s.pendingConfirmationId;
+      const next = { ...s, confirmations, pendingConfirmationId };
       return {
-        confirmations: { ...s.confirmations, [id]: { ...c, status } },
-        pendingConfirmationId: s.pendingConfirmationId === id ? null : s.pendingConfirmationId,
+        confirmations,
+        pendingConfirmationId,
+        conversations: upsertConversations(next),
       };
     });
     get().persist();
@@ -324,7 +488,7 @@ export const useOpsAgentStore = create<OpsAgentState>()((set, get) => ({
   },
 
   addAudit: (entry) => {
-    const full: AgentAuditEntry = { ...entry, sessionId: get().sessionId };
+    const full: AgentAuditEntry = { ...entry, sessionId: get().activeSessionId };
     set((s) => ({ audit: [...s.audit, full].slice(-AUDIT_LIMIT) }));
     get().persist();
     return full;

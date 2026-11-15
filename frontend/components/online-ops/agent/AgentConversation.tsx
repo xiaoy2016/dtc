@@ -5,6 +5,8 @@ import {
   BarChart3,
   ListChecks,
   MessageCircle,
+  MessageSquarePlus,
+  History,
   Square,
   RotateCcw,
   Settings,
@@ -14,7 +16,7 @@ import {
 import { useSettingsStore } from '@/store/settings';
 import {
   useOpsAgentStore,
-  ACTIVE_PHASES,
+  canAcceptInput,
   type AgentCard as Card,
   type AgentMessage,
   type AgentConfirmation,
@@ -39,6 +41,15 @@ const PHASE_LABEL: Record<string, string> = {
   executing: '正在执行…',
   'cancel-requested': '正在停止…',
 };
+
+/** 会话相对时间（下拉列表展示用） */
+function relativeTime(at: number): string {
+  const diff = Date.now() - at;
+  if (diff < 60_000) return '刚刚';
+  if (diff < 3_600_000) return `${Math.floor(diff / 60_000)} 分钟前`;
+  if (diff < 86_400_000) return `${Math.floor(diff / 3_600_000)} 小时前`;
+  return `${Math.floor(diff / 86_400_000)} 天前`;
+}
 
 /* ------------------------------ 卡片子组件 ------------------------------ */
 
@@ -198,8 +209,15 @@ export default function AgentConversation({ onNavigateSettings }: Props) {
   const phase = useOpsAgentStore((s) => s.phase);
   const confirmations = useOpsAgentStore((s) => s.confirmations);
   const hydrate = useOpsAgentStore((s) => s.hydrate);
+  // 多会话（T-AC-008）
+  const conversations = useOpsAgentStore((s) => s.conversations);
+  const activeSessionId = useOpsAgentStore((s) => s.activeSessionId);
+  const activeTitle = useOpsAgentStore((s) => s.title);
+  const newConversation = useOpsAgentStore((s) => s.newConversation);
+  const switchConversation = useOpsAgentStore((s) => s.switchConversation);
 
   const [input, setInput] = useState('');
+  const [convOpen, setConvOpen] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -211,7 +229,8 @@ export default function AgentConversation({ onNavigateSettings }: Props) {
     scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: 'smooth' });
   }, [messages.length, phase]);
 
-  const busy = ACTIVE_PHASES.includes(phase);
+  const busy = !canAcceptInput(phase);
+  const canSwitch = canAcceptInput(phase);
   const showWelcome = messages.length === 0;
 
   const send = (text: string) => {
@@ -237,9 +256,57 @@ export default function AgentConversation({ onNavigateSettings }: Props) {
           </div>
           <div className="flex-1 min-w-0">
             <p className="text-sm font-bold text-slate-900 leading-tight">获客助手</p>
-            <p className="text-[10px] text-slate-400">
-              {busy ? PHASE_LABEL[phase] ?? '处理中…' : 'AI 获客助理 · 默认落地页'}
+            <p className="text-[10px] text-slate-400 truncate">
+              {busy ? PHASE_LABEL[phase] ?? '处理中…' : showWelcome ? 'AI 获客助理 · 默认落地页' : activeTitle}
             </p>
+          </div>
+          {/* 会话切换 + 新建（T-AC-008） */}
+          <div className="flex items-center gap-0.5 shrink-0">
+            <div className="relative">
+              <button
+                onClick={() => setConvOpen((v) => !v)}
+                disabled={!canSwitch}
+                title={canSwitch ? '历史会话' : '执行中不可切换'}
+                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+              >
+                <History size={15} />
+              </button>
+              {convOpen && canSwitch && (
+                <div className="absolute right-0 top-9 z-20 w-60 rounded-xl border border-slate-200 bg-white shadow-lg overflow-hidden py-1">
+                  {conversations.length === 0 ? (
+                    <p className="px-3 py-2.5 text-[11px] text-slate-400">暂无历史会话</p>
+                  ) : (
+                    conversations.map((c) => (
+                      <button
+                        key={c.sessionId}
+                        onClick={() => {
+                          setConvOpen(false);
+                          switchConversation(c.sessionId);
+                        }}
+                        className={`w-full flex items-center gap-2 px-3 py-2 text-left transition-colors ${
+                          c.sessionId === activeSessionId ? 'bg-blue-50/70' : 'hover:bg-slate-50'
+                        }`}
+                      >
+                        <span className="flex-1 min-w-0 truncate text-xs font-bold text-slate-700">{c.title}</span>
+                        <span className="text-[9px] text-slate-400 shrink-0">{relativeTime(c.updatedAt)}</span>
+                      </button>
+                    ))
+                  )}
+                </div>
+              )}
+            </div>
+            <button
+              onClick={() => {
+                if (!canSwitch) return;
+                setConvOpen(false);
+                newConversation();
+              }}
+              disabled={!canSwitch}
+              title={canSwitch ? '新建会话' : '执行中不可切换'}
+              className="p-1.5 rounded-lg text-slate-400 hover:text-blue-600 hover:bg-blue-50 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+            >
+              <MessageSquarePlus size={15} />
+            </button>
           </div>
         </div>
 

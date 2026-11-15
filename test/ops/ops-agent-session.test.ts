@@ -41,8 +41,10 @@ const chatMock = vi.mocked(chat);
 beforeEach(() => {
   vi.clearAllMocks();
   resetMemStore();
+  // resetSession 已委托 newConversation（仅终止态允许），先归位相位保证用例间隔离
+  useOpsAgentStore.setState({ phase: 'idle', activeSignalId: null });
   useOpsAgentStore.getState().resetSession();
-  useOpsAgentStore.setState({ hydrated: true, idempotency: {}, audit: [] });
+  useOpsAgentStore.setState({ hydrated: true, idempotency: {}, audit: [], conversations: [] });
 });
 
 /* ------------------------------ Store 层 ------------------------------ */
@@ -132,7 +134,7 @@ describe('会话 store（T4 会话基建）', () => {
     s.appendMessage({ role: 'user', text: '持久化测试' });
     vi.advanceTimersByTime(400);
     await vi.runAllTimersAsync();
-    expect(memStore().has('dtc-dms:agentSession')).toBe(true);
+    expect(memStore().has('dtc-dms:agentConversations')).toBe(true);
     vi.useRealTimers();
 
     // 新实例 hydrate：模拟重启后恢复
@@ -140,6 +142,132 @@ describe('会话 store（T4 会话基建）', () => {
     await useOpsAgentStore.getState().hydrate();
     const msgs = useOpsAgentStore.getState().messages;
     expect(msgs.some((m) => m.text === '持久化测试')).toBe(true);
+  });
+});
+
+/* ------------------------------ 多会话（T-AC-008） ------------------------------ */
+
+describe('多会话（T-AC-008 新建/切换/迁移）', () => {
+  it('新建会话：旧会话保留在列表，可切回并恢复消息与确认卡', () => {
+    const s = useOpsAgentStore.getState();
+    s.appendMessage({ role: 'user', text: '第一问：帮我查一下现在的线索' });
+    s.appendMessage({ role: 'agent', text: '有 3 条线索。' });
+    const c = s.createConfirmation({
+      operationId: 'op-c1',
+      toolName: 'synthetic_write_tool',
+      args: {},
+      impact: '测试写入',
+      preview: 'x',
+      danger: true,
+    });
+    const oldId = useOpsAgentStore.getState().sessionId;
+    const oldTitle = useOpsAgentStore.getState().title;
+    expect(oldTitle).toBe('第一问：帮我查一下现在的线索'); // 首条用户消息前 20 字
+
+    expect(useOpsAgentStore.getState().newConversation()).toBe(true);
+    const s2 = useOpsAgentStore.getState();
+    expect(s2.messages).toHaveLength(0);
+    expect(s2.sessionId).not.toBe(oldId);
+    expect(s2.pendingConfirmationId).toBeNull();
+    expect(s2.conversations).toHaveLength(1);
+    expect(s2.conversations[0].sessionId).toBe(oldId);
+
+    // 切回旧会话：消息/确认卡/标题恢复
+    s2.switchConversation(oldId);
+    const s3 = useOpsAgentStore.getState();
+    expect(s3.sessionId).toBe(oldId);
+    expect(s3.messages).toHaveLength(2);
+    expect(s3.messages[0].text).toContain('第一问');
+    expect(s3.confirmations[c.confirmationId].danger).toBe(true);
+    expect(s3.title).toBe(oldTitle);
+  });
+
+  it('ACTIVE_PHASES 期间禁止切换与新建会话；终态恢复', () => {
+    const s = useOpsAgentStore.getState();
+    s.appendMessage({ role: 'user', text: '会话 A 的内容' });
+    const idA = useOpsAgentStore.getState().sessionId;
+    useOpsAgentStore.getState().newConversation();
+    const idB = useOpsAgentStore.getState().sessionId;
+    expect(idB).not.toBe(idA);
+
+    useOpsAgentStore.setState({ phase: 'executing' });
+    expect(useOpsAgentStore.getState().switchConversation(idA)).toBeUndefined();
+    expect(useOpsAgentStore.getState().sessionId).toBe(idB);
+    expect(useOpsAgentStore.getState().newConversation()).toBe(false);
+    expect(useOpsAgentStore.getState().sessionId).toBe(idB);
+
+    useOpsAgentStore.setState({ phase: 'idle' });
+    useOpsAgentStore.getState().switchConversation(idA);
+    expect(useOpsAgentStore.getState().sessionId).toBe(idA);
+    expect(useOpsAgentStore.getState().messages.some((m) => m.text === '会话 A 的内容')).toBe(true);
+  });
+
+  it('旧持久化 key（agentSession）自动迁移为 conversations[0]，pending 确认作废', async () => {
+    // bridge 内部 memory Map 不随 resetMemStore 清空，先显式移除新 key 才能走到降级迁移分支
+    await bridge.store.remove('dtc-dms:agentConversations');
+    await bridge.store.set('dtc-dms:agentSession', {
+      sessionId: 'sess_legacy',
+      messages: [{ id: 'm1', role: 'user', text: '旧会话消息', at: Date.now() }],
+      confirmations: {
+        conf1: {
+          confirmationId: 'conf1',
+          operationId: 'op-legacy',
+          toolName: 'synthetic_write_tool',
+          args: {},
+          impact: 'i',
+          preview: 'p',
+          danger: false,
+          createdAt: Date.now(),
+          status: 'pending',
+        },
+      },
+    });
+    useOpsAgentStore.setState({ hydrated: false, conversations: [], messages: [] });
+    await useOpsAgentStore.getState().hydrate();
+    const s = useOpsAgentStore.getState();
+    expect(s.conversations).toHaveLength(1);
+    expect(s.conversations[0].sessionId).toBe('sess_legacy');
+    expect(s.activeSessionId).toBe('sess_legacy');
+    expect(s.messages[0].text).toBe('旧会话消息');
+    expect(s.conversations[0].confirmations.conf1.status).toBe('expired');
+    expect(s.pendingConfirmationId).toBeNull();
+  });
+
+  it('appendMessage / 审计落在 active 会话并同步 conversations', () => {
+    const s = useOpsAgentStore.getState();
+    s.appendMessage({ role: 'user', text: '归属测试' });
+    const after = useOpsAgentStore.getState();
+    expect(after.conversations).toHaveLength(1);
+    expect(after.conversations[0].sessionId).toBe(after.activeSessionId);
+    expect(after.conversations[0].messages[0].text).toBe('归属测试');
+
+    after.newConversation();
+    useOpsAgentStore.getState().appendMessage({ role: 'user', text: '第二会话内容' });
+    const s2 = useOpsAgentStore.getState();
+    expect(s2.conversations).toHaveLength(2);
+    const active = s2.conversations.find((c) => c.sessionId === s2.activeSessionId)!;
+    const old = s2.conversations.find((c) => c.sessionId !== s2.activeSessionId)!;
+    expect(active.messages).toHaveLength(1);
+    expect(active.messages[0].text).toBe('第二会话内容');
+    expect(old.messages.some((m) => m.text === '第二会话内容')).toBe(false);
+
+    // 审计 sessionId 取 activeSessionId
+    s2.addAudit({ requestId: 'r-conv', operationId: 'op-x', tool: 'synthetic_write_tool', argsDigest: '{}', startedAt: Date.now() });
+    const audit = useOpsAgentStore.getState().audit;
+    expect(audit[audit.length - 1].sessionId).toBe(useOpsAgentStore.getState().activeSessionId);
+  });
+
+  it('会话列表上限 10：超出按 updatedAt 淘汰最旧', () => {
+    for (let i = 0; i < 12; i++) {
+      useOpsAgentStore.getState().appendMessage({ role: 'user', text: `会话 ${i} 的开场` });
+      useOpsAgentStore.getState().newConversation();
+    }
+    const s = useOpsAgentStore.getState();
+    expect(s.conversations).toHaveLength(10);
+    expect(s.conversations.some((c) => c.title === '会话 0 的开场')).toBe(false);
+    expect(s.conversations.some((c) => c.title === '会话 1 的开场')).toBe(false);
+    expect(s.conversations.some((c) => c.title === '会话 2 的开场')).toBe(true);
+    expect(s.conversations.some((c) => c.title === '会话 11 的开场')).toBe(true);
   });
 });
 
