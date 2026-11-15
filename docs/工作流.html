@@ -686,6 +686,17 @@ type BrowserCtlResult&lt;T&gt; =
         <tr><td class="k">设计纪律</td><td>① 新 FR 的验收口径默认含「Agent 可完成此动作」；② Agent 回执话术引导下一步（如发文后提示去公众号后台群发）；③ 工具不足时宁可扩工具，不在页面层堆平行入口——<b>避免页面与 Agent 双主入口漂移</b>（同 ADR-0020 反双事实源思想）</td></tr>
       </tbody></table>
     </div>
+    <div class="v4-head"><span class="n">L-1C</span><h2>采集架构速查（常驻 · 每次执行采集域任务先读）</h2><span class="f">no crawler, browse like a human</span></div>
+    <div class="v4-body">
+      <table><tbody>
+        <tr><td class="k">采集铁律<br>现状已确立</td><td><b>不做传统爬虫</b>（v1.1 架构铁律，用户定调）——<b>内容采集唯一通道 = 执行窗拟人浏览 + 截图 + OCR 盯盘</b>；DOM 仅用于「导航找链接」这一动作（<code>client/services/mining/cruise.ts</code> L87-95）；<b>线索合格判定移交渲染层 AI</b>（analyzeShotComments），主进程不做内容级判定（<code>qualified</code> 恒 0，cruise.ts L201-223，仅为契约兼容保留）</td></tr>
+        <tr><td class="k">现状链路<br>五环节</td><td><b>① 账号会话</b> <code>publish/browser/container.ts</code> L181-208（persist:channel-* 会话分区 + 反自动化 UA/proxy fallback，扫码登录）→ <b>② 巡航执行</b> <code>mining/cruise.ts</code>（目标队列 → 搜索页 extractLinksScript 提链接 → 详情页入队，L419-446）→ <b>③ 截图管线</b> <code>mining/shot-queue.ts</code> L19-75（capturePage → JPEG base64 入队 → 渲染层拉取 OCR/AI 分析）→ <b>④ 断点</b> <code>mining/run-state.ts</code> L57-85（mining-run-state.json 批次级恢复 + 批次互斥）→ <b>⑤ 限频</b> <code>mining/index.ts</code> L97-118（工作时段白名单 + 每日详情页上限 + 手动两步模式）</td></tr>
+        <tr><td class="k">问题解读<br>调优依据</td><td><b>P1 断点粒度粗</b>——run-state 只到批次级，不知道「上次浏览到哪条笔记/视频」，重启/次日重跑会重复浏览重复截图（正是用户要求解决的「反复截图」根源）→ T-AC-004 content-cursor；<b>P2 去重只在链接层</b>——extractLinksScript 队列去重 ≠ 截图指纹，同内容跨批次重开、评论区增量变化都会重截 → T-AC-005 指纹表（URL/postId/评论集）；<b>P3 节奏随机性不足</b>——白名单+日上限是粗限频，缺随机停留/滚动/间隔分布（真人分布区间）与单会话时长控制 → T-AC-003 拟人节奏控制器；<b>P4 截图→线索链路可观测性缺失</b>——主进程 qualified 恒 0、判定全在渲染层，截图队列积压/OCR 失败率/置信度分布无指标，调优无数字依据 → T-AC-002 管线落盘时一并埋点；<b>P5 平台导航脚本脆弱</b>——per-collector 的 extractLinksScript 硬编码平台 DOM 结构，平台改版即断；截图主形态降低内容级 DOM 依赖，但导航层仍需脚本健康度检测与失败降级</td></tr>
+        <tr><td class="k">调优落位<br>T-AC-002~005 映射</td><td><b>T-AC-002 截图管线</b>（shot-queue 雏形升级：落盘存证 + 证据关联 + 提取置信度 + 队列指标）；<b>T-AC-003 节奏控制器</b>（在白名单/日上限之上加随机分布层：停留/滚动/间隔 + 单会话时长）；<b>T-AC-004 content-cursor</b>（与 b2b engine FR-F4 check_point 合流，粒度=网页/文章/视频单元）；<b>T-AC-005 指纹去重</b>（与 cursor 同源记录：URL/postId/评论集指纹，已截图跳过、评论区增量补截）</td></tr>
+        <tr><td class="k">调优纪律</td><td>① <b>改造必须保持采集铁律不破</b>（不回退 DOM 抓内容）；② <b>节奏参数默认保守可配置</b>；③ <b>任何采集行为变更先在工作流 L-3 登记再动代码</b>；④ <b>限频状态进巡航进度面板可观测</b></td></tr>
+      </tbody></table>
+      <p style="font-size:13px;color:var(--soft);">本区块为<b>常驻参考</b>（不随任务关闭），采集域改动后同步更新；细化设计见 <a href="需求/11-获客采集重设计.html">11-获客采集重设计</a>（T-AC-002~005 调优任务以 L-3 登记为准）。</p>
+    </div>
     <div class="v4-head"><span class="n">L-4</span><h2>缺陷追踪</h2><span class="f">BUG-NNN · LOG-NNN</span></div>
     <div class="v4-body">
       <table><tbody>
