@@ -118,7 +118,8 @@ interface MiningState {
 export const useMiningStore = create<MiningState>()((set, get) => {
   /**
    * 截图消费管线工厂（挖掘管线 / 巡航自检共用，消除双份重复实现）：
-   * 拉取截图 → 本地 OCR（低置信行过滤）→ AI 意向分析 → 线索入库 → 截图证据自动关联。
+   * 拉取截图元数据 → 按需读原图 → 本地 OCR（低置信行过滤）→ AI 意向分析 → 线索入库 →
+   * 截图证据自动关联 → reportShotAnalysis ack 回写（T-AC-002 闭环：verdict/confidence/摘要）。
    * analyzing 防重入：同一管线同一时刻只跑一轮。
    */
   const createShotDrainer = (progressPrefix: string) => {
@@ -131,8 +132,14 @@ export const useMiningStore = create<MiningState>()((set, get) => {
           const shots = await bridge.mining.pullShots();
           if (shots.length === 0) break;
           for (const s of shots) {
+            // ack 回写载荷：verdict 必回写（异常也计 failed），confidence/summary 仅合格时携带
+            let verdict: 'qualified' | 'not_qualified' | 'failed' = 'not_qualified';
+            let confidence: number | undefined;
+            let summary: string | undefined;
             try {
-              const ocr = await bridge.ocr.recognize(s.base64);
+              const base64 = await bridge.mining.getShotImage(s.id);
+              if (!base64) throw new Error('截图文件已被清理（磁盘护栏淘汰或落盘缺失）');
+              const ocr = await bridge.ocr.recognize(base64);
               // 低置信行过滤（<0.45 多为识别噪音），减少 AI 误提取
               const ocrText = ocr.lines
                 .filter((l) => (typeof l.confidence === 'number' ? l.confidence >= 0.45 : true))
@@ -140,11 +147,19 @@ export const useMiningStore = create<MiningState>()((set, get) => {
                 .join('\n');
               const inputs = await analyzeShotComments(ocrText, s.platform, s.url);
               if (inputs.length) {
+                verdict = 'qualified';
+                const scores = inputs.map((i) => i.intentScore ?? 0).filter((n) => n > 0);
+                if (scores.length) confidence = Math.max(...scores) / 100;
+                summary = inputs
+                  .slice(0, 3)
+                  .map((i) => `${i.authorName}：${i.summary || i.commentText}`.slice(0, 60))
+                  .join('；')
+                  .slice(0, 200);
                 const { records } = await bridge.commentLead.upsert(inputs);
                 // 截图证据自动关联（doc5 功能 2）：命中线索的截图落盘存证
                 for (const r of records) {
                   try {
-                    const ev = await bridge.commentEvidence.attach(r.id, s.base64, {
+                    const ev = await bridge.commentEvidence.attach(r.id, base64, {
                       ocrText: ocrText.slice(0, 500),
                       source: 'cruise',
                       platform: s.platform,
@@ -164,12 +179,18 @@ export const useMiningStore = create<MiningState>()((set, get) => {
                 progressText: `${progressPrefix}截图 OCR 分析（${s.platform}）：提取 ${inputs.length} 条意向评论`,
               });
             } catch (e) {
+              verdict = 'failed';
               // 单张失败不阻塞批次，但 OCR 不可用要让用户知道（否则整批白巡）
               const msg = (e as Error).message || '';
               if (msg.includes('OCR')) {
                 toast.error(msg);
                 set({ progressText: `OCR 不可用：${msg}` });
               }
+            } finally {
+              // ack 协议（T-AC-002）：逐张回写分析结果，主进程计 run 指标并追加 jsonl 存证
+              await bridge.mining
+                .reportShotAnalysis({ shotId: s.id, verdict, ...(confidence !== undefined ? { confidence } : {}), ...(summary ? { summary } : {}) })
+                .catch(() => {});
             }
           }
         }
@@ -272,10 +293,17 @@ export const useMiningStore = create<MiningState>()((set, get) => {
     }, 900);
     activePoll = poll;
     try {
-      const summary = await bridge.mining.run({ targets });
+      let summary = await bridge.mining.run({ targets });
       clearInterval(poll);
       activePoll = null;
       await drainShots(); // 批次结束后拉完残留截图
+      // ack 终值回填（T-AC-002）：summary.shots 是批次返回时刻快照，残留分析 ack 后取实时值
+      try {
+        const st = await bridge.mining.cruiseStatus();
+        summary = { ...summary, shots: st.shots };
+      } catch {
+        // 状态读取失败保留快照值
+      }
       set({ lastRun: summary, captcha: null });
 
       // v1.1 OCR 盯盘：评论由截图实时分析入库（drainShots），主进程不再返回 DOM 候选。

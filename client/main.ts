@@ -623,6 +623,8 @@ function registerIpc() {
   ipcMain.handle('mining:abort', guard(() => miningService.miningAbort()));
   ipcMain.handle('mining:cruiseStatus', guard(() => miningService.miningCruiseStatus()));
   ipcMain.handle('mining:pullShots', guard(() => miningService.pullShots()));
+  ipcMain.handle('mining:getShotImage', guard((_e: any, shotId: string) => miningService.getShotImage(shotId)));
+  ipcMain.handle('mining:reportShotAnalysis', guard((_e: any, report: any) => miningService.reportShotAnalysis(report)));
   ipcMain.handle('mining:pendingActions', guard(() => miningService.miningPendingActions()));
   ipcMain.handle('mining:dismissPending', guard((_e: any, id: string, kind: string) =>
     miningService.miningDismissPending(id, kind as 'reply' | 'dm')

@@ -65,7 +65,7 @@ export const READ_TOOLS: ToolDef[] = [
   },
   {
     name: 'get_comment_leads_stats',
-    description: '评论线索概览：各阶段分布、平台分布、近 7 天新增',
+    description: '评论线索概览：各阶段分布、平台分布、近 7 天新增、最近批次截图管线指标（入队/淘汰/拉取/分析/合格/OCR 失败率）',
     kind: 'read',
     confirm: 'none',
     params: {},
@@ -355,8 +355,9 @@ export async function executeReadTool(
       return { ok: true, data: { total: all.length, byStatus, last7DaysNew: recent7 } };
     }
     case 'get_comment_leads_stats': {
-      const stats = await bridge.commentLead.stats();
-      return { ok: true, data: stats };
+      // T-AC-002：组合最近批次截图管线指标（经既有 cruiseStatus 通道取 shots，零新增只读通道）
+      const [stats, cruise] = await Promise.all([bridge.commentLead.stats(), bridge.mining.cruiseStatus()]);
+      return { ok: true, data: { ...stats, shots: cruise.shots } };
     }
     case 'get_followups_due': {
       const due = await bridge.followup.due();

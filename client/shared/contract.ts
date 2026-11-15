@@ -1236,21 +1236,17 @@ export interface MiningCruiseStatus {
   collected: number;
   qualified: number;
   failed: number;
-  /** 待分析截图数（渲染层拉走后走 OCR + AI） */
+  /** 待分析截图数（渲染层拉走后走 OCR + AI）——兼容保留，等价 shots.pending */
   shotsPending: number;
-  /** 本批次因队列超限丢弃的截图数（UI 可感知并告警） */
+  /** 本批次因队列超限丢弃的截图数（UI 可感知并告警）——兼容保留，等价 shots.dropped */
   shotsDropped: number;
+  /** 截图管线指标组（T-AC-002：enqueued/dropped/pending/pulled/analyzed/qualified/failed/ocrFailureRate） */
+  shots: ShotMetrics;
 }
 
-/** 巡航截图（压缩 JPEG base64；渲染层拉走后本地 OCR + AI 意向分析） */
-export interface MiningShot {
-  id: string;
-  platform: string;
-  /** 截图时所在页面 URL */
-  url: string;
-  base64: string;
-  at: string;
-}
+/** 巡航截图元数据（T-AC-002 落盘存证：队列只持元数据，原图经 mining:getShotImage 按需读取） */
+import type { ShotMeta, ShotAnalysisReport, ShotMetrics, ShotSourceKind } from '../services/mining/types';
+export type { ShotMeta, ShotAnalysisReport, ShotMetrics, ShotSourceKind } from '../services/mining/types';
 
 /** 采集到的评论候选（主进程解析产出；渲染层 AI 分析后经 commentLead:upsert 入库） */
 export interface MiningCandidate {
@@ -1273,6 +1269,8 @@ export interface MiningRunSummary {
   logs: ExecutionLogEntry[];
   /** 原始候选（未评分）；渲染层接手 AI 分析 → commentLead:upsert */
   candidates: MiningCandidate[];
+  /** 截图管线指标（T-AC-002；返回时刻快照，ack 回写后经 cruiseStatus/Agent 查询取终值） */
+  shots: ShotMetrics;
 }
 
 /** 待确认互动项（L1 确认队列；私信只有确认后才会发送） */
@@ -1292,8 +1290,12 @@ export interface MiningApi {
   run(input: MiningRunInput): Promise<MiningRunSummary>;
   /** 巡航实时状态（批次进行中轮询展示） */
   cruiseStatus(): Promise<MiningCruiseStatus>;
-  /** 拉走全部待分析截图（截图 → 本地 OCR → AI 意向分析 → 入库） */
-  pullShots(): Promise<MiningShot[]>;
+  /** 拉走全部待分析截图元数据（T-AC-002 落盘存证：base64 不随队列流转，原图经 getShotImage 按需读取） */
+  pullShots(): Promise<ShotMeta[]>;
+  /** 按需读取截图原图（JPEG base64；文件被护栏淘汰/缺失返回空串） */
+  getShotImage(shotId: string): Promise<string>;
+  /** 截图分析结果回写（ack 协议：verdict/confidence/摘要 → run 指标 + jsonl 存证） */
+  reportShotAnalysis(report: ShotAnalysisReport): Promise<void>;
   /** 暂停/中止当前批次 */
   abort(): Promise<void>;
   /** 当前待确认互动队列 */

@@ -34,7 +34,7 @@ import {
   shouldAbort,
   startRun,
 } from './run-state';
-import { captureShot, clearShots, enqueueShot } from './shot-queue';
+import { captureShot, clearShots, shotsMetrics } from './shot-queue';
 
 // 兼容 re-export：mining/index.ts、self-test 仍从 cruise 入口取这些接口
 export {
@@ -45,7 +45,7 @@ export {
   shouldAbort,
   startRun,
 } from './run-state';
-export { pullShots, clearShots } from './shot-queue';
+export { pullShots } from './shot-queue';
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -204,7 +204,7 @@ export async function miningRun(
 ): Promise<MiningRunSummary> {
   // 单批次互斥检查必须先于任何 await
   const runId = startRun();
-  clearShots(); // 新批次清空上批残留截图（原 startRun 内职责，随拆分显式化）
+  clearShots(runId); // 新批次清空上批残留截图并重置管线指标（runId 关联落盘目录与 jsonl 存证）
   if (DEBUG) {
     setDebugDir(path.join(app.getPath('userData'), 'mining-debug', runId));
   }
@@ -633,12 +633,16 @@ export async function miningRun(
         }
 
         // 截图采集（OCR 盯盘主通道）：仅在详情页截——搜索页没有评论区，截了也是浪费 OCR/AI
+        // T-AC-002：captureShot 落盘存证并携带证据元数据入队（base64 不进内存队列）
         if (item.drill) {
-          const shot = await captureShot(container, item.target.platform, item.url);
-          if (shot) {
-            enqueueShot(shot);
-            enqueuedShots += 1;
-          }
+          const shot = await captureShot({
+            container,
+            platform: item.target.platform,
+            url: item.url,
+            ...(item.target.accountId ? { accountId: item.target.accountId } : {}),
+            sourceKind: 'comment',
+          });
+          if (shot) enqueuedShots += 1;
         }
 
         // 搜索页滚动中持续补充详情链接（卡片随滚动加载，评论页插队优先）
@@ -709,9 +713,11 @@ export async function miningRun(
       pushLog('collect', `${collector.label} 本页巡航完成：本批截图累计 ${enqueuedShots} 张`);
     }
 
+    // 批次指标快照（ack 回写仍在渲染层异步进行：终值经 cruiseStatus / Agent stats 查询）
+    const shots = shotsMetrics();
     pushLog(
       'collect',
-      `巡航结束：截图 ${enqueuedShots} 张（OCR 盯盘实时分析入库）｜验证码 ${captchaCount} 次｜页面失败 ${failed}`
+      `巡航结束：截图 ${shots.enqueued} 张（护栏淘汰 ${shots.dropped}，拉取 ${shots.pulled}）｜验证码 ${captchaCount} 次｜页面失败 ${failed}`
     );
   } finally {
     finishRun();
@@ -743,6 +749,7 @@ export async function miningRun(
     failures,
     logs,
     candidates,
+    shots: shotsMetrics(),
   };
 }
 

@@ -10,6 +10,7 @@ import path from 'node:path';
 import fs from 'node:fs';
 import { app } from 'electron';
 import type { MiningCruiseStatus } from '../../shared/contract';
+import { zeroShotMetrics } from './types';
 
 interface PersistedRunState {
   runId: string | null;
@@ -30,6 +31,7 @@ let cruiseStatus: MiningCruiseStatus = {
   failed: 0,
   shotsPending: 0,
   shotsDropped: 0,
+  shots: zeroShotMetrics(),
 };
 
 function statePath(): string {

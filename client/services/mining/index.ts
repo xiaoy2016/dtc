@@ -131,7 +131,7 @@ export function miningCruiseStatus(): MiningCruiseStatus {
   return getCruiseStatus();
 }
 
-export { pullShots } from './cruise';
+export { pullShots, getShotImage, reportShotAnalysis } from './shot-queue';
 export { getCaptchaState, resolveCaptcha } from './cruise';
 export { evidenceCaptureCurrent as captureEvidence } from './evidence';
 
