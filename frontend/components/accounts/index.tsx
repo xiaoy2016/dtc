@@ -131,6 +131,13 @@ export default function AccountsView({ onGoAgent }: { onGoAgent?: () => void }) 
     void load();
   }, [load]);
 
+  // 登录窗关闭后焦点归还主窗（T-FIX-005/006）：窗口重新聚焦时回读账号状态
+  useEffect(() => {
+    const onFocus = () => void load();
+    window.addEventListener('focus', onFocus);
+    return () => window.removeEventListener('focus', onFocus);
+  }, [load]);
+
   const connectedCount = accounts.filter((a) => a.status === 'connected').length;
 
   return (

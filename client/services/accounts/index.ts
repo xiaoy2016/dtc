@@ -20,9 +20,36 @@ import {
   accountGet,
   accountRemove,
   accountSave,
+  accountUpdateStatus,
 } from './account-store';
 import { getOrCreateContainer, destroyContainer, getLoginUrl } from '../publish/browser';
 import { listContainers } from '../publish/browser/container';
+
+/* 登录态判定 cookie 提示名（T-FIX-006）：登录窗关闭时按命中与否置 connected/unverified。
+   无映射的平台（微信系）用「分区存在任一 cookie」兜底。 */
+const LOGIN_COOKIE_HINTS: Record<string, string[]> = {
+  TikTok: ['sessionid', 'sid_guard'],
+  RedNote: ['web_session'],
+  Kuaishou: ['kuaishou.server.web_st', 'passToken'],
+};
+
+const loginMarkedWindows = new WeakSet<Electron.BrowserWindow>();
+
+async function markLoginFromCookies(accountId: string, platform: string, win: Electron.BrowserWindow) {
+  if (loginMarkedWindows.has(win) || win.isDestroyed()) return;
+  loginMarkedWindows.add(win);
+  const hints = LOGIN_COOKIE_HINTS[platform] ?? [];
+  try {
+    const cookies = await win.webContents.session.cookies.get({});
+    const hit =
+      hints.length === 0
+        ? cookies.length > 0
+        : cookies.some((c) => hints.some((h) => c.name.includes(h)));
+    accountUpdateStatus(accountId, hit ? 'connected' : 'unverified');
+  } catch {
+    /* 会话销毁竞态：忽略，保留原状态 */
+  }
+}
 
 /**
  * partition 会话存在性：persist:channel-<id> 分区的存储目录是否已在本机落盘。
@@ -61,6 +88,14 @@ export function openLoginWindow(accountId: string) {
   if (!account) return { ok: false, message: '账号不存在' };
   const c = getOrCreateContainer(account.id, account.name, account.platform);
   c.win.webContents.loadURL(getLoginUrl(account.platform));
+  // 登录窗关闭时按 cookie 判定登录态并落库（T-FIX-006；WeakSet 防重复注册）
+  // 窗口模式 c.win 即原生 BrowserWindow（类型被 ContainerHost 包装）；内嵌模式无 close 语义，跳过
+  const nativeWin = c.win as unknown as Electron.BrowserWindow;
+  if (!c.embedded && typeof nativeWin.on === 'function') {
+    nativeWin.on('close', () => {
+      void markLoginFromCookies(account.id, account.platform, nativeWin);
+    });
+  }
   return { ok: true, message: '已打开登录窗口，请扫码' };
 }
 
