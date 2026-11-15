@@ -22,20 +22,15 @@ const PLATFORM_LABEL: Record<string, string> = {
   Kuaishou: '快手',
 };
 
-const STATUS_META: Record<AccountStatus, { label: string; cls: string }> = {
-  connected: { label: '已连接', cls: 'bg-emerald-50 text-emerald-700 border-emerald-200' },
-  unverified: { label: '未验证', cls: 'bg-amber-50 text-amber-700 border-amber-200' },
-  expired: { label: '已过期', cls: 'bg-red-50 text-red-700 border-red-200' },
-};
-
-function fmtTime(iso?: string | null): string {
-  if (!iso) return '从未';
-  const d = new Date(iso);
-  return Number.isNaN(d.getTime()) ? iso : d.toLocaleString('zh-CN', { hour12: false });
+/** 状态只有两态（用户拍板：就登录和退出，不要中间态）——后端三态语义收敛为前端两态展示 */
+function statusMeta(status: AccountStatus): { label: string; cls: string } {
+  return status === 'connected'
+    ? { label: '已登录', cls: 'bg-emerald-50 text-emerald-700 border-emerald-200' }
+    : { label: '未登录', cls: 'bg-slate-100 text-slate-500 border-slate-200' };
 }
 
 function StatusBadge({ status }: { status: AccountStatus }) {
-  const meta = STATUS_META[status] ?? STATUS_META.unverified;
+  const meta = statusMeta(status);
   return (
     <span className={cn('inline-block rounded-full border px-2 py-0.5 text-xs font-medium', meta.cls)}>
       {meta.label}
@@ -110,11 +105,8 @@ function AccountRow({ account, onChanged }: { account: CollectorAccount; onChang
             </span>
           )}
         </div>
-        <div className="mt-1 flex flex-wrap items-center gap-x-4 gap-y-0.5 text-xs text-slate-400">
-          <span>最近检查：{fmtTime(account.lastChecked)}</span>
-          <span className={cn(account.sessionAlive ? 'text-emerald-600' : '')}>
-            本机会话：{account.sessionAlive ? '已建立' : '未建立'}
-          </span>
+        <div className="mt-1 text-xs text-slate-400">
+          {connected ? '登录态有效，可参与巡航采集' : '尚未扫码登录，点「扫码登录」完成平台授权'}
         </div>
       </div>
       <div className="flex shrink-0 items-center gap-2">
@@ -141,7 +133,7 @@ function AccountRow({ account, onChanged }: { account: CollectorAccount; onChang
               ? 'border-slate-200 text-slate-600 hover:bg-slate-50'
               : 'border-blue-200 text-blue-600 hover:bg-blue-50'
           )}
-          title={connected ? '会话可能过期，重新扫码验证' : '打开登录窗口扫码授权'}
+          title={connected ? '登录态可能已失效，重新扫码验证' : '打开登录窗口扫码授权'}
         >
           {busy ? <Loader2 size={14} className="animate-spin" /> : connected ? <RefreshCw size={14} /> : <QrCode size={14} />}
           {connected ? '重新登录' : '扫码登录'}
@@ -179,7 +171,7 @@ export default function AccountsView({ onGoAgent }: { onGoAgent?: () => void }) 
 
   const connectedCount = accounts.filter((a) => a.status === 'connected').length;
 
-  // 平台维度汇总条（T-AC-010）：可用 = enabled && connected；待登录 = 启用但未连接/失效
+  // 平台维度汇总条（T-AC-010）：已登录 = enabled && connected；未登录 = 启用但未登录
   const platformStats = Object.entries(
     accounts.reduce<Record<string, { available: number; waiting: number }>>((acc, a) => {
       const key = PLATFORM_LABEL[a.platform] ?? a.platform;
@@ -204,7 +196,7 @@ export default function AccountsView({ onGoAgent }: { onGoAgent?: () => void }) 
           </p>
         </div>
         <div className="shrink-0 text-right text-xs text-slate-400">
-          共 {accounts.length} 个 · 已连接 {connectedCount} 个
+          共 {accounts.length} 个 · 已登录 {connectedCount} 个
         </div>
       </div>
 
@@ -219,10 +211,10 @@ export default function AccountsView({ onGoAgent }: { onGoAgent?: () => void }) 
                   ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
                   : 'border-amber-200 bg-amber-50 text-amber-700'
               )}
-              title={`可用 = 已启用且已连接；待登录 = 已启用但未连接或已失效`}
+              title={`已登录 = 登录态有效；未登录 = 尚未扫码或登录已失效`}
             >
-              {label} {s.available} 可用
-              {s.waiting > 0 ? ` / ${s.waiting} 待登录` : ''}
+              {label} 已登录 {s.available}
+              {s.waiting > 0 ? ` · 未登录 ${s.waiting}` : ''}
             </span>
           ))}
         </div>

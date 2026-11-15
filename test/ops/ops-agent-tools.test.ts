@@ -680,7 +680,7 @@ describe('start_cruise（T-AC-007：占用拒绝 / 既有发起链路 / runId �
     expect(r.summary).toContain('小红书（美容、护肤）');
     expect(r.summary).toContain('知乎（探店）');
     expect(r.summary).toContain('每组下钻上限 8');
-    expect(r.summary).toContain('自动选择启用且已连接的账号「小红书主号」（平台匹配）');
+    expect(r.summary).toContain('自动选择已登录的账号「小红书主号」（平台匹配）');
     expect(r.summary).toContain('本会话上限 25 分钟');
     expect(r.summary).toContain('同账号冷却 10 分钟');
     expect(r.summary).toContain('今日已浏览详情 3/120');
@@ -750,7 +750,7 @@ describe('start_cruise（T-AC-007：占用拒绝 / 既有发起链路 / runId �
     );
     expect(r.ok).toBe(true);
     expect(mockRunPipeline.mock.calls[0][0]).toEqual([{ platform: 'PublicDouyin', keyword: '装修' }]);
-    expect(r.summary).toContain('无启用且已连接的账号');
+    expect(r.summary).toContain('没有已登录的账号');
     expect(r.summary).toContain('已停用巡航');
   });
 
@@ -776,7 +776,7 @@ describe('start_cruise（T-AC-007：占用拒绝 / 既有发起链路 / runId �
     expect(p.impact).toBe('巡航批次');
     expect(p.preview).toContain('小红书（美容）');
     expect(p.preview).toContain('每组下钻上限 6');
-    expect(p.preview).toContain('自动选择启用且已连接的账号');
+    expect(p.preview).toContain('自动选择已登录的账号');
     expect(p.preview).toContain('系统护栏');
     expect(p.danger).toBe(false);
   });

@@ -209,7 +209,7 @@ export const WRITE_TOOLS: ToolDef[] = [
           },
         },
       },
-      accountId: { type: 'string', description: '采集账号 id（可选；缺省自动选择已连接账号，无可用账号时以公域巡逻模式执行）', min: 1 },
+      accountId: { type: 'string', description: '采集账号 id（可选；缺省自动选择已登录账号，无可用账号时以公域巡逻模式执行）', min: 1 },
       maxDetails: { type: 'number', description: '每组目标下钻详情页上限（可选，1~120，不超过日上限）', min: 1, max: 120 },
     },
   },
@@ -748,8 +748,8 @@ export async function executeWriteTool(
       }
       // targets 组展开：一关键词一条搜索页目标；maxDetails → drillPerTarget（≤日上限由 schema 钳制）
       const groups = args.targets as Array<{ platform: string; keywords: string[] }>;
-      // 账号解析（T-AC-010 选号规则）：指定账号须启用；缺省自动选「启用且已连接」，
-      // 且平台感知——目标平台映射登录平台（PublicDouyin→TikTok 等）优先，无匹配再取任意启用+已连接
+      // 账号解析（T-AC-010 选号规则）：指定账号须启用；缺省自动选「启用且已登录」，
+      // 且平台感知——目标平台映射登录平台（PublicDouyin→TikTok 等）优先，无匹配再取任意启用+已登录
       let accountId = (typeof args.accountId === 'string' ? args.accountId : '').trim();
       let accountNote: string;
       const accounts = await bridge.accounts.list();
@@ -780,12 +780,12 @@ export async function executeWriteTool(
         const chosen = matched ?? usable[0];
         if (chosen) {
           accountId = chosen.id;
-          accountNote = `自动选择启用且已连接的账号「${chosen.name}」${matched ? '（平台匹配）' : ''}`;
+          accountNote = `自动选择已登录的账号「${chosen.name}」${matched ? '（平台匹配）' : ''}`;
         } else {
           const disabledNote = accounts.some((a) => a.status === 'connected' && a.enabled === false)
-            ? '（部分已连接账号已停用巡航）'
+            ? '（部分已登录账号已停用巡航）'
             : '';
-          accountNote = `无启用且已连接的账号${disabledNote}，以公域巡逻模式执行（无登录态）`;
+          accountNote = `没有已登录的账号${disabledNote}，以公域巡逻模式执行（无登录态）`;
         }
       }
       const targets: MiningRunTarget[] = [];
@@ -947,7 +947,7 @@ export async function buildConfirmationPreview(
       const maxDetails = typeof args.maxDetails === 'number' ? args.maxDetails : undefined;
       return {
         impact: '巡航批次',
-        preview: `发起公域巡航：${targetsText}${maxDetails ? `｜每组下钻上限 ${maxDetails}` : ''}｜${accountId ? `指定账号 ${accountId}` : '自动选择启用且已连接的账号（平台匹配优先，无则以公域巡逻执行）'}｜浏览节奏与限频由系统护栏控制`,
+        preview: `发起公域巡航：${targetsText}${maxDetails ? `｜每组下钻上限 ${maxDetails}` : ''}｜${accountId ? `指定账号 ${accountId}` : '自动选择已登录的账号（平台匹配优先，无则以公域巡逻执行）'}｜浏览节奏与限频由系统护栏控制`,
         danger: false,
       };
     }

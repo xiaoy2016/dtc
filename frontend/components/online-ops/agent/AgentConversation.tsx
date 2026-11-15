@@ -251,7 +251,7 @@ export default function AgentConversation({ onNavigateSettings }: Props) {
         .join('、');
       s.appendMessage({
         role: 'agent',
-        text: `检测到采集账号登录态失效：${names}。请到「采集账号」页对应账号点「重新登录」完成平台授权，巡航采集才能继续使用${expired.length > 1 ? '这些账号' : '该账号'}。`,
+        text: `检测到采集账号未登录：${names}。请到「采集账号」页对应账号点「扫码登录」完成平台授权，巡航采集才能继续使用${expired.length > 1 ? '这些账号' : '该账号'}。`,
       });
     });
     return off;
