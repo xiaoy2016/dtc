@@ -1,12 +1,13 @@
 /**
- * Agent 工具层单测（FR-A6）
+ * Agent 工具层单测（FR-A6；T-AC-001 采集账号域：WRITE_TOOLS 0→2，确认流载体恢复）
+ *
  * v0.4 T-DL-001：运营工具组（排期增删改/运营计划/生成内容/工单/补录指标/navigate/
  * configure_channel/publish_article 及运营只读工具）已下线，本文件收缩为
  * 获客只读工具 + schema 校验回归。
  *
- * 【确认流载体用例随 T-AC-007 获客写工具组重建】——写工具确认卡预览 / 实体版本
- * 复核 / 写入幂等的运营载体用例已随工具组删除；「缺必填拒绝 / 枚举越界拒绝」
- * 两类断言当前无载体（保留的只读工具无必填与枚举参数），随 T-AC-007 一并恢复。
+ * T-AC-001：采集账号写工具（save_account/remove_account）按 L-1A 四件套注册，
+ * 补回 schema 四类断言（合法 / 未知工具 / 缺必填 / 枚举越界）与确认卡/回执载体用例；
+ * 其余获客写工具组随 T-AC-007 重建。
  */
 import './helpers/env';
 import { describe, it, expect, vi, afterEach } from 'vitest';
@@ -46,17 +47,57 @@ describe('validateToolCall（FR-A6.1 schema 校验）', () => {
     expect(validateToolCall('get_leads_stats', {}).ok).toBe(true);
   });
 
-  it('工具注册表：6 只读 + 0 写入（运营组已删，T-AC-007 重建获客写工具组）', () => {
+  it('工具注册表：6 只读 + 2 写入（T-AC-001 采集账号写工具四件套）', () => {
     expect(READ_TOOLS).toHaveLength(6);
-    expect(WRITE_TOOLS).toHaveLength(0);
+    expect(WRITE_TOOLS).toHaveLength(2);
     for (const t of READ_TOOLS) {
       expect(t.kind).toBe('read');
       expect(t.confirm).toBe('none');
     }
-    expect(getToolDef('get_leads')).toBeTruthy();
+    for (const t of WRITE_TOOLS) {
+      expect(t.kind).toBe('write');
+      expect(t.confirm).toBe('single');
+    }
+    expect(getToolDef('get_accounts')).toBeTruthy();
+    expect(getToolDef('save_account')?.confirm).toBe('single');
+    expect(getToolDef('remove_account')?.confirm).toBe('single');
+    // 旧读工具名与运营写工具均不残留
+    expect(getToolDef('get_channel_accounts')).toBeUndefined();
     expect(getToolDef('delete_schedule')).toBeUndefined();
     expect(getToolDef('configure_channel')).toBeUndefined();
     expect(getToolDef('navigate')).toBeUndefined();
+  });
+
+  it('save_account schema 四类断言：合法通过', () => {
+    const r = validateToolCall('save_account', { platform: 'RedNote', name: ' 小红书主号 ' });
+    expect(r.ok).toBe(true);
+    expect(r.args).toEqual({ platform: 'RedNote', name: '小红书主号' });
+  });
+
+  it('save_account schema 四类断言：缺必填拒绝（platform / name）', () => {
+    const noPlatform = validateToolCall('save_account', { name: '主号' });
+    expect(noPlatform.ok).toBe(false);
+    expect(noPlatform.errors.join()).toContain('缺少必填参数：platform');
+    const noName = validateToolCall('save_account', { platform: 'RedNote' });
+    expect(noName.ok).toBe(false);
+    expect(noName.errors.join()).toContain('缺少必填参数：name');
+  });
+
+  it('save_account schema 四类断言：platform 枚举越界拒绝', () => {
+    const r = validateToolCall('save_account', { platform: 'Wechat', name: '主号' });
+    expect(r.ok).toBe(false);
+    expect(r.errors.join()).toContain('非法枚举');
+  });
+
+  it('save_account schema 四类断言：未知工具拒绝', () => {
+    expect(validateToolCall('save_accounts', { platform: 'RedNote', name: 'x' }).ok).toBe(false);
+  });
+
+  it('remove_account：缺 id 拒绝、合法通过', () => {
+    const miss = validateToolCall('remove_account', {});
+    expect(miss.ok).toBe(false);
+    expect(miss.errors.join()).toContain('缺少必填参数：id');
+    expect(validateToolCall('remove_account', { id: 'acc_1' }).ok).toBe(true);
   });
 });
 
@@ -96,19 +137,24 @@ describe('executeReadTool（获客只读工具）', () => {
     expect(data.last7DaysNew).toBe(2);
   });
 
-  it('get_comment_leads_stats / get_followups_due / get_channel_accounts 透传 bridge 数据', async () => {
+  it('get_comment_leads_stats / get_followups_due / get_accounts 透传 bridge 数据（platform 过滤）', async () => {
     vi.spyOn(bridge.commentLead, 'stats').mockResolvedValue({ stageCounts: { New: 3 } } as never);
     vi.spyOn(bridge.followup, 'due').mockResolvedValue([{ id: 'f-1' }] as never);
-    vi.spyOn(bridge.channel, 'accountList').mockResolvedValue([
-      { id: 'cha-1', platform: 'RedNote', status: 'connected' },
+    vi.spyOn(bridge.accounts, 'list').mockResolvedValue([
+      { id: 'acc-1', platform: 'RedNote', name: '小红书主号', status: 'connected' },
+      { id: 'acc-2', platform: 'TikTok', name: '抖音号', status: 'unverified' },
     ] as never);
     const cs = await executeReadTool('get_comment_leads_stats', {});
     expect(cs.ok).toBe(true);
     expect((cs.data as { stageCounts: { New: number } }).stageCounts.New).toBe(3);
     const fu = await executeReadTool('get_followups_due', {});
     expect((fu.data as { count: number }).count).toBe(1);
-    const ac = await executeReadTool('get_channel_accounts', {});
-    expect((ac.data as { count: number }).count).toBe(1);
+    const all = await executeReadTool('get_accounts', {});
+    expect((all.data as { count: number; returned: number }).returned).toBe(2);
+    const filtered = await executeReadTool('get_accounts', { platform: 'RedNote' });
+    const fd = filtered.data as { returned: number; accounts: Array<{ platform: string }> };
+    expect(fd.returned).toBe(1);
+    expect(fd.accounts[0].platform).toBe('RedNote');
   });
 
   it('get_business_context 返回行业与 AI 配置状态', async () => {
@@ -118,15 +164,48 @@ describe('executeReadTool（获客只读工具）', () => {
   });
 });
 
-describe('写入挂点（T-DL-001 后为空，载体随 T-AC-007 获客写工具组重建）', () => {
-  it('executeWriteTool：写工具组已清空，任何调用一律 UNKNOWN_TOOL 且无副作用', async () => {
-    const r = await executeWriteTool('get_leads', {}, 'op-1');
+describe('写入挂点（T-AC-001 采集账号写工具，确认流载体恢复）', () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it('executeWriteTool save_account：落库并回执引导扫码登录', async () => {
+    const save = vi.spyOn(bridge.accounts, 'save').mockResolvedValue({ id: 'acc_new' });
+    const r = await executeWriteTool('save_account', { platform: 'RedNote', name: '小红书主号' }, 'op-1');
+    expect(r.ok).toBe(true);
+    expect(save).toHaveBeenCalledWith({ platform: 'RedNote', name: '小红书主号' });
+    expect((r.data as { id: string }).id).toBe('acc_new');
+    expect(r.summary).toContain('扫码登录');
+  });
+
+  it('executeWriteTool remove_account：删除并回执提示会话与登录态清除', async () => {
+    const remove = vi.spyOn(bridge.accounts, 'remove').mockResolvedValue(undefined);
+    const r = await executeWriteTool('remove_account', { id: 'acc_1' }, 'op-2');
+    expect(r.ok).toBe(true);
+    expect(remove).toHaveBeenCalledWith('acc_1');
+    expect(r.summary).toContain('登录态');
+  });
+
+  it('executeWriteTool：未注册写工具一律 UNKNOWN_TOOL 且无副作用', async () => {
+    const r = await executeWriteTool('no_such_write', {}, 'op-3');
     expect(r.ok).toBe(false);
     expect(r.errorCode).toBe('UNKNOWN_TOOL');
   });
 
-  it('checkEntityFreshness：当前无绑定单一实体的写工具，一律 fresh', () => {
-    expect(checkEntityFreshness('get_leads', {}, '').fresh).toBe(true);
+  it('checkEntityFreshness：账号工具不绑排期实体，返回默认 fresh', () => {
+    expect(checkEntityFreshness('save_account', { platform: 'RedNote', name: 'x' }, '').fresh).toBe(true);
+    expect(checkEntityFreshness('remove_account', { id: 'acc_1' }, '').fresh).toBe(true);
+  });
+
+  it('buildConfirmationPreview：save_account 影响面与引导文案，remove_account danger 警示', () => {
+    const s = buildConfirmationPreview('save_account', { platform: 'RedNote', name: '小红书主号' });
+    expect(s.impact).toBe('采集账号');
+    expect(s.preview).toContain('小红书主号');
+    expect(s.preview).toContain('扫码登录');
+    expect(s.danger).toBe(false);
+    const rm = buildConfirmationPreview('remove_account', { id: 'acc_1' });
+    expect(rm.impact).toBe('采集账号');
+    expect(rm.preview).toContain('acc_1');
+    expect(rm.preview).toContain('登录态');
+    expect(rm.danger).toBe(true);
   });
 
   it('buildConfirmationPreview：未注册工具走默认占位', () => {

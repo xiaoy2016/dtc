@@ -10,6 +10,7 @@ import ServiceTracking from '@/components/service-tracking';
 import Acquisition from '@/components/acquisition';
 import B2bWorkbench from '@/components/b2b/B2bWorkbench';
 import MiningWorkbench from '@/components/mining';
+import AccountsView from '@/components/accounts';
 import SettingsView from '@/components/settings';
 import IndustryWelcome from '@/components/onboarding/IndustryWelcome';
 import { useSettingsStore } from '@/store/settings';
@@ -59,6 +60,12 @@ export default function App() {
         return (
           <ErrorBoundary label="获客执行台">
             <MiningWorkbench />
+          </ErrorBoundary>
+        );
+      case 'accounts':
+        return (
+          <ErrorBoundary label="采集账号">
+            <AccountsView />
           </ErrorBoundary>
         );
       case 'settings':

@@ -717,7 +717,7 @@ export interface OcrApi {
 /* ------------------------------ Ops 线上运营 ------------------------------ */
 
 /**
- * 运营平台标识（v0.4 起由渠道账号域沿用：ChannelPlatform / channel_accounts 平台枚举）。
+ * 运营平台标识（v0.4 起由采集账号域沿用：ChannelPlatform / collector_accounts 平台枚举）。
  * 排期/发布域类型（OpsScheduleItem 等）已随 T-DL-003/004 发布域下线删除。
  */
 export type OpsPlatform = 'TikTok' | 'WeChatChannels' | 'OfficialAccount' | 'RedNote' | 'Kuaishou';
@@ -1628,50 +1628,51 @@ export interface ContractApi {
 /* ------------------------------ Channel 渠道账号 ------------------------------ */
 
 /**
- * 渠道平台标识（获客采集账号用：视频号/抖音/快手/小红书/公众号）。
+ * 采集账号平台标识（ADR-0021 采集账号域：视频号/抖音/快手/小红书/公众号）。
  * 投放配置/直投类型定义已随 v0.4 发布域下线（T-DL-003）删除。
  */
 export type ChannelPlatform = OpsPlatform;
 
-/** 账号形态：api = 官方接口直投（遗留字段，新账号一律浏览器扫码）；semi-auto = 浏览器扫码 */
-export type ChannelAccountMode = 'api' | 'semi-auto';
+/** 采集账号会话健康状态（ADR-0021 三态） */
+export type AccountStatus = 'connected' | 'unverified' | 'expired';
 
-export type ChannelAccountStatus = 'unverified' | 'connected' | 'expired' | 'disabled';
-
-/** 渠道账号（渲染层视角：凭证已掩码） */
-export interface ChannelAccount {
+/**
+ * 采集账号（ADR-0021 · T-AC-001）：平台登录态会话的登记记录。
+ * 登录态本体在浏览器会话分区 persist:channel-<id>，数据库不存任何凭证；
+ * sessionAlive = 分区会话在本进程已建立（主进程 list 出口下发）。
+ */
+export interface CollectorAccount {
   id: string;
   platform: ChannelPlatform;
   name: string;
-  mode: ChannelAccountMode;
-  /** 凭证预览（掩码） */
-  credentialPreview: Record<string, string>;
-  status: ChannelAccountStatus;
+  status: AccountStatus;
+  /** 最近一次会话健康检查时间（null = 从未检查） */
   lastChecked?: string | null;
+  /** partition 会话存在性（本机已建立过登录会话） */
+  sessionAlive?: boolean;
   createdAt?: string;
   updatedAt?: string;
 }
 
-/** 保存入参：明文凭证仅在保存这一次传输 */
-export interface ChannelAccountInput {
+/** 保存入参（无凭证字段：登录态经扫码登录写入浏览器会话分区） */
+export interface CollectorAccountInput {
   id?: string;
   platform: ChannelPlatform;
   name: string;
-  mode: ChannelAccountMode;
-  credentials: Record<string, string>;
 }
 
 /**
- * 渠道账号 API（v0.4 收缩）：仅保留账号 CRUD/凭证与账号登录窗口管理。
- * 发布/连接测试/会话监控/发布记录通道已随发布域下线（T-DL-003）。
+ * 采集账号 API（ADR-0021 T-AC-001）：账号 CRUD 与登录窗口管理。
+ * channel.account* 通道随发布语义退场，改道 accounts.*；
+ * 发布/凭证/连接测试通道已随发布域下线（T-DL-003）。
  */
-export interface ChannelApi {
-  /** 渠道账号列表（凭证掩码化，不含明文） */
-  accountList(): Promise<ChannelAccount[]>;
-  /** 新增 / 更新渠道账号（明文凭证只在本次入参） */
-  accountSave(input: ChannelAccountInput): Promise<{ id: string }>;
-  accountRemove(id: string): Promise<void>;
-  /** 账号登录会话 —— 内嵌 BrowserView 扫码 + Cookie 持久化（采集执行窗复用） */
+export interface AccountsApi {
+  /** 采集账号列表（含会话健康度：status/lastChecked/sessionAlive） */
+  list(): Promise<CollectorAccount[]>;
+  /** 新增 / 更新采集账号 */
+  save(input: CollectorAccountInput): Promise<{ id: string }>;
+  remove(id: string): Promise<void>;
+  /** 账号登录会话 —— 浏览器窗口扫码 + Cookie 持久化（采集执行窗复用） */
   openLoginWindow(id: string): Promise<{ ok: boolean; message: string }>;
   closeLoginWindow(id: string): Promise<{ ok: boolean; message: string }>;
   listOpenLoginWindows(): Promise<Array<{ accountId: string; platform: string }>>;
@@ -1778,7 +1779,7 @@ export interface BridgeApi {
   readonly lead: LeadApi;
   readonly ticket: TicketApi;
   readonly contract: ContractApi;
-  readonly channel: ChannelApi;
+  readonly accounts: AccountsApi;
   readonly cover: CoverImageApi;
   readonly commentLead: CommentLeadApi;
   readonly commentEvidence: CommentEvidenceApi;

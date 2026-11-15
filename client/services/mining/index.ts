@@ -71,7 +71,7 @@ export function miningSaveConfig(config: Partial<MiningAutomationConfig>): Minin
 // ---------- 巡航挖掘（v0.4.3 委托 cruise.ts） ----------
 
 import { getOrCreateContainer, runJs, sleepWaitUrl } from '../publish/browser/container';
-import { accountGet } from '../publish/account-store';
+import { accountGet } from '../accounts/account-store';
 import {
   isRunning,
   shouldAbort,

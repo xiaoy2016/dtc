@@ -9,7 +9,7 @@
  * 前台可见铁律不变：执行窗隐藏/关闭 → 挂起等待，超时中止。
  */
 import { getOrCreateContainer, listContainers, runJs, sleepWaitUrl } from '../publish/browser/container';
-import { accountGet } from '../publish/account-store';
+import { accountGet } from '../accounts/account-store';
 import { getCollector } from './collectors';
 import { buildDefaultScrollScript } from './collectors/types';
 import { ocrRecognize } from '../ocr';

@@ -1,15 +1,16 @@
 /**
- * 获客 Agent 工具层（v0.3 M3 · T5/T6，FR-A6；v0.4 T-DL-001 运营工具组下线后收缩）
+ * 获客 Agent 工具层（v0.3 M3 · T5/T6，FR-A6；v0.4 T-DL-001 运营工具组下线后收缩，
+ * T-AC-001 采集账号写工具四件套重建 WRITE_TOOLS 0→2）
  *
  * 安全约束（PRD §4.7）：LLM 只提出工具调用意图，不拥有工具权限。
  * 权限、参数合法性、实体状态、确认有效性和幂等性由本层应用代码执行，
  * 禁止仅依靠 system prompt 保证安全。
  *
  * 结构：
- * - TOOLS：6 只读 + 0 写入工具的声明式注册表（唯一名称/用途/参数契约/确认分级）
- *   ——原 12 个运营写工具（排期增删改 / 运营计划 / 生成内容 / 工单 / 补录指标 /
- *   navigate / configure_channel / publish_article）与 7 个运营只读工具已随
- *   v0.4 内容运营域下线删除；获客写工具组随 T-AC-007 重建（保留空数组与挂点本体）
+ * - TOOLS：6 只读 + 2 写入工具的声明式注册表（唯一名称/用途/参数契约/确认分级）
+ *   ——原 12 个运营写工具与 7 个运营只读工具已随 v0.4 内容运营域下线删除；
+ *   采集账号写工具（save_account/remove_account）按 L-1A 四件套约定随 T-AC-001 注册；
+ *   其余获客写工具组随 T-AC-007 重建
  * - validateToolCall：schema 校验（缺字段/错类型/非法枚举/超范围/未知字段/未知工具均拒绝）
  * - executeReadTool / executeWriteTool：只读执行挂点 / 写入执行挂点
  */
@@ -77,11 +78,17 @@ export const READ_TOOLS: ToolDef[] = [
     params: {},
   },
   {
-    name: 'get_channel_accounts',
-    description: '查询渠道账号列表与会话健康度（含过期时间）',
+    name: 'get_accounts',
+    description: '查询采集账号列表与会话健康度（状态/最近检查时间/本机会话），可按平台过滤',
     kind: 'read',
     confirm: 'none',
-    params: {},
+    params: {
+      platform: {
+        type: 'string',
+        description: '平台过滤（可选）',
+        enum: ['TikTok', 'WeChatChannels', 'OfficialAccount', 'RedNote', 'Kuaishou'],
+      },
+    },
   },
   {
     name: 'get_business_context',
@@ -93,11 +100,36 @@ export const READ_TOOLS: ToolDef[] = [
 ];
 
 /**
- * 写入工具（v0.4 T-DL-001 运营组已下线，当前为空）；
- * 获客写工具组随 T-AC-007 重建——按 L-1A 四件套约定补 ToolDef /
+ * 写入工具（v0.4 T-AC-001 采集账号域：2 项，四件套齐备）；
+ * 其余获客写工具组随 T-AC-007 重建——按 L-1A 四件套约定补 ToolDef /
  * executeWriteTool case / buildConfirmationPreview case / checkEntityFreshness 分支。
  */
-export const WRITE_TOOLS: ToolDef[] = [];
+export const WRITE_TOOLS: ToolDef[] = [
+  {
+    name: 'save_account',
+    description: '新增采集账号（平台+备注名），保存后引导用户到「采集账号」页扫码登录建立会话；不做改名之外的账号信息维护，不经手任何密码凭证',
+    kind: 'write',
+    confirm: 'single',
+    params: {
+      platform: {
+        type: 'string',
+        description: '采集平台',
+        required: true,
+        enum: ['TikTok', 'WeChatChannels', 'OfficialAccount', 'RedNote', 'Kuaishou'],
+      },
+      name: { type: 'string', description: '账号备注名（如「小红书-主号」）', required: true, min: 1, max: 30 },
+    },
+  },
+  {
+    name: 'remove_account',
+    description: '删除采集账号记录，其浏览器会话与登录态将随之清除且不可恢复；不做批量删除',
+    kind: 'write',
+    confirm: 'single',
+    params: {
+      id: { type: 'string', description: '采集账号 id（先经 get_accounts 查询获得）', required: true, min: 1 },
+    },
+  },
+];
 
 export const ALL_TOOLS: ToolDef[] = [...READ_TOOLS, ...WRITE_TOOLS];
 
@@ -331,9 +363,11 @@ export async function executeReadTool(
       const list = (Array.isArray(due) ? due : []).slice(0, 30);
       return { ok: true, data: { count: list.length, followups: list } };
     }
-    case 'get_channel_accounts': {
-      const accounts = await bridge.channel.accountList();
-      return { ok: true, data: { count: accounts.length, accounts } };
+    case 'get_accounts': {
+      const all = await bridge.accounts.list();
+      const pf = args.platform as string | undefined;
+      const list = pf ? all.filter((a) => a.platform === pf) : all;
+      return { ok: true, data: { count: all.length, returned: list.length, accounts: list } };
     }
     case 'get_business_context': {
       const s = useSettingsStore.getState().settings;
@@ -366,18 +400,47 @@ export interface WriteToolOutcome extends ToolResult {
   plan?: OpsPlan;
 }
 
+/** 采集平台中文名（回执/确认卡可读性） */
+const ACCOUNT_PLATFORM_LABEL: Record<string, string> = {
+  TikTok: '抖音',
+  WeChatChannels: '微信视频号',
+  OfficialAccount: '微信公众号',
+  RedNote: '小红书',
+  Kuaishou: '快手',
+};
+
 /**
- * 写入执行挂点：v0.4 T-DL-001 运营写工具组已下线（WRITE_TOOLS 为空数组），
- * 编排层确认状态机仍指向本函数；获客写工具组随 T-AC-007 重建时在此补 case。
+ * 写入执行挂点：当前注册采集账号写工具（T-AC-001）；
+ * 其余获客写工具随 T-AC-007 重建时在此补 case。
  */
 export async function executeWriteTool(
   name: string,
   args: Record<string, unknown>,
   operationId: string
 ): Promise<WriteToolOutcome> {
-  void args;
   void operationId;
   switch (name) {
+    case 'save_account': {
+      const input = {
+        platform: args.platform as Parameters<typeof bridge.accounts.save>[0]['platform'],
+        name: args.name as string,
+      };
+      const { id } = await bridge.accounts.save(input);
+      return {
+        ok: true,
+        summary: `已保存采集账号「${input.name}」（${ACCOUNT_PLATFORM_LABEL[input.platform] ?? input.platform}）。请到「采集账号」页点击「扫码登录」完成平台授权，授权后巡航采集即可使用该账号。`,
+        data: { id, platform: input.platform, name: input.name, next: 'open-login' },
+      };
+    }
+    case 'remove_account': {
+      const id = args.id as string;
+      await bridge.accounts.remove(id);
+      return {
+        ok: true,
+        summary: `已删除采集账号 ${id}；其浏览器会话与登录态将随之清除，如需继续采集请重新添加并扫码登录。`,
+        data: { id },
+      };
+    }
     default:
       return { ok: false, message: `未知写入工具：${name}`, errorCode: 'UNKNOWN_TOOL' };
   }
@@ -385,30 +448,48 @@ export async function executeWriteTool(
 
 /**
  * 确认前复核实体状态与版本（FR-A6.3：数据变化则旧确认失效）。
- * v0.4 T-DL-001：运营实体绑定分支已随写工具组下线；当前注册表无绑定单一实体的
- * 写工具，一律 fresh；T-AC-007 重建写工具时在此补回对应实体分支。
+ * 采集账号工具（T-AC-001）不绑定单一排期实体（保存/删除即时生效），返回默认 fresh；
+ * T-AC-007 重建写工具时在此补回对应实体分支。
  */
 export function checkEntityFreshness(
   toolName: string,
   args: Record<string, unknown>,
   versionAtConfirm: string
 ): { fresh: boolean; currentVersion?: string; reason?: string } {
-  void toolName;
   void args;
   void versionAtConfirm;
-  // 无单一实体绑定的工具（批量/生成类）不做版本复核
-  return { fresh: true };
+  switch (toolName) {
+    case 'save_account':
+    case 'remove_account':
+      // 账号工具无单一实体版本绑定：确认到执行间隙不存在并发改写
+      return { fresh: true };
+    default:
+      return { fresh: true };
+  }
 }
 
 /**
  * 确认卡预览摘要（影响范围 + 预览文案，FR-A6.3 / FR-A7.2）。
- * v0.4 T-DL-001：运营写工具 case 已随写工具组下线，未注册工具走默认占位；
- * 获客写工具组随 T-AC-007 重建时在此补回对应 case。
+ * 未注册工具走默认占位；其余获客写工具随 T-AC-007 重建时在此补回对应 case。
  */
 export function buildConfirmationPreview(
   toolName: string,
   args: Record<string, unknown>
 ): { impact: string; preview: string; danger: boolean; entityId?: string; version?: string } {
-  // 未注册工具走默认占位（与原 switch default 分支同语义）
-  return { impact: String(toolName), preview: JSON.stringify(args).slice(0, 200), danger: false };
+  switch (toolName) {
+    case 'save_account':
+      return {
+        impact: '采集账号',
+        preview: `新增采集账号「${String(args.name ?? '')}」（${ACCOUNT_PLATFORM_LABEL[String(args.platform)] ?? String(args.platform)}），保存后需扫码登录建立会话`,
+        danger: false,
+      };
+    case 'remove_account':
+      return {
+        impact: '采集账号',
+        preview: `删除采集账号 ${String(args.id ?? '')}，其浏览器会话与登录态将随之清除且不可恢复`,
+        danger: true,
+      };
+    default:
+      return { impact: String(toolName), preview: JSON.stringify(args).slice(0, 200), danger: false };
+  }
 }

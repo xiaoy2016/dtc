@@ -69,7 +69,7 @@ import {
 } from './services/sqlite';
 import { evidenceAttach, evidenceList, evidenceRemove } from './services/mining/evidence';
 import * as miningService from './services/mining';
-import * as channelService from './services/publish';
+import * as accountsService from './services/accounts';
 import { generateCoverImage } from './services/cover-image';
 import { openInAppBrowser, setBrowserParent } from './services/inapp-browser';
 import { setContainerHost, setEmbeddedBounds } from './services/publish/browser/container';
@@ -249,9 +249,9 @@ app.on('window-all-closed', () => {
 
 app.on('before-quit', () => {
   void store.flush();
-  // 清理所有 BrowserView 登录窗口（session 仍保留在磁盘）
-  channelService.listOpenLoginWindows().forEach((w: { accountId: string }) => {
-    try { channelService.closeLoginWindow(w.accountId); } catch {}
+  // 清理所有浏览器登录窗口（session 仍保留在磁盘）
+  accountsService.listOpenLoginWindows().forEach((w: { accountId: string }) => {
+    try { accountsService.closeLoginWindow(w.accountId); } catch {}
   });
 });
 
@@ -588,12 +588,13 @@ function registerIpc() {
 
   /* ---------- Channel 渠道账号（获客采集依赖，账号 CRUD/凭证 + 登录窗口） ---------- */
 
-  ipcMain.handle('channel:accountList', guard(() => channelService.listAccounts()));
-  ipcMain.handle('channel:accountSave', guard((_e: any, input: any) => channelService.saveAccount(input)));
-  ipcMain.handle('channel:accountRemove', guard((_e: any, id: string) => channelService.removeAccount(id)));
-  ipcMain.handle('channel:openLoginWindow', safe((_e: any, id: string) => channelService.openLoginWindow(id)));
-  ipcMain.handle('channel:closeLoginWindow', safe((_e: any, id: string) => channelService.closeLoginWindow(id)));
-  ipcMain.handle('channel:listOpenLoginWindows', guard(() => channelService.listOpenLoginWindows()));
+  /* ---------- 采集账号域（ADR-0021 T-AC-001，accounts.* 通道） ---------- */
+  ipcMain.handle('accounts:list', guard(() => accountsService.listAccounts()));
+  ipcMain.handle('accounts:save', guard((_e: any, input: any) => accountsService.saveAccount(input)));
+  ipcMain.handle('accounts:remove', guard((_e: any, id: string) => accountsService.removeAccount(id)));
+  ipcMain.handle('accounts:openLoginWindow', safe((_e: any, id: string) => accountsService.openLoginWindow(id)));
+  ipcMain.handle('accounts:closeLoginWindow', safe((_e: any, id: string) => accountsService.closeLoginWindow(id)));
+  ipcMain.handle('accounts:listOpenLoginWindows', guard(() => accountsService.listOpenLoginWindows()));
 
   /* ---------- 封面图（OP-30 文章投放配图：文生图 → 落盘 → 随投放载荷进编辑器） ---------- */
   ipcMain.handle('cover:generate', safe((_e: any, title: string, platformLabel: string) => generateCoverImage(title, platformLabel)));

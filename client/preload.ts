@@ -197,14 +197,14 @@ const bridge: BridgeApi = {
     clear: () => ipcRenderer.invoke('ticket:clear'),
     count: () => ipcRenderer.invoke('ticket:count'),
   },
-  channel: {
-    accountList: () => ipcRenderer.invoke('channel:accountList'),
-    accountSave: (input) => ipcRenderer.invoke('channel:accountSave', input),
-    accountRemove: (id) => ipcRenderer.invoke('channel:accountRemove', id),
-    // 账号登录会话（BrowserView 扫码 + Cookie 持久化）
-    openLoginWindow: (id) => ipcRenderer.invoke('channel:openLoginWindow', id),
-    closeLoginWindow: (id) => ipcRenderer.invoke('channel:closeLoginWindow', id),
-    listOpenLoginWindows: () => ipcRenderer.invoke('channel:listOpenLoginWindows'),
+  accounts: {
+    list: () => ipcRenderer.invoke('accounts:list'),
+    save: (input) => ipcRenderer.invoke('accounts:save', input),
+    remove: (id) => ipcRenderer.invoke('accounts:remove', id),
+    // 账号登录会话（浏览器窗口扫码 + Cookie 持久化）
+    openLoginWindow: (id) => ipcRenderer.invoke('accounts:openLoginWindow', id),
+    closeLoginWindow: (id) => ipcRenderer.invoke('accounts:closeLoginWindow', id),
+    listOpenLoginWindows: () => ipcRenderer.invoke('accounts:listOpenLoginWindows'),
   },
   contract: {
     list: (query) => ipcRenderer.invoke('contract:list', query),

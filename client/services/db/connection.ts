@@ -4,15 +4,16 @@
  * 数据库文件位置：<userData>/ops.db
  * 使用 better-sqlite3（同步 API），适合主进程单次启动的桌面应用。
  *
- * 表结构（v0.4 T-DL-004 运营域下线后）：
- *   channel_accounts — 渠道账号（获客采集凭证，safeStorage 加密）
+ * 表结构（v0.4 T-AC-001 采集账号域独立后）：
+ *   collector_accounts — 采集账号（平台登录态会话登记，无凭证字段，见 ADR-0021）
  *   leads / lead_dupes / merge_log — 线索与去重
  *   comment_leads / comment_evidence / lead_followups — 评论线索 / 截图证据 / 跟进
  *   b2b_* — B2B 企业获客流水线与自主巡航引擎
  *   tickets / contracts — 服务工单 / 合同（线索跟进域）
  *   audit_log — 统一审计
  * （schedule_items / publish_records / content_plans / ops_plans / ticket_logs
- *   等运营发布域表已随 v0.4 删除，见迁移 v4）
+ *   等运营发布域表已随 v0.4 删除，见迁移 v4；channel_accounts 发布语义账号表
+ *   已随采集账号域独立 drop，见迁移 v5）
  */
 
 import path from 'node:path';
@@ -89,11 +90,55 @@ registerMigration({
   },
 });
 
+// v5（T-AC-001，ADR-0021）：采集账号域独立。
+// 发布语义的 channel_accounts（凭证/mode/token_cache/disabled 状态）退场，账号域改为
+// collector_accounts（id/platform/name/status 三态/last_checked，无凭证字段——登录态本体
+// 在浏览器会话分区 persist:channel-*，见 services/accounts/account-store.ts）。
+// 搬迁仅保留采集语义字段（id 原样保留：comment_leads.channel_account_id 引用不断链），
+// status 全置 unverified（发布态不适用于采集健康度语义，需重新扫码验证）；
+// pre-migrate 备份（runMigrations 框架）先行，旧数据可回溯。
+// 表存在性探测保证幂等：新库（v1 基线已直建 collector_accounts）到此为 no-op。
+registerMigration({
+  version: 5,
+  name: 'collector-accounts-domain',
+  up: (d) => {
+    const legacy = d
+      .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'channel_accounts'")
+      .get();
+    if (!legacy) return;
+
+    // 列探测兜底：极端旧库/样例 schema 可能缺 created_at/updated_at
+    const cols = (
+      d.prepare('PRAGMA table_info(channel_accounts)').all() as Array<{ name: string }>
+    ).map((c) => c.name);
+    const now = new Date().toISOString();
+    const createdExpr = cols.includes('created_at') ? 'created_at' : `'${now}'`;
+    const updatedExpr = cols.includes('updated_at') ? 'updated_at' : `'${now}'`;
+
+    d.exec(`
+      CREATE TABLE IF NOT EXISTS collector_accounts (
+        id           TEXT PRIMARY KEY,
+        platform     TEXT NOT NULL,
+        name         TEXT NOT NULL,
+        status       TEXT NOT NULL DEFAULT 'unverified' CHECK (status IN ('connected','unverified','expired')),
+        last_checked TEXT,
+        created_at   TEXT NOT NULL,
+        updated_at   TEXT NOT NULL
+      );
+      INSERT OR IGNORE INTO collector_accounts
+        (id, platform, name, status, last_checked, created_at, updated_at)
+      SELECT id, platform, name, 'unverified', NULL, ${createdExpr}, ${updatedExpr}
+      FROM channel_accounts;
+      DROP TABLE channel_accounts;
+    `);
+  },
+});
+
 // ---------- 单例数据库 ----------
 
 let db: any = null;
 
-/** 获取共享数据库连接（渠道账号存储等兄弟模块复用） */
+/** 获取共享数据库连接（采集账号存储等兄弟模块复用） */
 export function getDb() {
   if (db) return db;
   const userDataPath = app.getPath('userData');
@@ -130,17 +175,14 @@ export function closeDb(): void {
 export function applyBaselineSchema(d: any) {
 
   d.exec(`
-    CREATE TABLE IF NOT EXISTS channel_accounts (
-      id             TEXT PRIMARY KEY,
-      platform       TEXT NOT NULL,
-      name           TEXT NOT NULL,
-      mode           TEXT NOT NULL DEFAULT 'semi-auto' CHECK (mode IN ('api','semi-auto')),
-      credentials    TEXT NOT NULL,
-      token_cache    TEXT,
-      status         TEXT NOT NULL DEFAULT 'unverified' CHECK (status IN ('unverified','connected','expired','disabled')),
-      last_checked   TEXT,
-      created_at     TEXT NOT NULL,
-      updated_at     TEXT NOT NULL
+    CREATE TABLE IF NOT EXISTS collector_accounts (
+      id           TEXT PRIMARY KEY,
+      platform     TEXT NOT NULL,
+      name         TEXT NOT NULL,
+      status       TEXT NOT NULL DEFAULT 'unverified' CHECK (status IN ('connected','unverified','expired')),
+      last_checked TEXT,
+      created_at   TEXT NOT NULL,
+      updated_at   TEXT NOT NULL
     );
 
     CREATE TABLE IF NOT EXISTS leads (

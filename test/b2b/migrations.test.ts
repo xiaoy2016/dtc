@@ -108,9 +108,9 @@ describe('迁移框架（ADR-0015）', () => {
       .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name IN ('schedule_items','publish_records','content_plans','ops_plans','ticket_logs')")
       .all() as Array<{ name: string }>;
     expect(left).toHaveLength(0);
-    // 获客域账号表不受影响 + 版本推进到最新
+    // 采集账号域落位（T-AC-001 v5：channel_accounts 退场、collector_accounts 承接）+ 版本推进
     expect(
-      (conn.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='channel_accounts'").all() as unknown[]).length
+      (conn.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='collector_accounts'").all() as unknown[]).length
     ).toBe(1);
     expect(conn.pragma('user_version', { simple: true })).toBe(latestVersion());
     conn.close();

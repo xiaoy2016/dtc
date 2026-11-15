@@ -8,6 +8,7 @@ import {
   Settings,
   Building2,
   BotMessageSquare,
+  ScanFace,
 } from 'lucide-react';
 import { NavItem } from '../types';
 import { cn } from '@/lib/utils';
@@ -25,6 +26,7 @@ const NAV_ITEMS: NavItem[] = [
   { id: 'marketing', label: 'AI 助手', icon: TrendingUp },
   { id: 'acquisition', label: 'B端获客', icon: Radar },
   { id: 'mining', label: '获客执行台', icon: BotMessageSquare },
+  { id: 'accounts', label: '采集账号', icon: ScanFace },
   { id: 'leads', label: '线索管理', icon: UserPlus },
   { id: 'tickets', label: '服务追踪', icon: Ticket },
   { id: 'ltc', label: 'LTC 转化', icon: FileText },

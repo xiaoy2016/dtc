@@ -399,10 +399,10 @@ const fallback: BridgeApi = {
     clear: async () => {},
     count: async () => 0,
   },
-  channel: {
-    accountList: async () => [],
-    accountSave: async (input) => ({ id: input.id ?? 'web' }),
-    accountRemove: async () => {},
+  accounts: {
+    list: async () => [],
+    save: async (input) => ({ id: input.id ?? 'web' }),
+    remove: async () => {},
     openLoginWindow: async () => ({ ok: false, message: '浏览器模式不支持内嵌浏览器登录，请使用桌面端' }),
     closeLoginWindow: async () => ({ ok: false, message: '浏览器模式不支持' }),
     listOpenLoginWindows: async () => [],
