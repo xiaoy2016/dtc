@@ -6,7 +6,6 @@ import {
   ListChecks,
   MessageCircle,
   MessageSquarePlus,
-  History,
   Square,
   RotateCcw,
   Settings,
@@ -217,7 +216,6 @@ export default function AgentConversation({ onNavigateSettings }: Props) {
   const switchConversation = useOpsAgentStore((s) => s.switchConversation);
 
   const [input, setInput] = useState('');
-  const [convOpen, setConvOpen] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -248,7 +246,54 @@ export default function AgentConversation({ onNavigateSettings }: Props) {
 
   return (
     <aside className="w-full max-w-2xl">
-      <div className="bg-white rounded-2xl border border-slate-200 shadow-sm flex flex-col lg:max-h-[calc(100vh-11rem)] overflow-hidden">
+      <div className="bg-white rounded-2xl border border-slate-200 shadow-sm flex lg:max-h-[calc(100vh-11rem)] overflow-hidden">
+        {/* 左侧会话栏（T-AC-008 反馈：历史会话放左侧） */}
+        <div className="w-40 shrink-0 border-r border-slate-100 bg-slate-50/70 flex flex-col">
+          <button
+            onClick={() => {
+              if (!canSwitch) return;
+              newConversation();
+            }}
+            disabled={!canSwitch}
+            title={canSwitch ? '新建会话' : '执行中不可切换'}
+            className="mx-2 mt-2.5 inline-flex items-center justify-center gap-1.5 rounded-lg bg-blue-600 px-2 py-1.5 text-[11px] font-bold text-white hover:bg-blue-700 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+          >
+            <MessageSquarePlus size={13} />
+            新建会话
+          </button>
+          <div className="flex-1 overflow-y-auto px-1.5 py-2 space-y-0.5">
+            {conversations.length === 0 ? (
+              <p className="px-2 py-1.5 text-[10px] text-slate-400">暂无历史会话</p>
+            ) : (
+              conversations.map((c) => (
+                <button
+                  key={c.sessionId}
+                  onClick={() => {
+                    if (!canSwitch || c.sessionId === activeSessionId) return;
+                    switchConversation(c.sessionId);
+                  }}
+                  disabled={!canSwitch}
+                  title={canSwitch ? c.title : '执行中不可切换'}
+                  className={`w-full px-2 py-1.5 rounded-lg text-left transition-colors disabled:cursor-not-allowed ${
+                    c.sessionId === activeSessionId ? 'bg-blue-50' : 'hover:bg-white'
+                  }`}
+                >
+                  <span
+                    className={`block truncate text-[11px] font-bold ${
+                      c.sessionId === activeSessionId ? 'text-blue-700' : 'text-slate-600'
+                    }`}
+                  >
+                    {c.title}
+                  </span>
+                  <span className="block text-[9px] text-slate-400">{relativeTime(c.updatedAt)}</span>
+                </button>
+              ))
+            )}
+          </div>
+        </div>
+
+        {/* 右栏：对话区 */}
+        <div className="flex-1 min-w-0 flex flex-col">
         {/* 头部 */}
         <div className="flex items-center gap-2.5 px-4 py-3 border-b border-slate-100 bg-slate-50/60">
           <div className="w-8 h-8 rounded-xl bg-gradient-to-br from-blue-600 to-violet-600 flex items-center justify-center shrink-0">
@@ -259,54 +304,6 @@ export default function AgentConversation({ onNavigateSettings }: Props) {
             <p className="text-[10px] text-slate-400 truncate">
               {busy ? PHASE_LABEL[phase] ?? '处理中…' : showWelcome ? 'AI 获客助理 · 默认落地页' : activeTitle}
             </p>
-          </div>
-          {/* 会话切换 + 新建（T-AC-008） */}
-          <div className="flex items-center gap-0.5 shrink-0">
-            <div className="relative">
-              <button
-                onClick={() => setConvOpen((v) => !v)}
-                disabled={!canSwitch}
-                title={canSwitch ? '历史会话' : '执行中不可切换'}
-                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
-              >
-                <History size={15} />
-              </button>
-              {convOpen && canSwitch && (
-                <div className="absolute right-0 top-9 z-20 w-60 rounded-xl border border-slate-200 bg-white shadow-lg overflow-hidden py-1">
-                  {conversations.length === 0 ? (
-                    <p className="px-3 py-2.5 text-[11px] text-slate-400">暂无历史会话</p>
-                  ) : (
-                    conversations.map((c) => (
-                      <button
-                        key={c.sessionId}
-                        onClick={() => {
-                          setConvOpen(false);
-                          switchConversation(c.sessionId);
-                        }}
-                        className={`w-full flex items-center gap-2 px-3 py-2 text-left transition-colors ${
-                          c.sessionId === activeSessionId ? 'bg-blue-50/70' : 'hover:bg-slate-50'
-                        }`}
-                      >
-                        <span className="flex-1 min-w-0 truncate text-xs font-bold text-slate-700">{c.title}</span>
-                        <span className="text-[9px] text-slate-400 shrink-0">{relativeTime(c.updatedAt)}</span>
-                      </button>
-                    ))
-                  )}
-                </div>
-              )}
-            </div>
-            <button
-              onClick={() => {
-                if (!canSwitch) return;
-                setConvOpen(false);
-                newConversation();
-              }}
-              disabled={!canSwitch}
-              title={canSwitch ? '新建会话' : '执行中不可切换'}
-              className="p-1.5 rounded-lg text-slate-400 hover:text-blue-600 hover:bg-blue-50 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
-            >
-              <MessageSquarePlus size={15} />
-            </button>
           </div>
         </div>
 
@@ -424,6 +421,7 @@ export default function AgentConversation({ onNavigateSettings }: Props) {
               配置 AI 模型后即可对话
             </button>
           )}
+        </div>
         </div>
       </div>
     </aside>
