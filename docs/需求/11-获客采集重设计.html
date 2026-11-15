@@ -37,7 +37,7 @@ footer{border-top:2px solid var(--ink);margin-top:34px;padding-top:12px;font-siz
 <div class="topline"><span>智客 DTC · docs/需求/11-获客采集重设计.html</span><span>PRODUCT REDIRECT · v0.4</span></div>
 <h1>获客采集重设计与版本规划 v0.4</h1>
 <div class="kicker">产品聚焦获客 · 截图驱动 · 账号独立</div>
-<div class="dateline">版本：v1.0 ｜ 日期：2026-11-15 ｜ 决议：工作流 LOG-005（推翻 LOG-004「暂缓保留」升级为「内容运营域删除」）｜ 状态：规划定稿，代码按开发看板 T-DL/T-AC 任务分步执行</div>
+<div class="dateline">版本：v1.1 ｜ 日期：2026-11-15 ｜ 决议：工作流 LOG-005（推翻 LOG-004「暂缓保留」升级为「内容运营域删除」）｜ 状态：规划定稿 + T-AC-001 实现设计出稿（第六节），代码按开发看板 T-DL/T-AC 任务分步执行</div>
 
 <div class="note"><b>用户决议原文要点（2026-11-15）</b>：① 账号是必须的；② 核心功能 = 浏览网页 + 截图 + 获取线索，<b>不暴力，必须跟正常人节奏一样浏览</b>；③ 要记录上次浏览了哪个网页/文章/视频（断点续采）；④ 主要采集方式是<b>截图</b>（评论截图等），要<b>去重、不反复截图</b>；⑤ 有了线索之后核心就是这个，<b>无关的内容运营全部删掉</b>；⑥ <b>账号管理功能独立处理</b>。</div>
 
@@ -97,7 +97,58 @@ footer{border-top:2px solid var(--ink);margin-top:34px;padding-top:12px;font-siz
 </table>
 <p style="font-size:12px;color:var(--soft)">执行顺序：<b>T-DL-001 → 002 → 003 → 004 先收缩产品面</b>（删除完成后全量回归刷新基线），再 T-AC-001（账号独立）→ 002/003/004/005（采集核心，可并行拆原子步）→ 006（质检）→ 007（Agent 工具组）。原 T-A7-001~003（意图规划/预览/部分成功）作为 T-AC-007 的内置安全要求随做，不再单列。</p>
 
-<footer><span>智客 DTC · 11-获客采集重设计.html</span><span>v1.0 · 2026-11-15 · 工作流 LOG-005 决议落地</span></footer>
+<h2>六、T-AC-001 采集账号域实现设计（ADR-0021 落实 · 2026-11-15）</h2>
+<p style="font-size:13px;color:var(--soft)"><b>域定义</b>：采集账号 = 平台登录态会话的登记记录——登录态本体在浏览器会话分区 <code>persist:channel-&lt;accountId&gt;</code>（publish/browser/container 基建原位保留），数据库只登记「哪个平台、哪个名字、会话健康度如何」。不设 credentials：发布凭证概念（safeStorage 加密/掩码/凭证通道）已随发布域删除，账号域与发布域零共享。</p>
+
+<h3>6.1 数据表 collector_accounts 与迁移 v5</h3>
+<table>
+<tr><th style="width:130px">列</th><th style="width:110px">类型</th><th>说明</th></tr>
+<tr><td class="k">id</td><td>TEXT PK</td><td>存量 id 原样搬迁（comment_leads.channel_account_id 等引用不断链）；新建账号用 <code>acc_</code> 前缀（原 <code>cha_</code> 随发布语义退场）</td></tr>
+<tr><td class="k">platform</td><td>TEXT NOT NULL</td><td>ChannelPlatform 枚举（TikTok/WeChatChannels/OfficialAccount/RedNote/Kuaishou）</td></tr>
+<tr><td class="k">name</td><td>TEXT NOT NULL</td><td>账号备注名</td></tr>
+<tr><td class="k">status</td><td>TEXT NOT NULL</td><td><b>三态</b>：<code>connected</code>（已连接）/ <code>unverified</code>（未验证）/ <code>expired</code>（已过期）——原 mode/credentials/token_cache/disabled 不再存在</td></tr>
+<tr><td class="k">last_checked</td><td>TEXT</td><td>最近一次会话健康检查时间（NULL = 从未检查）</td></tr>
+<tr><td class="k">created_at / updated_at</td><td>TEXT NOT NULL</td><td>沿用原值搬迁</td></tr>
+</table>
+<p style="font-size:13px"><b>迁移 v5 <code>collector-accounts-domain</code></b>（connection.ts 注册，沿用 W7 ADR-0015 框架与 pre-migrate 备份机制）：① 表存在性探测——channel_accounts 不存在（新库）即 no-op；② 建 collector_accounts；③ 搬迁 <code>id/platform/name/created_at</code>（id 原样保留，status 全置 <code>unverified</code>，last_checked 清空，发布语义的凭证/模式/token 不随迁）；④ <b>DROP channel_accounts</b>（发布语义表彻底退场）。v1 baseline 同步改为直建 collector_accounts（新库不再出现 channel_accounts），列探测兜底极端旧库 schema 缺列。</p>
+
+<h3>6.2 服务域 client/services/accounts/</h3>
+<table>
+<tr><th style="width:220px">文件</th><th>职责</th></tr>
+<tr><td class="k">account-store.ts</td><td>collector_accounts 纯 CRUD：<code>accountList / accountGet / accountSave / accountRemove / accountUpdateStatus</code>。由 publish/account-store.ts 改造迁移而来——删凭证加解密/safeStorage/token 缓存/maskValue；无 electron 依赖（可单测）</td></tr>
+<tr><td class="k">index.ts</td><td>域 facade：账号转发 + <b>登录窗口管理</b>（openLoginWindow/closeLoginWindow/listOpenLoginWindows，复用 publish/browser 的 getOrCreateContainer/getLoginUrl——T-DL-002 删的是 channel-config UI，主进程登录窗基建在）+ <b>会话健康度</b>：partition 会话存在性（session.getAllSessions 含 <code>persist:channel-&lt;id&gt;</code> 分区）+ last_checked，随 list 出口下发 <code>sessionAlive</code></td></tr>
+</table>
+<p style="font-size:13px"><b>publish/ 收缩</b>：account-store.ts 与 index.ts（纯账号转发）删除，<code>client/services/publish/</code> 只剩 <code>browser/</code>（采集执行窗/扫码登录基建，mining/b2b/账号域共用）。消费方切换：mining/cruise.ts、mining/index.ts 的 <code>accountGet</code> 与 main.ts IPC 注册改道新域。</p>
+
+<h3>6.3 IPC 通道与契约（accounts.*）</h3>
+<p style="font-size:13px">通道按 SPEC C-1 域:动作改名：<code>accounts:list / accounts:save / accounts:remove / accounts:openLoginWindow / accounts:closeLoginWindow / accounts:listOpenLoginWindows</code>；preload <code>window.bridge</code> 与渲染层 fallback 同步 <code>bridge.channel</code>→<code>bridge.accounts</code>。契约类型 <code>ChannelAccount*</code>→<code>CollectorAccount</code>/<code>CollectorAccountInput</code>/<code>AccountStatus</code>（三态），<code>ChannelApi</code>→<code>AccountsApi</code>。</p>
+
+<h3>6.4 渲染层（Agent-first 分工）</h3>
+<table>
+<tr><th style="width:220px">落点</th><th>形态</th></tr>
+<tr><td class="k">store/accounts.ts</td><td>useAccountsStore（list/save/remove + 全量回读），替代 channel-accounts.ts</td></tr>
+<tr><td class="k">components/accounts/</td><td><b>列表 = 记录</b>：状态徽标（connected 绿/unverified 琥珀/expired 红）+ 最近检查时间 + 本机会话标记；行内按钮：<b>「扫码登录」</b>（unverified/expired）与<b>「重新登录」</b>（connected，同一 container 登录窗链路）；<b>删除 = 调整操作</b>（确认后删除，提示会话与登录态将清除）。<b>新增账号走 Agent save_account 写工具</b>（L-1B：创建类动作从 Agent 入口），空态给引导文案</td></tr>
+<tr><td class="k">导航</td><td>TabNav 加「采集账号」入口（获客执行台之后），App.tsx 加路由</td></tr>
+</table>
+
+<h3>6.5 Agent 工具四件套（L-1A 约定，WRITE_TOOLS 0→2 重建）</h3>
+<table>
+<tr><th style="width:190px">工具</th><th>契约与四件套落位</th></tr>
+<tr><td class="k">get_accounts（只读）</td><td>get_channel_accounts 改名；params 保持 platform 可选（enum 五平台）；executeReadTool 按 platform 过滤，返回账号 + 会话健康度</td></tr>
+<tr><td class="k">save_account（写，confirm:single）</td><td>params：platform（enum 必填）+ name（必填）；① ToolDef ② executeWriteTool case——bridge.accounts.save 落库，回执引导「到采集账号页扫码登录」③ buildConfirmationPreview case（影响面=采集账号，非危险）④ checkEntityFreshness case——账号工具不绑排期实体，返回默认 fresh</td></tr>
+<tr><td class="k">remove_account（写，confirm:single）</td><td>params：id（必填，get_accounts 取得）；四件套同上；回执提示「浏览器会话与登录态将随之清除」，确认卡 danger 警示</td></tr>
+</table>
+<p style="font-size:13px">工具清单由 toolCatalog 自动生成，ops-agent.ts 编排层零改动；业务上下文（system prompt）补账号域描述与能力边界（不能代替用户扫码）。</p>
+
+<h3>6.6 测试与验证门槛</h3>
+<ul style="font-size:13px;margin:6px 0 6px 20px">
+<li><b>accounts 服务单测</b>：collector_accounts CRUD（默认态/更新/状态推进/删除）+ 迁移 v5 旧库升级断言（存量账号搬迁、status 归 unverified、旧表 drop、pre-migrate 备份、user_version 推进）+ 新库无 channel_accounts</li>
+<li><b>ops-agent-tools.test</b>：数量断言更新（READ 6 + WRITE 2）；save_account 补 schema 四类断言（合法通过 / 未知工具拒绝 / 缺必填拒绝 / platform 枚举越界拒绝）；确认卡断言（preview/freshness/executeWriteTool 回执）——<b>确认流载体用例就此恢复</b></li>
+<li><b>不许动</b>：cruise-recovery / 注入 / 备份迁移框架用例（迁移框架用例仅 v4 用例尾部「账号表不受影响」断言随账号域落位校正为 collector_accounts）</li>
+<li><b>门槛</b>：npx tsc 双跑（frontend + electron）0 错误；npm test 全绿报新基线；grep 无 publish/account-store 旧路径残留 import</li>
+</ul>
+
+<footer><span>智客 DTC · 11-获客采集重设计.html</span><span>v1.1 · 2026-11-15 · 工作流 LOG-005 决议落地</span></footer>
 </div>
 </body>
 </html>
