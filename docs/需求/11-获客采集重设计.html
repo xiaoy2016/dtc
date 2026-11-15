@@ -37,7 +37,7 @@ footer{border-top:2px solid var(--ink);margin-top:34px;padding-top:12px;font-siz
 <div class="topline"><span>智客 DTC · docs/需求/11-获客采集重设计.html</span><span>PRODUCT REDIRECT · v0.4</span></div>
 <h1>获客采集重设计与版本规划 v0.4</h1>
 <div class="kicker">产品聚焦获客 · 截图驱动 · 账号独立</div>
-<div class="dateline">版本：v1.2 ｜ 日期：2026-11-15 ｜ 决议：工作流 LOG-005（推翻 LOG-004「暂缓保留」升级为「内容运营域删除」）｜ 状态：规划定稿 + T-AC-001 实现设计出稿（第六节，CLOSED）+ T-AC-002 实现设计出稿（第七节，CLOSED 提交 2b21d45）+ T-AC-003 实现设计出稿（第八节），代码按开发看板 T-DL/T-AC 任务分步执行</div>
+<div class="dateline">版本：v1.4 ｜ 日期：2026-11-15 ｜ 决议：工作流 LOG-005（推翻 LOG-004「暂缓保留」升级为「内容运营域删除」）｜ 状态：规划定稿 + 实现设计出稿 §六（T-AC-001 CLOSED）· §七（T-AC-002 CLOSED）· §八（T-AC-003 CLOSED）· §九（T-AC-004 CLOSED）· §十（T-AC-005），代码按开发看板 T-DL/T-AC 任务分步执行</div>
 
 <div class="note"><b>用户决议原文要点（2026-11-15）</b>：① 账号是必须的；② 核心功能 = 浏览网页 + 截图 + 获取线索，<b>不暴力，必须跟正常人节奏一样浏览</b>；③ 要记录上次浏览了哪个网页/文章/视频（断点续采）；④ 主要采集方式是<b>截图</b>（评论截图等），要<b>去重、不反复截图</b>；⑤ 有了线索之后核心就是这个，<b>无关的内容运营全部删掉</b>；⑥ <b>账号管理功能独立处理</b>。</div>
 
@@ -282,7 +282,42 @@ footer{border-top:2px solid var(--ink);margin-top:34px;padding-top:12px;font-siz
 <li><b>门槛</b>：npx tsc 双跑（frontend + electron）0 错误；npm test 全绿报新基线；采集铁律不破（只加导航层过滤，节奏/截图/判定零改动）</li>
 </ul>
 
-<footer><span>智客 DTC · 11-获客采集重设计.html</span><span>v1.3 · 2026-11-15 · 工作流 LOG-005 决议落地</span></footer>
+<h2>十、T-AC-005 截图指纹实现设计（ADR-0025 落实 · 2026-11-15）</h2>
+<p style="font-size:13px;color:var(--soft)"><b>域定义</b>：shot-fingerprint = 截图层第二道防线——内容进了下钻队列也不重复截图（<code>captureShot 入队前查</code>）。<b>与 cursor（§九）分工边界（已定死）</b>：cursor=导航层（已浏览内容不进队列，省浏览动作）；指纹=截图层（内容进了队列也不重复截图）——覆盖 cursor 文件丢失/容量淘汰/显式重置后的兜底；同内容评论区滚动中多次可截，但有段数上限防反复。两者同源内容键（<code>normalizeContentKey</code> 复用 T-AC-004 content-cursor.ts 导出，不重复实现）。</p>
+
+<h3>10.1 键结构（同源内容键 · ShotMeta 共享结构纪律）</h3>
+<table>
+<tr><th style="width:230px">要素</th><th>口径</th></tr>
+<tr><td class="k">键</td><td>normalizeContentKey（复用 content-cursor.ts 导出）+ sourceKind（<b>仅 detail/comment 进指纹</b>；feed/search 是入口页非内容单元，不拦不记）——同内容异参数（?xsec_token 等尾巴）归一同键</td></tr>
+<tr><td class="k">分组</td><td>账号+platform 二维组（<code>&lt;accountId|public&gt;|&lt;platform&gt;</code>），与 cursor 同构；公域巡逻组独立</td></tr>
+<tr><td class="k">值 ShotFingerprintEntry</td><td>contentId / sourceKind（'detail'|'comment'）/ lastShotAt（ISO，detail 24h 新鲜期判定依据）/ shotCount（累计截图段数，comment 上限判定依据）/ runId（最近一次截图所在批次）——类型落 mining/types.ts（ShotMeta 同款共享结构，contract.ts re-export）</td></tr>
+<tr><td class="k">容量护栏</td><td>每组上限 5000 条（MAX_FINGERPRINT_ENTRIES），超限淘汰最旧（LRU：重截刷新移尾）</td></tr>
+</table>
+
+<h3>10.2 判定规则（captureShot 入队前查 · shot-queue 接线）</h3>
+<table>
+<tr><th style="width:250px">规则</th><th>口径</th></tr>
+<tr><td class="k">detail · 24h 新鲜期</td><td>同内容键 24h 内已截 → 跳过（skippedByFingerprint）；&gt;24h 视为内容可能更新，允许重截一次并刷新指纹（lastShotAt 重新起算、shotCount 累计）</td></tr>
+<tr><td class="k">comment · 段数上限</td><td>同内容键评论段截图默认上限 <b>3 段</b>（MAX_COMMENT_SHOTS_PER_CONTENT，防评论区滚动反复截图），达上限跳过；无时间豁免（次日重跑同一内容仍拦）——段数上限与 24h TTL 集中注释于 shot-fingerprint.ts（暂无 UI 配置面）</td></tr>
+<tr><td class="k">手动两步模式</td><td><b>不豁免指纹</b>（手动打开的详情页同样经 captureShot，防反复）；记录照常（写入无害）</td></tr>
+<tr><td class="k">接线挂点</td><td>captureShot 开头（capturePage 之前）查——命中即不出图不入队（省截图动作）；成功入队后 fingerprintRecord 登记（护栏淘汰发生在入队之后，登记口径=已截过）</td></tr>
+</table>
+
+<h3>10.3 持久化（mining-fingerprint.json · 独立文件）</h3>
+<p style="font-size:13px"><b>落 <code>userData/mining-fingerprint.json</code> 新文件</b>（不与 run-state.json / mining-cursor.json 共存同文件——run-state 批次级即抛、cursor 是导航层长期记忆、指纹是截图层长期记忆，三者生命周期不同各持一个文件）；原子写 tmp+rename（mining-cursor 同款）；读盘懒加载容错（文件缺失/畸形/字段缺失从空开始——旧版本无此文件天然兼容）。模块面（client/services/mining/shot-fingerprint.ts，electron 依赖仅 app.getPath）：fingerprintAllows（入队前查）/ fingerprintRecord（登记+LRU+落盘）/ fingerprintReload（重读盘，恢复消费依据）。cursorReset 显式重置入口接线留 T-AC-007 时一并评估指纹重置面。</p>
+
+<h3>10.4 可观测（skippedByFingerprint · 照抄 skippedByCursor 模式）</h3>
+<p style="font-size:13px">契约 MiningCruiseStatus 与 MiningRunSummary 新增 <code>skippedByFingerprint: number</code>（本批次指纹命中跳过的重复截图数）：① MiningCruiseStatus 随既有轮询进巡航进度面板（跳过发生时刷新）；② MiningRunSummary 批次汇总（终值）；③ 收尾 pushLog 追加「指纹跳过重复截图 X 张」。计数 owner 在 shot-queue（captureShot 查点所在），clearShots 随批次归零；指纹记忆本身跨批次持久。</p>
+
+<h3>10.5 测试与验证门槛</h3>
+<ul style="font-size:13px;margin:6px 0 6px 20px">
+<li><b>shot-fingerprint 单测</b>（test/mining/shot-fingerprint.test.ts）：normalizeContentKey 复用（同内容异参数同键）/ detail 24h 命中跳过与过期重截刷新（shotCount 累计、lastShotAt 重新起算）/ comment 3 段上限与无时间豁免 / 组隔离（账号+平台+公域）/ feed/search 旁路不拦不记 / 容量 5000 LRU 淘汰最旧 / 持久化往返（fingerprintReload 崩溃恢复消费）+ 畸形与损坏文件容错 + 原子写无 tmp 残留 / captureShot 接线（同内容第 4 张拦截返回 null、skippedByFingerprint 计数进 MiningCruiseStatus、clearShots 归零而指纹跨批次保留）</li>
+<li><b>shot-queue 既有 12 用例最小适配</b>：shoot 助手改每次唯一 URL（护栏/统计用例语义是「不同内容各截一张」——指纹同键重复会拦，断言零改动，注释说明适配原因）</li>
+<li><b>不许动</b>：cruise-recovery / 注入 / 迁移框架用例</li>
+<li><b>门槛</b>：npx tsc 双跑（frontend + electron）0 错误；npm test 全绿报新基线；采集铁律不破（只加截图层过滤，节奏/cursor/判定链零改动）</li>
+</ul>
+
+<footer><span>智客 DTC · 11-获客采集重设计.html</span><span>v1.4 · 2026-11-15 · 工作流 LOG-005 决议落地</span></footer>
 </div>
 </body>
 </html>
