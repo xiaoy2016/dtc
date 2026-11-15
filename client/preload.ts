@@ -177,6 +177,7 @@ const bridge: BridgeApi = {
     pullShots: () => ipcRenderer.invoke('mining:pullShots'),
     getShotImage: (shotId) => ipcRenderer.invoke('mining:getShotImage', shotId),
     reportShotAnalysis: (report) => ipcRenderer.invoke('mining:reportShotAnalysis', report),
+    intake: (input) => ipcRenderer.invoke('mining:intake', input),
     abort: () => ipcRenderer.invoke('mining:abort'),
     pendingActions: () => ipcRenderer.invoke('mining:pendingActions'),
     dismissPending: (id, kind) => ipcRenderer.invoke('mining:dismissPending', id, kind),

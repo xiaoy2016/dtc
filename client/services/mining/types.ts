@@ -76,6 +76,21 @@ export function zeroShotMetrics(): ShotMetrics {
   };
 }
 
+// ---------- 线索质检入库闸门统计（T-AC-006 · 共享结构纪律同 ShotMetrics） ----------
+
+/** 闸门批次统计（created=新建线索 / updatedEvidence=命中线索追加证据 / dedupHits=命中既有线索未新建 / idempotentSkips=同证据重复提交静默跳过） */
+export interface MiningIntakeStats {
+  created: number;
+  updatedEvidence: number;
+  dedupHits: number;
+  idempotentSkips: number;
+}
+
+/** 空闸门统计（批次起点 / run-state 初始 cruiseStatus 用） */
+export function zeroIntakeStats(): MiningIntakeStats {
+  return { created: 0, updatedEvidence: 0, dedupHits: 0, idempotentSkips: 0 };
+}
+
 // ---------- 断点记忆 content-cursor（T-AC-004 · ADR-0024；共享结构纪律同 ShotMeta） ----------
 
 /**

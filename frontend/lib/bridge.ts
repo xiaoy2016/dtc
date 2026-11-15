@@ -316,6 +316,7 @@ const fallback: BridgeApi = {
     stats: async () => ({
       stageCounts: { New: 0, Replied: 0, Messaged: 0, Contacted: 0, Imported: 0, Discarded: 0 },
       platformCounts: {},
+      byQuality: { pending_review: 0, verified: 0, invalid: 0, duplicate: 0 },
       weeklyContacted: 0,
       last7DaysNew: [0, 0, 0, 0, 0, 0, 0],
     }),
@@ -384,10 +385,17 @@ const fallback: BridgeApi = {
       },
       skippedByCursor: 0,
       skippedByFingerprint: 0,
+      intake: { created: 0, updatedEvidence: 0, dedupHits: 0, idempotentSkips: 0 },
     }),
     pullShots: async () => [],
     getShotImage: async () => '',
     reportShotAnalysis: async () => {},
+    // 浏览器模式无 SQLite：质检闸门降级为空结果（巡航本身在浏览器模式不可用）
+    intake: async () => ({
+      records: [],
+      evidence: [],
+      stats: { created: 0, updatedEvidence: 0, dedupHits: 0, idempotentSkips: 0 },
+    }),
     abort: async () => {},
     pendingActions: async () => [],
     dismissPending: async () => {},

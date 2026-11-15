@@ -22,6 +22,7 @@ import { app } from 'electron';
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const Database = require('better-sqlite3');
 import { runMigrations, registerMigration } from './migrations';
+import { normalizeNickname } from '../../shared/lead-normalize';
 
 // v1 baseline 注册（ADR-0015）：完整基线 schema 原样收编为第一条迁移
 registerMigration({
@@ -131,6 +132,56 @@ registerMigration({
       FROM channel_accounts;
       DROP TABLE channel_accounts;
     `);
+  },
+});
+
+// v6（T-AC-006）：线索质检入库闸门列。
+// comment_leads 加四列：author_name_raw（raw 昵称，标准化不覆盖原始名——回填=author_name 原值）、
+// author_user_id（平台 userId，OCR 场景可空，去重键优先）、quality（闸门四值标签，默认 pending_review）、
+// dedup_key（去重键=platform+联系人标识，存量回填=author_key 语义无缝）；author_name 原位标准化重写
+// （raw 先保住）；唯一索引由 idx_comment_leads_author(author_key) 重建为 idx_comment_leads_dedup(dedup_key)
+// ——同标准化昵称不同 userId 可共存两行（后行 quality=duplicate 提示人工合并）。
+// comment_evidence 加 dedupe_key（证据幂等键=内容键+评论键）与查询索引（存量 NULL，天然不参与幂等判定）。
+// pre-migrate 备份（runMigrations 框架）先行，旧数据可回溯。
+registerMigration({
+  version: 6,
+  name: 'comment-lead-intake-gate',
+  up: (d) => {
+    // 表存在性防御：人工构造的旧库（迁移框架用例的 v3 态部分 schema）可能缺这两张表；
+    // 真实库由 v1 基线保证两表齐备。
+    const hasTable = (name: string) =>
+      d.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(name) !== undefined;
+
+    if (hasTable('comment_leads')) {
+      d.exec(`
+        ALTER TABLE comment_leads ADD COLUMN author_name_raw TEXT NOT NULL DEFAULT '';
+        ALTER TABLE comment_leads ADD COLUMN author_user_id TEXT;
+        ALTER TABLE comment_leads ADD COLUMN quality TEXT NOT NULL DEFAULT 'pending_review';
+        ALTER TABLE comment_leads ADD COLUMN dedup_key TEXT NOT NULL DEFAULT '';
+      `);
+      // raw 先保住，再标准化重写 display 名（normalizeNickname 纯函数，与闸门同源）
+      const rows = d
+        .prepare('SELECT id, author_name FROM comment_leads')
+        .all() as Array<{ id: string; author_name: string }>;
+      const update = d.prepare(
+        'UPDATE comment_leads SET author_name_raw = ?, author_name = ?, dedup_key = author_key WHERE id = ?'
+      );
+      for (const row of rows) {
+        const raw = row.author_name ?? '';
+        update.run(raw, normalizeNickname(raw), row.id);
+      }
+      d.exec(`
+        DROP INDEX IF EXISTS idx_comment_leads_author;
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_comment_leads_dedup ON comment_leads(dedup_key);
+      `);
+    }
+
+    if (hasTable('comment_evidence')) {
+      d.exec(`
+        ALTER TABLE comment_evidence ADD COLUMN dedupe_key TEXT;
+        CREATE INDEX IF NOT EXISTS idx_comment_evidence_dedupe ON comment_evidence(lead_id, dedupe_key);
+      `);
+    }
   },
 });
 

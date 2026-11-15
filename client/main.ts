@@ -625,6 +625,8 @@ function registerIpc() {
   ipcMain.handle('mining:pullShots', guard(() => miningService.pullShots()));
   ipcMain.handle('mining:getShotImage', guard((_e: any, shotId: string) => miningService.getShotImage(shotId)));
   ipcMain.handle('mining:reportShotAnalysis', guard((_e: any, report: any) => miningService.reportShotAnalysis(report)));
+  // T-AC-006 线索质检入库闸门：渲染层 qualified 证据唯一入库通道
+  ipcMain.handle('mining:intake', guard((_e: any, input: any) => miningService.miningIntake(input)));
   ipcMain.handle('mining:pendingActions', guard(() => miningService.miningPendingActions()));
   ipcMain.handle('mining:dismissPending', guard((_e: any, id: string, kind: string) =>
     miningService.miningDismissPending(id, kind as 'reply' | 'dm')

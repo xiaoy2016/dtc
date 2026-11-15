@@ -32,7 +32,7 @@ function assertLeadId(leadId: string): void {
 export function evidenceAttach(
   leadId: string,
   base64: string,
-  opts?: { ocrText?: string; source?: EvidenceSource; platform?: string }
+  opts?: { ocrText?: string; source?: EvidenceSource; platform?: string; dedupeKey?: string }
 ): CommentEvidence {
   assertLeadId(leadId);
   if (!base64 || base64.length < 100) throw new Error('截图数据为空');
@@ -52,6 +52,7 @@ export function evidenceAttach(
       ocrText: opts?.ocrText,
       source: opts?.source ?? 'manual',
       platform: opts?.platform,
+      dedupeKey: opts?.dedupeKey,
     });
   } catch (e) {
     // 入库失败时文件尚未写盘，无需清理

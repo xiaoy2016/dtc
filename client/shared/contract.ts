@@ -995,6 +995,9 @@ export interface ExecutionLogEntry {
   result?: string;
 }
 
+/** 评论线索质检标签（T-AC-006 闸门四值；pending_review=待复核默认 / verified=复核通过 / invalid=无效线索 / duplicate=同昵称疑同人需人工合并） */
+export type CommentLeadQuality = 'pending_review' | 'verified' | 'invalid' | 'duplicate';
+
 /** 评论线索完整记录（主进程下发，JSON 字段已反序列化） */
 export interface CommentLeadRecord {
   id: string;
@@ -1003,6 +1006,7 @@ export interface CommentLeadRecord {
   contentRef: string;
   sourceType: 'owned' | 'public';
   authorName: string;
+  /** 标准化昵称（闸门 normalizeNickname 产出；raw 原值保留在 authorNameRaw） */
   authorKey: string;
   commentText: string;
   commentCount: number;
@@ -1019,12 +1023,20 @@ export interface CommentLeadRecord {
   lastSeenAt: string;
   createdAt: string;
   updatedAt: string;
+  /** 质检闸门：raw 昵称原值（标准化不覆盖原始名，T-AC-006） */
+  authorNameRaw: string;
+  /** 质检闸门：平台用户 id（OCR 场景可空；去重键优先用它） */
+  authorUserId: string | null;
+  /** 质检闸门质量标签（新线索默认 pending_review） */
+  quality: CommentLeadQuality;
 }
 
 export interface CommentLeadQuery {
   stage?: CommentLeadStage;
   platform?: string;
   sourceType?: 'owned' | 'public';
+  /** 质检质量标签过滤（T-AC-006） */
+  quality?: CommentLeadQuality;
   /** 模糊搜索作者名 / 评论内容 / 摘要 */
   keyword?: string;
 }
@@ -1043,12 +1055,16 @@ export interface CommentLeadUpsertInput {
   suggestedReply?: string;
   suggestedDm?: string;
   hook?: string;
+  /** 平台用户 id（可空：OCR 场景缺省；质检闸门去重键优先用它，T-AC-006） */
+  platformUserId?: string | null;
   logEntry?: ExecutionLogEntry;
 }
 
 export interface CommentLeadStats {
   stageCounts: Record<CommentLeadStage, number>;
   platformCounts: Record<string, number>;
+  /** 质检质量标签分布（T-AC-006 闸门四值） */
+  byQuality: Record<CommentLeadQuality, number>;
   /** 近 7 日建联数（按 execution_log 中 advance -> Contacted 计） */
   weeklyContacted: number;
   /** 近 7 日每日新增（旧→新，长度 7） */
@@ -1141,11 +1157,11 @@ export interface DemandCard {
 
 /** 截图证据 API（主进程落盘 + SQLite 记录） */
 export interface CommentEvidenceApi {
-  /** 附件截图：base64 写盘并入库（source=cruise 由管线自动挂，manual 由用户手动挂） */
+  /** 附件截图：base64 写盘并入库（source=cruise 由管线自动挂，manual 由用户手动挂）；dedupeKey 为质检闸门证据幂等键（同键跳过由闸门负责，此处仅落库） */
   attach(
     leadId: string,
     base64: string,
-    opts?: { ocrText?: string; source?: EvidenceSource; platform?: string }
+    opts?: { ocrText?: string; source?: EvidenceSource; platform?: string; dedupeKey?: string }
   ): Promise<CommentEvidence>;
   list(leadId: string): Promise<CommentEvidence[]>;
   remove(id: string): Promise<void>;
@@ -1246,11 +1262,33 @@ export interface MiningCruiseStatus {
   skippedByCursor: number;
   /** 本批次指纹命中跳过的重复截图数（T-AC-005：截图层第二道防线的可观测） */
   skippedByFingerprint: number;
+  /** 线索质检闸门统计组（T-AC-006：created/updatedEvidence/dedupHits/idempotentSkips，实时口径） */
+  intake: MiningIntakeStats;
 }
 
 /** 巡航截图元数据（T-AC-002 落盘存证：队列只持元数据，原图经 mining:getShotImage 按需读取） */
-import type { ShotMeta, ShotAnalysisReport, ShotMetrics, ShotSourceKind, RhythmParams, RhythmStatus, ContentCursorEntry, ShotFingerprintEntry } from '../services/mining/types';
-export type { ShotMeta, ShotAnalysisReport, ShotMetrics, ShotSourceKind, RhythmParams, RhythmStatus, ContentCursorEntry, ShotFingerprintEntry } from '../services/mining/types';
+import type { ShotMeta, ShotAnalysisReport, ShotMetrics, ShotSourceKind, RhythmParams, RhythmStatus, ContentCursorEntry, ShotFingerprintEntry, MiningIntakeStats } from '../services/mining/types';
+export type { ShotMeta, ShotAnalysisReport, ShotMetrics, ShotSourceKind, RhythmParams, RhythmStatus, ContentCursorEntry, ShotFingerprintEntry, MiningIntakeStats } from '../services/mining/types';
+
+/**
+ * 线索质检入库闸门输入（T-AC-006：渲染层判定 qualified 的评论证据唯一入库通道）
+ * 渲染层 analyzeShotComments 产出的 items + 单张截图证据，一次调用完成标准化/去重/质量标签/幂等。
+ */
+export interface MiningIntakeInput {
+  items: CommentLeadUpsertInput[];
+  /** 截图证据（可空：无证据时仅做线索聚合，不入证） */
+  evidence?: { base64: string; ocrText?: string };
+}
+
+/** 线索质检入库闸门结果：涉及线索（新→旧）+ 本次落盘证据 + 闸门统计 */
+export interface MiningIntakeOutcome {
+  /** 本次涉及的全部线索记录（含新建与命中项），供 UI 展示与证据关联 */
+  records: CommentLeadRecord[];
+  /** 本次成功落盘的证据记录（按 records 顺序对应线索） */
+  evidence: CommentEvidence[];
+  /** 闸门统计（批次级累计另经 MiningRunSummary.intake / MiningCruiseStatus.intake 透出） */
+  stats: MiningIntakeStats;
+}
 
 /** 采集到的评论候选（主进程解析产出；渲染层 AI 分析后经 commentLead:upsert 入库） */
 export interface MiningCandidate {
@@ -1281,6 +1319,8 @@ export interface MiningRunSummary {
   skippedByCursor: number;
   /** 本批次指纹命中跳过的重复截图数（T-AC-005：进了队列也不重复截图的度量） */
   skippedByFingerprint: number;
+  /** 线索质检闸门统计组（T-AC-006；返回时刻快照，ack 终值口径同 shots，经 cruiseStatus/Agent 查询取实时值） */
+  intake: MiningIntakeStats;
 }
 
 /** 待确认互动项（L1 确认队列；私信只有确认后才会发送） */
@@ -1306,6 +1346,11 @@ export interface MiningApi {
   getShotImage(shotId: string): Promise<string>;
   /** 截图分析结果回写（ack 协议：verdict/confidence/摘要 → run 指标 + jsonl 存证） */
   reportShotAnalysis(report: ShotAnalysisReport): Promise<void>;
+  /**
+   * 线索质检入库闸门（T-AC-006：qualified 证据唯一入库通道）。
+   * 标准化昵称 + 去重（命中既有线索追加证据不新建）+ 质量标签 + 证据幂等跳过，一次调用完成。
+   */
+  intake(input: MiningIntakeInput): Promise<MiningIntakeOutcome>;
   /** 暂停/中止当前批次 */
   abort(): Promise<void>;
   /** 当前待确认互动队列 */

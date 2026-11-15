@@ -149,6 +149,8 @@ export function miningCruiseStatus(): MiningCruiseStatus {
 export { pullShots, getShotImage, reportShotAnalysis } from './shot-queue';
 export { getCaptchaState, resolveCaptcha } from './cruise';
 export { evidenceCaptureCurrent as captureEvidence } from './evidence';
+export { miningIntake } from './intake';
+export type { MiningIntakeInput, MiningIntakeOutcome } from '../../shared/contract';
 
 // ---------- 建联执行（A02 接线：守卫流水线 + 执行器 + 确认队列 + 建联登记） ----------
 

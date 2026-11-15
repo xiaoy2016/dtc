@@ -16,6 +16,7 @@ export * from './db/leads';
 export * from './db/lead-dupes';
 export * from './db/lead-gate';
 export * from './db/comment-leads';
+export * from './db/comment-lead-gate';
 export * from './db/tickets';
 export * from './db/contracts';
 export * from './db/b2b-tables';

@@ -10,7 +10,7 @@ import {
 import { useMiningStore, type CommentLeadRecord } from '@/store/mining';
 import { useEmbedBrowser } from '@/store/embed-browser';
 import { bridge } from '@/lib/bridge';
-import { COMMENT_STAGE_META, PUBLIC_PLATFORM_LABELS, intentSignalLabel } from '@/lib/labels';
+import { COMMENT_STAGE_META, COMMENT_QUALITY_META, PUBLIC_PLATFORM_LABELS, intentSignalLabel } from '@/lib/labels';
 import { cn } from '@/lib/utils';
 import { toast } from '@/components/ui/Toast';
 import ReplyPanel from './ReplyPanel';
@@ -97,6 +97,17 @@ export default function LeadCard({ lead }: { lead: CommentLeadRecord }) {
               )}
             >
               {COMMENT_STAGE_META[lead.stage]?.label ?? lead.stage}
+            </span>
+          )}
+          {/* T-AC-006 质检闸门质量标签：默认 pending_review 不占位，非默认态透出徽标 */}
+          {lead.quality !== 'pending_review' && (
+            <span
+              className={cn(
+                'text-[10px] px-1.5 py-0.5 rounded border',
+                COMMENT_QUALITY_META[lead.quality]?.className ?? ''
+              )}
+            >
+              {COMMENT_QUALITY_META[lead.quality]?.label ?? lead.quality}
             </span>
           )}
           <div className="flex-1" />

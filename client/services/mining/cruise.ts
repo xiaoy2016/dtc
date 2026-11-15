@@ -36,6 +36,7 @@ import {
 } from './run-state';
 import { captureShot, clearShots, shotsMetrics, skippedShotsByFingerprint } from './shot-queue';
 import { cursorHas, cursorMarkCaptured } from './content-cursor';
+import { clearIntakeStats, intakeStatsSnapshot } from './intake';
 import {
   buildRhythmStatus,
   createRhythm,
@@ -208,6 +209,7 @@ export async function miningRun(
   // 单批次互斥检查必须先于任何 await
   const runId = startRun();
   clearShots(runId); // 新批次清空上批残留截图并重置管线指标（runId 关联落盘目录与 jsonl 存证）
+  clearIntakeStats(); // T-AC-006 质检闸门统计随批次归零（owner 在 mining/intake.ts）
   if (DEBUG) {
     setDebugDir(path.join(app.getPath('userData'), 'mining-debug', runId));
   }
@@ -293,6 +295,7 @@ export async function miningRun(
     failed,
     skippedByCursor: 0,
     skippedByFingerprint: 0,
+    intake: intakeStatsSnapshot(),
   });
   pushLog(
     'collect',
@@ -833,6 +836,8 @@ export async function miningRun(
     logs,
     candidates,
     shots: shotsMetrics(),
+    // T-AC-006 质检闸门统计（返回时刻快照；ack 终值口径同 shots，实时值经 cruiseStatus.intake）
+    intake: intakeStatsSnapshot(),
     rhythm: buildRhythmStatus({
       plan: rhythmPlan,
       accountIds: targetAccountIds,

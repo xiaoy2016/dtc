@@ -155,24 +155,28 @@ export const useMiningStore = create<MiningState>()((set, get) => {
                   .map((i) => `${i.authorName}：${i.summary || i.commentText}`.slice(0, 60))
                   .join('；')
                   .slice(0, 200);
-                const { records } = await bridge.commentLead.upsert(inputs);
-                // 截图证据自动关联（doc5 功能 2）：命中线索的截图落盘存证
-                for (const r of records) {
-                  try {
-                    const ev = await bridge.commentEvidence.attach(r.id, base64, {
-                      ocrText: ocrText.slice(0, 500),
-                      source: 'cruise',
-                      platform: s.platform,
-                    });
-                    set((st) => ({
-                      evidenceByLead: {
-                        ...st.evidenceByLead,
-                        [r.id]: [ev, ...(st.evidenceByLead[r.id] ?? [])],
-                      },
-                    }));
-                  } catch {
-                    // 单条证据失败不阻塞批次
-                  }
+                // T-AC-006 线索质检入库闸门：qualified 证据唯一入库通道——
+                // 标准化 / 去重（命中既有线索追加证据不新建）/ 质量标签 / 幂等跳过一次完成
+                const intake = await bridge.mining.intake({
+                  items: inputs,
+                  evidence: { base64, ocrText: ocrText.slice(0, 500) },
+                });
+                // 闸门返回的本次涉及线索（含去重命中项）就地并入列表，落盘证据按线索关联
+                set((st) => {
+                  const byId = new Map(st.items.map((i) => [i.id, i]));
+                  for (const r of intake.records) byId.set(r.id, r);
+                  const items = [...byId.values()].sort(
+                    (a, b) => b.intentScore - a.intentScore || b.lastSeenAt.localeCompare(a.lastSeenAt)
+                  );
+                  return { items };
+                });
+                for (const ev of intake.evidence) {
+                  set((st) => ({
+                    evidenceByLead: {
+                      ...st.evidenceByLead,
+                      [ev.leadId]: [ev, ...(st.evidenceByLead[ev.leadId] ?? [])],
+                    },
+                  }));
                 }
               }
               set({

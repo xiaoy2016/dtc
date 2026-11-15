@@ -6,6 +6,7 @@
 import { getDb, safeParse } from './connection';
 import type {
   CommentLeadStage,
+  CommentLeadQuality,
   CommentLeadRecord,
   CommentLeadUpsertInput,
   CommentEvidence,
@@ -29,8 +30,8 @@ const COMMENT_STAGE_TRANSITIONS: Record<CommentLeadStage, CommentLeadStage[]> = 
   Discarded: [],
 };
 
-/** 作者名归一化：trim + 全角转半角 + 小写（聚合键生成用） */
-function normalizeAuthorName(name: string): string {
+/** 作者名归一化：trim + 全角转半角 + 小写（聚合键生成用；闸门复用，键基于标准化昵称再归一） */
+export function normalizeAuthorName(name: string): string {
   return name
     .trim()
     .replace(/[\uFF01-\uFF5E]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0xFEE0))
@@ -38,9 +39,11 @@ function normalizeAuthorName(name: string): string {
     .toLowerCase();
 }
 
-const COMMENT_LEAD_SELECT = `
-  SELECT id, platform, channel_account_id AS channelAccountId, content_ref AS contentRef,
+/** 评论线索行 SELECT（闸门等兄弟模块复用；列名映射与 parseCommentLeadRow 对齐） */
+export const COMMENT_LEAD_SELECT = `  SELECT id, platform, channel_account_id AS channelAccountId, content_ref AS contentRef,
          source_type AS sourceType, author_name AS authorName, author_key AS authorKey,
+         author_name_raw AS authorNameRaw, author_user_id AS authorUserId,
+         quality, dedup_key AS dedupKey,
          comment_text AS commentText, comment_count AS commentCount,
          intent_score AS intentScore, intent_signals AS intentSignals,
          summary, suggested_reply AS suggestedReply, suggested_dm AS suggestedDm,
@@ -50,7 +53,14 @@ const COMMENT_LEAD_SELECT = `
   FROM comment_leads
 `;
 
-function parseCommentLeadRow(raw: Record<string, unknown>): CommentLeadRecord {
+const COMMENT_QUALITY_VALUES: readonly string[] = ['pending_review', 'verified', 'invalid', 'duplicate'];
+
+function parseQuality(raw: unknown): CommentLeadQuality {
+  return COMMENT_QUALITY_VALUES.includes(String(raw)) ? (raw as CommentLeadQuality) : 'pending_review';
+}
+
+/** 行 → 记录（闸门/列表/单查共用；导出供 comment-lead-gate 复用） */
+export function parseCommentLeadRow(raw: Record<string, unknown>): CommentLeadRecord {
   return {
     id: raw.id as string,
     platform: raw.platform as string,
@@ -74,6 +84,10 @@ function parseCommentLeadRow(raw: Record<string, unknown>): CommentLeadRecord {
     lastSeenAt: raw.lastSeenAt as string,
     createdAt: raw.createdAt as string,
     updatedAt: raw.updatedAt as string,
+    // T-AC-006 质检闸门列：raw 昵称 / 平台 userId / 质量标签（存量行迁移回填后语义一致）
+    authorNameRaw: (raw.authorNameRaw as string) || (raw.authorName as string),
+    authorUserId: (raw.authorUserId ?? null) as string | null,
+    quality: parseQuality(raw.quality),
   };
 }
 
@@ -90,6 +104,7 @@ export function commentLeadList(
     stage?: CommentLeadStage;
     platform?: string;
     sourceType?: 'owned' | 'public';
+    quality?: CommentLeadQuality;
     keyword?: string;
   } = {}
 ): CommentLeadRecord[] {
@@ -107,6 +122,10 @@ export function commentLeadList(
   if (query.sourceType) {
     clauses.push('source_type = @sourceType');
     params.sourceType = query.sourceType;
+  }
+  if (query.quality) {
+    clauses.push('quality = @quality');
+    params.quality = query.quality;
   }
   if (query.keyword) {
     clauses.push('(author_name LIKE @kw OR comment_text LIKE @kw OR summary LIKE @kw)');
@@ -140,12 +159,12 @@ export function commentLeadUpsertBatch(items: CommentLeadUpsertInput[]): {
   const insert = d.prepare(`
     INSERT INTO comment_leads
       (id, platform, channel_account_id, content_ref, source_type,
-       author_name, author_key, comment_text, comment_count,
+       author_name, author_key, dedup_key, comment_text, comment_count,
        intent_score, intent_signals, summary, suggested_reply, suggested_dm, hook,
        stage, execution_log, first_seen_at, last_seen_at, created_at, updated_at)
     VALUES
       (@id, @platform, @channelAccountId, @contentRef, @sourceType,
-       @authorName, @authorKey, @commentText, 1,
+       @authorName, @authorKey, @authorKey, @commentText, 1,
        @intentScore, @intentSignals, @summary, @suggestedReply, @suggestedDm, @hook,
        'New', @executionLog, @now, @now, @now, @now)
   `);
@@ -354,10 +373,11 @@ export function commentLeadImportAtomic(
   return run();
 }
 
-/** 漏斗统计：阶段计数 / 平台分布 / 近 7 日建联（按 advance->Contacted 轨迹）/ 近 7 日新增 */
+/** 漏斗统计：阶段计数 / 平台分布 / 质量标签分布（T-AC-006）/ 近 7 日建联（按 advance->Contacted 轨迹）/ 近 7 日新增 */
 export function commentLeadStats(): {
   stageCounts: Record<CommentLeadStage, number>;
   platformCounts: Record<string, number>;
+  byQuality: Record<CommentLeadQuality, number>;
   weeklyContacted: number;
   last7DaysNew: number[];
 } {
@@ -366,10 +386,13 @@ export function commentLeadStats(): {
     New: 0, Replied: 0, Messaged: 0, Contacted: 0, Imported: 0, Discarded: 0,
   };
   const platformCounts: Record<string, number> = {};
+  const byQuality: Record<CommentLeadQuality, number> = {
+    pending_review: 0, verified: 0, invalid: 0, duplicate: 0,
+  };
 
   const rows = d
-    .prepare('SELECT platform, stage, execution_log, first_seen_at FROM comment_leads')
-    .all() as Array<{ platform: string; stage: string; execution_log: string; first_seen_at: string }>;
+    .prepare('SELECT platform, stage, quality, execution_log, first_seen_at FROM comment_leads')
+    .all() as Array<{ platform: string; stage: string; quality: string; execution_log: string; first_seen_at: string }>;
 
   const now = Date.now();
   const dayMs = 24 * 60 * 60 * 1000;
@@ -380,6 +403,7 @@ export function commentLeadStats(): {
     const stage = r.stage as CommentLeadStage;
     if (stage in stageCounts) stageCounts[stage] += 1;
     platformCounts[r.platform] = (platformCounts[r.platform] ?? 0) + 1;
+    byQuality[parseQuality(r.quality)] += 1;
 
     const firstSeen = new Date(r.first_seen_at).getTime();
     if (!Number.isNaN(firstSeen)) {
@@ -398,7 +422,7 @@ export function commentLeadStats(): {
     }
   }
 
-  return { stageCounts, platformCounts, weeklyContacted, last7DaysNew };
+  return { stageCounts, platformCounts, byQuality, weeklyContacted, last7DaysNew };
 }
 
 /* ------------------------------ 截图证据 / 跟进（获客执行台 v1.0 · doc5） ------------------------------ */
@@ -427,6 +451,8 @@ export function evidenceInsert(input: {
   ocrText?: string;
   source?: EvidenceSource;
   platform?: string;
+  /** 证据幂等键（T-AC-006：内容键+评论键；空值不参与幂等判定——手工证据永远落库） */
+  dedupeKey?: string;
 }): CommentEvidence {
   const d = getDb();
   const record: CommentEvidence = {
@@ -439,10 +465,22 @@ export function evidenceInsert(input: {
     createdAt: new Date().toISOString(),
   };
   d.prepare(`
-    INSERT INTO comment_evidence (id, lead_id, image_path, ocr_text, source, platform, created_at)
-    VALUES (@id, @leadId, @imagePath, @ocrText, @source, @platform, @createdAt)
-  `).run(record);
+    INSERT INTO comment_evidence (id, lead_id, image_path, ocr_text, source, platform, created_at, dedupe_key)
+    VALUES (@id, @leadId, @imagePath, @ocrText, @source, @platform, @createdAt, @dedupeKey)
+  `).run({ ...record, dedupeKey: input.dedupeKey ?? null });
   return record;
+}
+
+/**
+ * 证据幂等判定（T-AC-006）：同线索下同内容键+评论键的证据已存在 → true。
+ * 存量证据 dedupe_key 为 NULL，天然不参与幂等判定。
+ */
+export function evidenceDedupeHit(leadId: string, dedupeKey: string): boolean {
+  const d = getDb();
+  const row = d
+    .prepare('SELECT id FROM comment_evidence WHERE lead_id = ? AND dedupe_key = ? LIMIT 1')
+    .get(leadId, dedupeKey);
+  return Boolean(row);
 }
 
 /** 单条证据读取（服务层删文件前校验用） */

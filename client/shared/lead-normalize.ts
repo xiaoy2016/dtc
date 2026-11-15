@@ -117,3 +117,28 @@ export function extractHost(url: string): string {
     return '';
   }
 }
+
+/* ------------------------ 线索质检闸门标准化（T-AC-006，纯函数） ------------------------ */
+
+/** 零宽字符与软连字符（昵称/评论键共用清理集） */
+const ZERO_WIDTH_RE = /[\u200B-\u200D\u2060\uFEFF\u00AD]/g;
+/** 控制字符（含 \t\r\n，昵称内不应携带） */
+const CONTROL_RE = /[\u0000-\u001F\u007F-\u009F]/g;
+
+/** 昵称标准化（T-AC-006 闸门）：控制/零宽字符清理 → 全半角统一（全角空格→空格）→ 空白折叠 → 去首尾空格 */
+export function normalizeNickname(raw: string): string {
+  const text = typeof raw === 'string' ? raw : '';
+  const cleaned = text.replace(CONTROL_RE, '').replace(ZERO_WIDTH_RE, '');
+  return foldWidth(cleaned).replace(/\s+/g, ' ').trim();
+}
+
+/**
+ * 评论幂等键标准化（T-AC-006 闸门，证据幂等键「评论标识」部分）：
+ * 零宽/控制字符清理 + 全半角统一 + case fold + 去除全部空白（含全角空格）——
+ * 键语义不做展示，空白不参与比对：同一评论重识别（OCR 噪音在容差内）归一同键。
+ */
+export function normalizeCommentKey(raw: string): string {
+  const text = typeof raw === 'string' ? raw : '';
+  const cleaned = text.replace(CONTROL_RE, '').replace(ZERO_WIDTH_RE, '');
+  return foldWidth(cleaned).toLowerCase().replace(/\s+/g, '');
+}

@@ -114,6 +114,14 @@ export const COMMENT_STAGE_META: Record<string, StatusMeta> = {
   Discarded: { label: '已弃用', className: 'bg-slate-50 text-slate-500 border-slate-100' },
 };
 
+/** 线索质检质量标签 → 徽标（T-AC-006 闸门；pending_review 为默认态不显示徽标） */
+export const COMMENT_QUALITY_META: Record<string, StatusMeta> = {
+  pending_review: { label: '待复核', className: 'bg-slate-50 text-slate-500 border-slate-100' },
+  verified: { label: '复核通过', className: 'bg-emerald-50 text-emerald-600 border-emerald-100' },
+  invalid: { label: '无效线索', className: 'bg-slate-50 text-slate-500 border-slate-100' },
+  duplicate: { label: '疑似重复', className: 'bg-amber-50 text-amber-600 border-amber-100' },
+};
+
 /** 公域挖掘平台标签（获客执行台唯一来源；v0.4.2 挖掘范围 = 公域，自有账号延后） */
 export const PUBLIC_PLATFORM_LABELS: Record<string, string> = {
   PublicDouyin: '抖音',

@@ -51,21 +51,28 @@ export interface ToolDef {
 export const READ_TOOLS: ToolDef[] = [
   {
     name: 'get_leads',
-    description: '查询线索列表（最多 20 条），可按关键词过滤姓名/电话/需求',
+    description: '查询线索列表（最多 20 条），可按关键词过滤姓名/电话/需求，可按质量标签过滤',
     kind: 'read',
     confirm: 'none',
-    params: { keyword: { type: 'string', description: '关键词' } },
+    params: {
+      keyword: { type: 'string', description: '关键词' },
+      quality: {
+        type: 'string',
+        description: '质量标签过滤（可选）',
+        enum: ['pending', 'verified', 'excluded', 'duplicate', 'invalid-contact'],
+      },
+    },
   },
   {
     name: 'get_leads_stats',
-    description: '线索概览：总数、各状态分布、最近 7 天新增',
+    description: '线索概览：总数、各状态分布、质量标签分布、最近 7 天新增',
     kind: 'read',
     confirm: 'none',
     params: {},
   },
   {
     name: 'get_comment_leads_stats',
-    description: '评论线索概览：各阶段分布、平台分布、近 7 天新增、最近批次截图管线指标（入队/淘汰/拉取/分析/合格/OCR 失败率）',
+    description: '评论线索概览：各阶段分布、平台分布、质检质量标签分布（T-AC-006 闸门）、近 7 天新增、最近批次截图管线指标与入库闸门统计（新建/追加证据/去重命中/幂等跳过）',
     kind: 'read',
     confirm: 'none',
     params: {},
@@ -321,7 +328,12 @@ export async function executeReadTool(
     case 'get_leads': {
       const all = (await bridge.lead.list()) as unknown as LooseRecord[];
       const kw = (args.keyword as string | undefined)?.trim().toLowerCase();
+      // T-AC-006：质量标签过滤——口径为 leads 侧既有 FR-E8 质量标签（quality.label）
+      const quality = (args.quality as string | undefined)?.trim();
       const list = all
+        .filter((l) =>
+          quality ? String((l.quality as LooseRecord | undefined)?.label ?? '') === quality : true
+        )
         .filter((l) =>
           kw
             ? [l.name, l.phone, l.demand]
@@ -337,6 +349,7 @@ export async function executeReadTool(
           source: l.source,
           status: l.status,
           grade: l.grade,
+          quality: (l.quality as LooseRecord | undefined)?.label ?? null,
           demand: l.demand,
           createdAt: l.createdAt,
         }));
@@ -345,19 +358,24 @@ export async function executeReadTool(
     case 'get_leads_stats': {
       const all = (await bridge.lead.list()) as unknown as LooseRecord[];
       const byStatus: LooseRecord = {};
+      // T-AC-006：质量标签分布（FR-E8 quality.label 口径）
+      const byQuality: LooseRecord = {};
       for (const l of all) {
         const k = String(l.status ?? 'unknown');
         byStatus[k] = (byStatus[k] as number ?? 0) + 1;
+        const qk = String((l.quality as LooseRecord | undefined)?.label ?? 'none');
+        byQuality[qk] = (byQuality[qk] as number ?? 0) + 1;
       }
       const today = todayStr();
       const weekAgo = addDays(today, -7);
       const recent7 = all.filter((l) => String(l.createdAt ?? '') >= weekAgo).length;
-      return { ok: true, data: { total: all.length, byStatus, last7DaysNew: recent7 } };
+      return { ok: true, data: { total: all.length, byStatus, byQuality, last7DaysNew: recent7 } };
     }
     case 'get_comment_leads_stats': {
       // T-AC-002：组合最近批次截图管线指标（经既有 cruiseStatus 通道取 shots，零新增只读通道）
+      // T-AC-006：stats.byQuality（质检闸门四值分布）+ cruise.intake（入库闸门统计组）
       const [stats, cruise] = await Promise.all([bridge.commentLead.stats(), bridge.mining.cruiseStatus()]);
-      return { ok: true, data: { ...stats, shots: cruise.shots } };
+      return { ok: true, data: { ...stats, shots: cruise.shots, intake: cruise.intake } };
     }
     case 'get_followups_due': {
       const due = await bridge.followup.due();
