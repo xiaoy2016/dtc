@@ -37,7 +37,7 @@ footer{border-top:2px solid var(--ink);margin-top:34px;padding-top:12px;font-siz
 <div class="topline"><span>智客 DTC · docs/需求/11-获客采集重设计.html</span><span>PRODUCT REDIRECT · v0.4</span></div>
 <h1>获客采集重设计与版本规划 v0.4</h1>
 <div class="kicker">产品聚焦获客 · 截图驱动 · 账号独立</div>
-<div class="dateline">版本：v1.4 ｜ 日期：2026-11-15 ｜ 决议：工作流 LOG-005（推翻 LOG-004「暂缓保留」升级为「内容运营域删除」）｜ 状态：规划定稿 + 实现设计出稿 §六（T-AC-001 CLOSED）· §七（T-AC-002 CLOSED）· §八（T-AC-003 CLOSED）· §九（T-AC-004 CLOSED）· §十（T-AC-005），代码按开发看板 T-DL/T-AC 任务分步执行</div>
+<div class="dateline">版本：v1.8 ｜ 日期：2026-11-15 ｜ 决议：工作流 LOG-005（推翻 LOG-004「暂缓保留」升级为「内容运营域删除」）｜ 状态：规划定稿 + 实现设计出稿 §六~§十二（T-AC-001~007 已 CLOSED）· §十三（T-AC-010 登录状态管理与配置增强），代码按开发看板 T-DL/T-AC 任务分步执行</div>
 
 <div class="note"><b>用户决议原文要点（2026-11-15）</b>：① 账号是必须的；② 核心功能 = 浏览网页 + 截图 + 获取线索，<b>不暴力，必须跟正常人节奏一样浏览</b>；③ 要记录上次浏览了哪个网页/文章/视频（断点续采）；④ 主要采集方式是<b>截图</b>（评论截图等），要<b>去重、不反复截图</b>；⑤ 有了线索之后核心就是这个，<b>无关的内容运营全部删掉</b>；⑥ <b>账号管理功能独立处理</b>。</div>
 
@@ -406,7 +406,43 @@ footer{border-top:2px solid var(--ink);margin-top:34px;padding-top:12px;font-siz
 <li><b>门槛</b>：npx tsc 双跑（frontend + electron）0 错误；npm test 全绿报新基线</li>
 </ul>
 
-<footer><span>智客 DTC · 11-获客采集重设计.html</span><span>v1.7 · 2026-11-15 · §11.6 BUG-002 迁移 v7 修复说明</span></footer>
+<h2>十三、T-AC-010 登录状态管理与配置增强实现设计（2026-11-15）</h2>
+
+<p style="font-size:13px">四个子项：<b>① 启动登录态实时探测</b>（失效自动置 expired）<b>② 失效主动提醒</b>（Agent 对话提示重新扫码）<b>③ 参与巡航开关</b>（账号级启用/停用 + start_cruise 选号过滤 + 平台汇总条）<b>④ 多账号并行交互补齐</b>（同平台多号感知选号、逐号提醒）。真机验证依赖项（T-FIX-006 扫码关窗徽标判定）假定基建可用，不阻塞本任务。</p>
+
+<h3>13.1 ① 启动登录态探测 —— 轻探测（Cookie 直读，不开窗）</h3>
+<table>
+<tr><th style="width:170px">要素</th><th>口径</th></tr>
+<tr><td class="k">时机</td><td>主进程 whenReady 后延迟 1.5s 执行 <code>verifyAccountSessions()</code>（accounts/index.ts）——避开启动 IO 高峰，不阻塞首屏；探测完成经 <code>accounts:loginExpired</code> 事件推渲染层</td></tr>
+<tr><td class="k">判定链</td><td>三层：<b>分区存在性</b>（partitionAlive，persist:channel-&lt;id&gt; 目录落盘 = 本机建立过登录会话）→ <b>分区 Cookie 直读</b>（<code>session.fromPartition().cookies.get({})</code>，不开隐形窗、不加载网络页——cookie 由 Electron 随分区持久化，内存 session 即可读）→ <b>提示名命中</b>（LOGIN_COOKIE_HINTS 映射与 T-FIX-006 登录窗关闭判定同源同语义：TikTok=sessionid/sid_guard、RedNote=web_session、Kuaishou=kuaishou.server.web_st/passToken、微信系 any-cookie 兜底）</td></tr>
+<tr><td class="k">状态机</td><td>connected+命中 → 保持 connected（刷新 last_checked）；<b>connected+无命中（分区在）→ expired（失效自动置位）</b>；unverified+命中 → connected（会话恢复自愈，如手工重登未走关窗事件）；unverified+无命中 → 保持 unverified；无分区 → 不动（从未登录过，sessionAlive=false 已如实下发）</td></tr>
+<tr><td class="k">深验证边界</td><td>cookie 存在但服务端已吊销的场景<b>不在本探测范围</b>（需加载平台页判定登录墙，启动期批量加载易触发风控、拖慢启动）——由巡航运行时自然暴露；本探测目标是「cookie 已缺失/被清」这类<b>明确失效</b>的快速兜底</td></tr>
+</table>
+
+<h3>13.2 ② 失效主动提醒（Agent 对话注入）</h3>
+<p style="font-size:13px">主进程探测到<b>新增 expired</b> 账号（本轮由 connected 降级）后 <code>accounts:loginExpired</code> 推列表；渲染层 AgentConversation 挂载时订阅：<b>可接受输入态</b>（canAcceptInput，不打断执行中的轮次）注入一条 agent 消息——逐号列出「平台 · 账号名」+ 引导「到『采集账号』页点重新登录」；同步 <code>useAccountsStore.load()</code> 刷新账号页徽标（窗口未聚焦时下次 focus 刷新兜底）。非新增失效（维持 expired）不重复提醒，避免每次启动噪音。</p>
+
+<h3>13.3 ③ 参与巡航开关（迁移 v8 + 选号过滤 + 汇总条）</h3>
+<table>
+<tr><th style="width:170px">要素</th><th>口径</th></tr>
+<tr><td class="k">迁移 v8</td><td><code>collector-accounts-enabled</code>：collector_accounts 加 <code>enabled INTEGER NOT NULL DEFAULT 1</code>（列探测幂等，新库/存量库都安全；存量账号默认启用——行为零突变）。<b>不进 v1 基线</b>（收编约定：结构变更一律追加迁移条目）</td></tr>
+<tr><td class="k">链路</td><td>account-store 增 <code>accountSetEnabled(id, enabled)</code>（不触碰 status/last_checked 健康度）+ IPC <code>accounts:setEnabled</code> + preload bridge.accounts.setEnabled + 契约 <code>CollectorAccount.enabled?: boolean</code> / <code>AccountsApi.setEnabled</code>；save_account 建号走 DB 默认 enabled=1</td></tr>
+<tr><td class="k">UI</td><td>账号行加<b>启用/停用开关</b>（Power 图标按钮，停用行整体降透明度）；页头下加<b>平台维度汇总条</b>：每平台一枚chip「抖音 N 可用 / M 待登录」（可用 = enabled && connected，待登录 = 启用但未连接/失效）——多账号一眼看清哪个平台缺登录态</td></tr>
+<tr><td class="k">start_cruise 选号</td><td>自动选规则升级：<b>enabled && connected</b>，且<b>平台感知</b>——目标平台映射登录平台（PublicDouyin→TikTok / PublicRedNote→RedNote / PublicKuaishou→Kuaishou），优先选匹配平台的账号，无匹配再取任意启用+已连接；回执说明选号理由。指定 accountId 为停用账号 → 预检拒绝不进确认（「该账号已停用巡航，请到采集账号页启用」）；指定账号 expired 不预检拦（运行时暴露，健康度实时变化不适合确认前冻结）</td></tr>
+</table>
+
+<h3>13.4 ④ 多账号并行交互补齐</h3>
+<p style="font-size:13px">同平台多号在账号页本就并列呈现（T-AC-001 行布局），本次补齐三点：平台汇总条（上述）解决「哪个平台还有号可用」的一眼可见性；start_cruise 平台感知选号解决「多号时盲目取第一个」；失效提醒逐账号列出（逐号检查重登，不合并成一句模糊提示）。get_accounts 数据自然携带 enabled 字段，模型可感知停用状态并在选号时避开。</p>
+
+<h3>13.5 测试门槛</h3>
+<ul style="font-size:13px;margin:6px 0 6px 20px">
+<li><b>迁移 v8</b>：存量库账号行 enabled 回填=1；accountSetEnabled 持久化往返（0/1）；健康度字段不被 setEnabled 触碰</li>
+<li><b>ops-agent-tools</b>：start_cruise 指定停用账号 precheck 拒绝断言；自动选号跳过停用账号断言（mock accounts.list）</li>
+<li><b>不许动</b>：采集铁律（节奏/白名单/日上限/冷却）；T-FIX-006 关窗判定链路</li>
+<li><b>门槛</b>：npx tsc 双跑（frontend + electron）0 错误；npm test 全量回归报新基线</li>
+</ul>
+
+<footer><span>智客 DTC · 11-获客采集重设计.html</span><span>v1.8 · 2026-11-15 · §13 T-AC-010 登录状态管理与配置增强</span></footer>
 </div>
 </body>
 </html>
