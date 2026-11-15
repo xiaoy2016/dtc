@@ -206,6 +206,8 @@ const bridge: BridgeApi = {
     list: () => ipcRenderer.invoke('accounts:list'),
     save: (input) => ipcRenderer.invoke('accounts:save', input),
     remove: (id) => ipcRenderer.invoke('accounts:remove', id),
+    // 参与巡航开关（T-AC-010）：启用/停用账号
+    setEnabled: (id, enabled) => ipcRenderer.invoke('accounts:setEnabled', id, enabled),
     // 账号登录会话（浏览器窗口扫码 + Cookie 持久化）
     openLoginWindow: (id) => ipcRenderer.invoke('accounts:openLoginWindow', id),
     closeLoginWindow: (id) => ipcRenderer.invoke('accounts:closeLoginWindow', id),

@@ -7,7 +7,7 @@
  *（bridge.accounts.openLoginWindow → 主进程 BrowserWindow 扫码 + Cookie 持久化）。
  */
 import React, { useEffect, useState } from 'react';
-import { QrCode, RefreshCw, Trash2, ScanFace, Loader2, UserRoundX } from 'lucide-react';
+import { QrCode, RefreshCw, Trash2, ScanFace, Loader2, UserRoundX, Power } from 'lucide-react';
 import { useAccountsStore } from '@/store/accounts';
 import { bridge } from '@/lib/bridge';
 import { toast } from '@/components/ui/Toast';
@@ -46,7 +46,10 @@ function StatusBadge({ status }: { status: AccountStatus }) {
 function AccountRow({ account, onChanged }: { account: CollectorAccount; onChanged: () => void }) {
   const [busy, setBusy] = useState(false);
   const remove = useAccountsStore((s) => s.remove);
+  const setEnabledState = useAccountsStore((s) => s.setEnabled);
   const connected = account.status === 'connected';
+  // 参与巡航开关（T-AC-010）：存量数据 enabled 缺省视为启用
+  const enabled = account.enabled !== false;
 
   const openLogin = async () => {
     setBusy(true);
@@ -56,6 +59,18 @@ function AccountRow({ account, onChanged }: { account: CollectorAccount; onChang
       else toast.error(r.message);
     } catch (e) {
       toast.error(e instanceof Error ? e.message : '打开登录窗口失败');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const toggleEnabled = async () => {
+    setBusy(true);
+    try {
+      await setEnabledState(account.id, !enabled);
+      toast.success(enabled ? `已停用「${account.name}」的巡航参与` : `已启用「${account.name}」参与巡航`);
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : '操作失败');
     } finally {
       setBusy(false);
     }
@@ -76,7 +91,12 @@ function AccountRow({ account, onChanged }: { account: CollectorAccount; onChang
   };
 
   return (
-    <div className="flex items-center gap-4 rounded-xl border border-slate-200 bg-white px-4 py-3">
+    <div
+      className={cn(
+        'flex items-center gap-4 rounded-xl border border-slate-200 bg-white px-4 py-3 transition-opacity',
+        !enabled && 'opacity-55'
+      )}
+    >
       <div className="min-w-0 flex-1">
         <div className="flex items-center gap-2">
           <span className="truncate text-sm font-semibold text-slate-900">{account.name}</span>
@@ -84,6 +104,11 @@ function AccountRow({ account, onChanged }: { account: CollectorAccount; onChang
             {PLATFORM_LABEL[account.platform] ?? account.platform}
           </span>
           <StatusBadge status={account.status} />
+          {!enabled && (
+            <span className="shrink-0 rounded-full border border-slate-200 bg-slate-50 px-2 py-0.5 text-xs text-slate-400">
+              已停用
+            </span>
+          )}
         </div>
         <div className="mt-1 flex flex-wrap items-center gap-x-4 gap-y-0.5 text-xs text-slate-400">
           <span>最近检查：{fmtTime(account.lastChecked)}</span>
@@ -93,6 +118,20 @@ function AccountRow({ account, onChanged }: { account: CollectorAccount; onChang
         </div>
       </div>
       <div className="flex shrink-0 items-center gap-2">
+        <button
+          onClick={toggleEnabled}
+          disabled={busy}
+          className={cn(
+            'inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors disabled:opacity-50',
+            enabled
+              ? 'border-emerald-200 text-emerald-700 hover:bg-emerald-50'
+              : 'border-slate-200 text-slate-400 hover:bg-slate-50 hover:text-slate-600'
+          )}
+          title={enabled ? '停用后该账号不参与巡航自动选号' : '启用后该账号参与巡航自动选号'}
+        >
+          <Power size={14} />
+          {enabled ? '已启用' : '已停用'}
+        </button>
         <button
           onClick={openLogin}
           disabled={busy}
@@ -140,6 +179,17 @@ export default function AccountsView({ onGoAgent }: { onGoAgent?: () => void }) 
 
   const connectedCount = accounts.filter((a) => a.status === 'connected').length;
 
+  // 平台维度汇总条（T-AC-010）：可用 = enabled && connected；待登录 = 启用但未连接/失效
+  const platformStats = Object.entries(
+    accounts.reduce<Record<string, { available: number; waiting: number }>>((acc, a) => {
+      const key = PLATFORM_LABEL[a.platform] ?? a.platform;
+      acc[key] ??= { available: 0, waiting: 0 };
+      if (a.enabled !== false && a.status === 'connected') acc[key].available += 1;
+      else if (a.enabled !== false) acc[key].waiting += 1;
+      return acc;
+    }, {})
+  );
+
   return (
     <div className="mx-auto max-w-4xl space-y-4">
       <div className="flex items-end justify-between">
@@ -157,6 +207,26 @@ export default function AccountsView({ onGoAgent }: { onGoAgent?: () => void }) 
           共 {accounts.length} 个 · 已连接 {connectedCount} 个
         </div>
       </div>
+
+      {platformStats.length > 0 && (
+        <div className="flex flex-wrap items-center gap-2">
+          {platformStats.map(([label, s]) => (
+            <span
+              key={label}
+              className={cn(
+                'inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium',
+                s.available > 0
+                  ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                  : 'border-amber-200 bg-amber-50 text-amber-700'
+              )}
+              title={`可用 = 已启用且已连接；待登录 = 已启用但未连接或已失效`}
+            >
+              {label} {s.available} 可用
+              {s.waiting > 0 ? ` / ${s.waiting} 待登录` : ''}
+            </span>
+          ))}
+        </div>
+      )}
 
       {error && (
         <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-600">

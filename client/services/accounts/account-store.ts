@@ -22,12 +22,14 @@ export interface CollectorAccountRecord {
   name: string;
   status: string;
   lastChecked: string | null;
+  /** 参与巡航开关（T-AC-010 迁移 v8）：1 启用 / 0 停用 */
+  enabled: number;
   createdAt: string;
   updatedAt: string;
 }
 
 const COLS = `id, platform, name, status, last_checked AS lastChecked,
-             created_at AS createdAt, updated_at AS updatedAt`;
+             enabled, created_at AS createdAt, updated_at AS updatedAt`;
 
 function newId(): string {
   return `acc_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
@@ -88,6 +90,14 @@ export function accountUpdateStatus(
   ).run(status, lastChecked ?? new Date().toISOString(), new Date().toISOString(), id);
 }
 
+/** 参与巡航开关（T-AC-010）：仅动 enabled 列，不触碰健康度（status/last_checked） */
+export function accountSetEnabled(id: string, enabled: boolean): void {
+  const d = getDb();
+  d.prepare(
+    `UPDATE collector_accounts SET enabled = ?, updated_at = ? WHERE id = ?`
+  ).run(enabled ? 1 : 0, new Date().toISOString(), id);
+}
+
 /* ------------------------------ 行 → API ------------------------------ */
 
 function toApi(row: CollectorAccountRecord): CollectorAccount {
@@ -97,6 +107,7 @@ function toApi(row: CollectorAccountRecord): CollectorAccount {
     name: row.name,
     status: row.status as AccountStatus,
     lastChecked: row.lastChecked,
+    enabled: row.enabled !== 0,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
   };

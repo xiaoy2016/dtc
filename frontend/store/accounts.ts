@@ -19,6 +19,8 @@ interface AccountsState {
   load: () => Promise<void>;
   save: (input: CollectorAccountInput) => Promise<void>;
   remove: (id: string) => Promise<void>;
+  /** 参与巡航开关（T-AC-010）：启用/停用后全量回读刷新 */
+  setEnabled: (id: string, enabled: boolean) => Promise<void>;
 }
 
 export const useAccountsStore = create<AccountsState>((set, get) => ({
@@ -47,6 +49,11 @@ export const useAccountsStore = create<AccountsState>((set, get) => ({
 
   remove: async (id) => {
     await bridge.accounts.remove(id);
+    await get().load();
+  },
+
+  setEnabled: async (id, enabled) => {
+    await bridge.accounts.setEnabled(id, enabled);
     await get().load();
   },
 }));

@@ -1718,6 +1718,8 @@ export interface CollectorAccount {
   lastChecked?: string | null;
   /** partition 会话存在性（本机已建立过登录会话） */
   sessionAlive?: boolean;
+  /** 参与巡航开关（T-AC-010）：停用账号不参与 start_cruise 自动选号；缺省 true */
+  enabled?: boolean;
   createdAt?: string;
   updatedAt?: string;
 }
@@ -1740,6 +1742,8 @@ export interface AccountsApi {
   /** 新增 / 更新采集账号 */
   save(input: CollectorAccountInput): Promise<{ id: string }>;
   remove(id: string): Promise<void>;
+  /** 参与巡航开关（T-AC-010）：启用/停用账号（不影响登录态健康度） */
+  setEnabled(id: string, enabled: boolean): Promise<void>;
   /** 账号登录会话 —— 浏览器窗口扫码 + Cookie 持久化（采集执行窗复用） */
   openLoginWindow(id: string): Promise<{ ok: boolean; message: string }>;
   closeLoginWindow(id: string): Promise<{ ok: boolean; message: string }>;

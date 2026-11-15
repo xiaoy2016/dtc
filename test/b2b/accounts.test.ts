@@ -15,6 +15,7 @@ import {
   accountSave,
   accountRemove,
   accountUpdateStatus,
+  accountSetEnabled,
 } from '../../client/services/accounts/account-store';
 import { getDb } from '../../client/services/sqlite';
 import { runMigrations, latestVersion } from '../../client/services/db/migrations';
@@ -74,6 +75,65 @@ describe('采集账号 CRUD（ADR-0021 account-store）', () => {
     expect(accountGet(id)).toBeNull();
     // 单例库跨用例共享：断言被删 id 不再出现在列表（而非全表清空）
     expect(accountList().some((a) => a.id === id)).toBe(false);
+  });
+
+  it('setEnabled 往返（T-AC-010）：默认启用；停用/重启用持久化，健康度字段不被触碰', () => {
+    const { id } = accountSave({ platform: 'RedNote', name: '巡航号' });
+    // 新建账号默认启用（迁移 v8 DEFAULT 1，toApi 归一 boolean）
+    expect(accountGet(id)!.enabled).toBe(1);
+    expect(accountList()[0].enabled).toBe(true);
+
+    accountUpdateStatus(id, 'connected');
+    const healthBefore = {
+      status: accountGet(id)!.status,
+      lastChecked: accountGet(id)!.lastChecked,
+    };
+
+    accountSetEnabled(id, false);
+    expect(accountGet(id)!.enabled).toBe(0);
+    expect(accountList()[0].enabled).toBe(false);
+    // 健康度（status/last_checked）不被 setEnabled 触碰
+    expect(accountGet(id)!.status).toBe(healthBefore.status);
+    expect(accountGet(id)!.lastChecked).toBe(healthBefore.lastChecked);
+
+    accountSetEnabled(id, true);
+    expect(accountGet(id)!.enabled).toBe(1);
+  });
+});
+
+describe('迁移 v8 collector-accounts-enabled（T-AC-010）', () => {
+  it('存量库（v7 态 collector_accounts 无 enabled 列）：补列并回填默认 1，新库基线直建后同样生效', () => {
+    const raw = openRaw('acct-v8-legacy');
+    // v5~v7 时点 collector_accounts 真实形态（无 enabled 列）
+    raw.exec(`
+      CREATE TABLE collector_accounts (
+        id           TEXT PRIMARY KEY,
+        platform     TEXT NOT NULL,
+        name         TEXT NOT NULL,
+        status       TEXT NOT NULL DEFAULT 'unverified' CHECK (status IN ('connected','unverified','expired')),
+        last_checked TEXT,
+        created_at   TEXT NOT NULL,
+        updated_at   TEXT NOT NULL
+      );
+    `);
+    raw.prepare(
+      "INSERT INTO collector_accounts VALUES ('acc_v8a', 'RedNote', '存量号', 'connected', '2026-01-01T00:00:00Z', '2025-12-01T00:00:00Z', '2026-01-01T00:00:00Z')"
+    ).run();
+    raw.pragma('user_version = 7');
+    raw.close();
+
+    const conn = new Database(
+      path.join(backupDir(), '..', 'acct-v8-legacy.db')
+    ) as unknown as Database.Database;
+    const r = runMigrations(conn);
+    expect(r.applied.some((m) => m.version === 8)).toBe(true);
+    // 补列 + 存量行回填默认启用（行为零突变）
+    const rows = conn
+      .prepare('SELECT id, enabled FROM collector_accounts')
+      .all() as Array<{ id: string; enabled: number }>;
+    expect(rows).toEqual([{ id: 'acc_v8a', enabled: 1 }]);
+    expect(conn.pragma('user_version', { simple: true })).toBe(latestVersion());
+    conn.close();
   });
 });
 

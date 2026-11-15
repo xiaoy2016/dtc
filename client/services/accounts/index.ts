@@ -7,13 +7,15 @@
  *   基建——T-DL-002 删除的是 channel-config UI，主进程登录窗基建原位保留）
  * - 会话健康度：partition 会话存在性（persist:channel-<id> 分区在本进程
  *   已建立过，即用户至少完成过一次扫码登录）+ last_checked（见 account-store）
+ * - 启动登录态探测（T-AC-010）：分区 Cookie 直读 + 提示名命中判定，
+ *   失效自动置 expired；新增失效经 accounts:loginExpired 事件推渲染层提醒
  *
  * 消费方：mining/cruise、mining/index 经 accountGet 取采集会话账号；
  * 渲染层经 accounts:* IPC 通道（preload bridge.accounts）。
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import { app } from 'electron';
+import { app, session } from 'electron';
 import type { CollectorAccount, CollectorAccountInput } from '../../shared/contract';
 import {
   accountList,
@@ -21,6 +23,7 @@ import {
   accountRemove,
   accountSave,
   accountUpdateStatus,
+  accountSetEnabled,
 } from './account-store';
 import { getOrCreateContainer, destroyContainer, getLoginUrl } from '../publish/browser';
 import { listContainers } from '../publish/browser/container';
@@ -79,6 +82,59 @@ export function saveAccount(input: CollectorAccountInput) {
 export function removeAccount(id: string) {
   destroyContainer(id);
   return accountRemove(id);
+}
+
+/** 参与巡航开关（T-AC-010）：仅动 enabled，不触碰登录态健康度 */
+export function setAccountEnabled(id: string, enabled: boolean): void {
+  accountSetEnabled(id, enabled);
+}
+
+/* ---------- 启动登录态探测（T-AC-010 · 轻探测，不开窗） ---------- */
+
+export interface LoginProbeDelta {
+  /** 本轮新增失效（connected → expired），供渲染层主动提醒 */
+  expired: Array<{ id: string; name: string; platform: string }>;
+  /** 会话恢复自愈（unverified/expired → connected） */
+  recovered: Array<{ id: string; name: string; platform: string }>;
+}
+
+/**
+ * 启动登录态探测：对「本机会话已建立」的账号做分区 Cookie 直读 + 提示名命中判定。
+ * 不开隐形窗、不加载网络页（cookie 随分区持久化，内存 session 即可读）——
+ * 提示名映射与 T-FIX-006 登录窗关闭判定同源同语义。
+ * 状态机：connected+无命中 → expired（失效自动置位）；unverified/expired+命中 → connected（自愈）；
+ * 命中且状态不变 → 仅刷新 last_checked；无分区 → 不动（从未登录过）。
+ * 服务端吊销类失效不在此探测范围（需加载平台页，易触发风控），由巡航运行时暴露。
+ */
+export async function verifyAccountSessions(): Promise<LoginProbeDelta> {
+  const delta: LoginProbeDelta = { expired: [], recovered: [] };
+  const now = new Date().toISOString();
+  for (const account of accountList()) {
+    if (!partitionAlive(account.id)) continue;
+    let hit: boolean;
+    try {
+      const cookies = await session
+        .fromPartition(`persist:channel-${account.id}`)
+        .cookies.get({});
+      const hints = LOGIN_COOKIE_HINTS[account.platform] ?? [];
+      hit =
+        hints.length === 0
+          ? cookies.length > 0
+          : cookies.some((c) => hints.some((h) => c.name.includes(h)));
+    } catch {
+      continue; // 会话读取失败：本轮跳过，不误判
+    }
+    if (account.status === 'connected' && !hit) {
+      accountUpdateStatus(account.id, 'expired', now);
+      delta.expired.push({ id: account.id, name: account.name, platform: account.platform });
+    } else if (account.status !== 'connected' && hit) {
+      accountUpdateStatus(account.id, 'connected', now);
+      delta.recovered.push({ id: account.id, name: account.name, platform: account.platform });
+    } else if (hit) {
+      accountUpdateStatus(account.id, account.status as CollectorAccount['status'], now);
+    }
+  }
+  return delta;
 }
 
 /* ---------- 账号登录窗口管理 ---------- */

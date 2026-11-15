@@ -240,6 +240,19 @@ app.whenReady().then(() => {
   registerIpc();
   createWindow();
 
+  // 启动登录态探测（T-AC-010）：延迟 1.5s 避开启动 IO 高峰——失效自动置 expired，
+  // 新增失效推渲染层（Agent 对话注入重登提醒 + 账号页徽标刷新）；失败不阻塞启动
+  setTimeout(() => {
+    accountsService
+      .verifyAccountSessions()
+      .then((delta) => {
+        if (delta.expired.length > 0) {
+          try { mainWindow?.webContents.send('accounts:loginExpired', delta.expired); } catch {}
+        }
+      })
+      .catch(() => undefined);
+  }, 1500);
+
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
   });
@@ -594,6 +607,10 @@ function registerIpc() {
   ipcMain.handle('accounts:list', guard(() => accountsService.listAccounts()));
   ipcMain.handle('accounts:save', guard((_e: any, input: any) => accountsService.saveAccount(input)));
   ipcMain.handle('accounts:remove', guard((_e: any, id: string) => accountsService.removeAccount(id)));
+  // 参与巡航开关（T-AC-010）
+  ipcMain.handle('accounts:setEnabled', guard((_e: any, id: string, enabled: boolean) =>
+    accountsService.setAccountEnabled(id, enabled)
+  ));
   ipcMain.handle('accounts:openLoginWindow', safe((_e: any, id: string) => accountsService.openLoginWindow(id)));
   ipcMain.handle('accounts:closeLoginWindow', safe((_e: any, id: string) => accountsService.closeLoginWindow(id)));
   ipcMain.handle('accounts:listOpenLoginWindows', guard(() => accountsService.listOpenLoginWindows()));

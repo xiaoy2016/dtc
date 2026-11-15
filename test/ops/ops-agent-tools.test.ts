@@ -607,6 +607,18 @@ describe('start_cruise（T-AC-007：占用拒绝 / 既有发起链路 / runId �
     expect(good.ok).toBe(true);
   });
 
+  it('precheck（T-AC-010）：指定停用账号不进确认，提示启用后再发起', async () => {
+    vi.spyOn(bridge.accounts, 'list').mockResolvedValue([
+      { id: 'acc-1', platform: 'RedNote', name: '小红书主号', status: 'connected', enabled: false },
+    ] as never);
+    const bad = await precheckWriteTool('start_cruise', {
+      targets: [{ platform: 'PublicRedNote', keywords: ['美容'] }],
+      accountId: 'acc-1',
+    });
+    expect(bad.ok).toBe(false);
+    expect(bad.message).toContain('已停用巡航');
+  });
+
   it('巡航已在跑：ok:false「巡航进行中，勿重复发起」且不发起批次', async () => {
     vi.spyOn(bridge.mining, 'cruiseStatus').mockResolvedValue(cruiseStatus({ runId: 'run_old', running: true }));
     const r = await executeWriteTool(
@@ -668,7 +680,7 @@ describe('start_cruise（T-AC-007：占用拒绝 / 既有发起链路 / runId �
     expect(r.summary).toContain('小红书（美容、护肤）');
     expect(r.summary).toContain('知乎（探店）');
     expect(r.summary).toContain('每组下钻上限 8');
-    expect(r.summary).toContain('自动选择已连接账号「小红书主号」');
+    expect(r.summary).toContain('自动选择启用且已连接的账号「小红书主号」（平台匹配）');
     expect(r.summary).toContain('本会话上限 25 分钟');
     expect(r.summary).toContain('同账号冷却 10 分钟');
     expect(r.summary).toContain('今日已浏览详情 3/120');
@@ -696,6 +708,52 @@ describe('start_cruise（T-AC-007：占用拒绝 / 既有发起链路 / runId �
     expect(r.summary).toContain('公域巡逻');
   });
 
+  it('选号过滤（T-AC-010）：停用的 connected 账号被跳过，平台匹配账号优先', async () => {
+    vi.spyOn(bridge.accounts, 'list').mockResolvedValue([
+      // 停用的抖音号（connected 但 enabled=false，不应入选）
+      { id: 'acc-off', platform: 'TikTok', name: '抖音停用号', status: 'connected', enabled: false },
+      // 启用且已连接的小红书号：平台匹配（PublicRedNote→RedNote）
+      { id: 'acc-rn', platform: 'RedNote', name: '小红书备用号', status: 'connected', enabled: true },
+    ] as never);
+    let calls = 0;
+    vi.spyOn(bridge.mining, 'cruiseStatus').mockImplementation(async () => {
+      calls += 1;
+      if (calls === 1) return cruiseStatus();
+      return cruiseStatus({ runId: 'run_x3', running: true, phase: 'running' });
+    });
+    const r = await executeWriteTool(
+      'start_cruise',
+      { targets: [{ platform: 'PublicRedNote', keywords: ['美容'] }] },
+      'op-c5'
+    );
+    expect(r.ok).toBe(true);
+    const targets = mockRunPipeline.mock.calls[0][0] as Array<{ accountId?: string }>;
+    expect(targets.every((t) => t.accountId === 'acc-rn')).toBe(true);
+    expect(r.summary).toContain('平台匹配');
+    expect(r.summary).not.toContain('抖音停用号');
+  });
+
+  it('选号过滤（T-AC-010）：仅剩停用的 connected 账号 → 公域巡逻并注明停用情况', async () => {
+    vi.spyOn(bridge.accounts, 'list').mockResolvedValue([
+      { id: 'acc-off', platform: 'TikTok', name: '抖音停用号', status: 'connected', enabled: false },
+    ] as never);
+    let calls = 0;
+    vi.spyOn(bridge.mining, 'cruiseStatus').mockImplementation(async () => {
+      calls += 1;
+      if (calls === 1) return cruiseStatus();
+      return cruiseStatus({ runId: 'run_x4', running: true, phase: 'running' });
+    });
+    const r = await executeWriteTool(
+      'start_cruise',
+      { targets: [{ platform: 'PublicDouyin', keywords: ['装修'] }] },
+      'op-c6'
+    );
+    expect(r.ok).toBe(true);
+    expect(mockRunPipeline.mock.calls[0][0]).toEqual([{ platform: 'PublicDouyin', keyword: '装修' }]);
+    expect(r.summary).toContain('无启用且已连接的账号');
+    expect(r.summary).toContain('已停用巡航');
+  });
+
   it('发起未启动（冷却/白名单/日上限被主进程闸门拒绝）：ok:false 如实回执', async () => {
     vi.spyOn(bridge.accounts, 'list').mockResolvedValue([] as never);
     vi.spyOn(bridge.mining, 'cruiseStatus').mockResolvedValue(cruiseStatus());
@@ -718,7 +776,7 @@ describe('start_cruise（T-AC-007：占用拒绝 / 既有发起链路 / runId �
     expect(p.impact).toBe('巡航批次');
     expect(p.preview).toContain('小红书（美容）');
     expect(p.preview).toContain('每组下钻上限 6');
-    expect(p.preview).toContain('自动选择已连接账号');
+    expect(p.preview).toContain('自动选择启用且已连接的账号');
     expect(p.preview).toContain('系统护栏');
     expect(p.danger).toBe(false);
   });

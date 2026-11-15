@@ -13,6 +13,8 @@ import {
   Users,
 } from 'lucide-react';
 import { useSettingsStore } from '@/store/settings';
+import { useAccountsStore } from '@/store/accounts';
+import { bridge } from '@/lib/bridge';
 import {
   useOpsAgentStore,
   canAcceptInput,
@@ -201,6 +203,15 @@ function MessageBlock({
 
 /* ------------------------------ 主组件 ------------------------------ */
 
+/** 平台中文名（失效提醒可读性，T-AC-010） */
+const LOGIN_EXPIRED_PLATFORM_LABEL: Record<string, string> = {
+  TikTok: '抖音',
+  WeChatChannels: '微信视频号',
+  OfficialAccount: '微信公众号',
+  RedNote: '小红书',
+  Kuaishou: '快手',
+};
+
 export default function AgentConversation({ onNavigateSettings }: Props) {
   const aiConfigured = useSettingsStore((s) => Boolean(s.settings.apiKeyConfigured));
 
@@ -221,6 +232,30 @@ export default function AgentConversation({ onNavigateSettings }: Props) {
   useEffect(() => {
     void hydrate();
   }, [hydrate]);
+
+  // 失效主动提醒（T-AC-010）：主进程启动探测到新增 expired → Agent 对话逐号注入重登引导。
+  // 执行中的轮次不打断（账号页徽标已随 load 刷新，下轮对话模型可经 get_accounts 感知）。
+  useEffect(() => {
+    const off = bridge.on('accounts:loginExpired', (raw: unknown) => {
+      const expired = (Array.isArray(raw) ? raw : []) as Array<{
+        id: string;
+        name: string;
+        platform: string;
+      }>;
+      if (expired.length === 0) return;
+      void useAccountsStore.getState().load();
+      const s = useOpsAgentStore.getState();
+      if (!canAcceptInput(s.phase)) return;
+      const names = expired
+        .map((a) => `「${a.name}」（${LOGIN_EXPIRED_PLATFORM_LABEL[a.platform] ?? a.platform}）`)
+        .join('、');
+      s.appendMessage({
+        role: 'agent',
+        text: `检测到采集账号登录态失效：${names}。请到「采集账号」页对应账号点「重新登录」完成平台授权，巡航采集才能继续使用${expired.length > 1 ? '这些账号' : '该账号'}。`,
+      });
+    });
+    return off;
+  }, []);
 
   // 新消息自动滚底
   useEffect(() => {

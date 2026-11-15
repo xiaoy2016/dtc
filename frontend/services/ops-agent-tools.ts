@@ -592,8 +592,13 @@ export async function precheckWriteTool(
       const accountId = args.accountId as string | undefined;
       if (accountId) {
         const accounts = await bridge.accounts.list();
-        if (!accounts.some((a) => a.id === accountId)) {
+        const acc = accounts.find((a) => a.id === accountId);
+        if (!acc) {
           return { ok: false, message: `采集账号 ${accountId} 不存在，请先经 get_accounts 查询获得账号 id` };
+        }
+        // 参与巡航开关（T-AC-010）：停用账号不参与巡航
+        if (acc.enabled === false) {
+          return { ok: false, message: `采集账号「${acc.name}」已停用巡航，请到「采集账号」页启用后再发起` };
         }
       }
       return { ok: true };
@@ -741,7 +746,10 @@ export async function executeWriteTool(
       if (statusBefore.running) {
         return { ok: false, message: '巡航进行中，勿重复发起——可在巡航执行台查看当前批次进度', errorCode: 'CRUISE_BUSY' };
       }
-      // 账号解析：缺省自动选 connected；无可用账号照常发起（公域巡逻模式，回执明示）
+      // targets 组展开：一关键词一条搜索页目标；maxDetails → drillPerTarget（≤日上限由 schema 钳制）
+      const groups = args.targets as Array<{ platform: string; keywords: string[] }>;
+      // 账号解析（T-AC-010 选号规则）：指定账号须启用；缺省自动选「启用且已连接」，
+      // 且平台感知——目标平台映射登录平台（PublicDouyin→TikTok 等）优先，无匹配再取任意启用+已连接
       let accountId = (typeof args.accountId === 'string' ? args.accountId : '').trim();
       let accountNote: string;
       const accounts = await bridge.accounts.list();
@@ -750,18 +758,36 @@ export async function executeWriteTool(
         if (!acc) {
           return { ok: false, message: `采集账号 ${accountId} 不存在`, errorCode: 'ACCOUNT_NOT_FOUND' };
         }
+        if (acc.enabled === false) {
+          return {
+            ok: false,
+            message: `采集账号「${acc.name}」已停用巡航，请到「采集账号」页启用后再发起`,
+            errorCode: 'ACCOUNT_DISABLED',
+          };
+        }
         accountNote = `使用指定账号「${acc.name}」`;
       } else {
-        const connected = accounts.find((a) => a.status === 'connected');
-        if (connected) {
-          accountId = connected.id;
-          accountNote = `自动选择已连接账号「${connected.name}」`;
+        const usable = accounts.filter((a) => a.enabled !== false && a.status === 'connected');
+        const LOGIN_PLATFORM_BY_CRUISE: Record<string, string> = {
+          PublicDouyin: 'TikTok',
+          PublicRedNote: 'RedNote',
+          PublicKuaishou: 'Kuaishou',
+        };
+        const wantedPlatforms = [
+          ...new Set(groups.map((g) => LOGIN_PLATFORM_BY_CRUISE[g.platform]).filter(Boolean)),
+        ];
+        const matched = usable.find((a) => wantedPlatforms.includes(a.platform));
+        const chosen = matched ?? usable[0];
+        if (chosen) {
+          accountId = chosen.id;
+          accountNote = `自动选择启用且已连接的账号「${chosen.name}」${matched ? '（平台匹配）' : ''}`;
         } else {
-          accountNote = '无已连接账号，以公域巡逻模式执行（无登录态）';
+          const disabledNote = accounts.some((a) => a.status === 'connected' && a.enabled === false)
+            ? '（部分已连接账号已停用巡航）'
+            : '';
+          accountNote = `无启用且已连接的账号${disabledNote}，以公域巡逻模式执行（无登录态）`;
         }
       }
-      // targets 组展开：一关键词一条搜索页目标；maxDetails → drillPerTarget（≤日上限由 schema 钳制）
-      const groups = args.targets as Array<{ platform: string; keywords: string[] }>;
       const targets: MiningRunTarget[] = [];
       for (const g of groups) {
         for (const kw of g.keywords) {
@@ -921,7 +947,7 @@ export async function buildConfirmationPreview(
       const maxDetails = typeof args.maxDetails === 'number' ? args.maxDetails : undefined;
       return {
         impact: '巡航批次',
-        preview: `发起公域巡航：${targetsText}${maxDetails ? `｜每组下钻上限 ${maxDetails}` : ''}｜${accountId ? `指定账号 ${accountId}` : '自动选择已连接账号（无则以公域巡逻执行）'}｜浏览节奏与限频由系统护栏控制`,
+        preview: `发起公域巡航：${targetsText}${maxDetails ? `｜每组下钻上限 ${maxDetails}` : ''}｜${accountId ? `指定账号 ${accountId}` : '自动选择启用且已连接的账号（平台匹配优先，无则以公域巡逻执行）'}｜浏览节奏与限频由系统护栏控制`,
         danger: false,
       };
     }

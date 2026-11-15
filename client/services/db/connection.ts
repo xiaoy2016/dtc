@@ -256,6 +256,27 @@ registerMigration({
   },
 });
 
+// v8（T-AC-010）：采集账号「参与巡航」开关列。
+// collector_accounts 加 enabled INTEGER NOT NULL DEFAULT 1——账号级启用/停用
+//（停用账号不参与 start_cruise 自动选号，UI 平台汇总条按 enabled&&connected 计可用数）；
+// 存量账号默认启用（行为零突变），enabled 由 setEnabled 独立管理，不触碰健康度字段。
+// 列探测幂等：新库/已升级库到此为 no-op；不进 v1 基线（收编约定：结构变更一律追加迁移条目）。
+registerMigration({
+  version: 8,
+  name: 'collector-accounts-enabled',
+  up: (d) => {
+    const hasTable = (name: string) =>
+      d.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(name) !== undefined;
+    if (!hasTable('collector_accounts')) return;
+    const cols = (
+      d.prepare('PRAGMA table_info(collector_accounts)').all() as Array<{ name: string }>
+    ).map((c) => c.name);
+    if (!cols.includes('enabled')) {
+      d.exec('ALTER TABLE collector_accounts ADD COLUMN enabled INTEGER NOT NULL DEFAULT 1');
+    }
+  },
+});
+
 // ---------- 单例数据库 ----------
 
 let db: any = null;

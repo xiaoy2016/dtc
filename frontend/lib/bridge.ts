@@ -440,6 +440,7 @@ const fallback: BridgeApi = {
     list: async () => [],
     save: async (input) => ({ id: input.id ?? 'web' }),
     remove: async () => {},
+    setEnabled: async () => {},
     openLoginWindow: async () => ({ ok: false, message: '浏览器模式不支持内嵌浏览器登录，请使用桌面端' }),
     closeLoginWindow: async () => ({ ok: false, message: '浏览器模式不支持' }),
     listOpenLoginWindows: async () => [],
