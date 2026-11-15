@@ -359,7 +359,51 @@ footer{border-top:2px solid var(--ink);margin-top:34px;padding-top:12px;font-siz
 <li><b>门槛</b>：npx tsc 双跑（frontend + electron）0 错误；npm test 全绿报新基线；既有入库语义不破（FR-E8 复核链路 / FR-E9 网关 / 转线索原子链零改动）</li>
 </ul>
 
-<footer><span>智客 DTC · 11-获客采集重设计.html</span><span>v1.5 · 2026-11-15 · T-AC-006 线索质检闸门设计</span></footer>
+<h2>十二、T-AC-007 获客 Agent 工具组实现设计（WRITE_TOOLS 2→5 · 2026-11-15）</h2>
+
+<p style="font-size:13px;color:var(--soft)"><b>域定义</b>：获客写工具组 = Agent 对线索域与巡航域的<b>写入口</b>（L-1B Agent-first：线索域无写工具是已知最大缺口）。按 L-1A 四件套约定逐工具补齐（ToolDef / executeWriteTool case / buildConfirmationPreview case / checkEntityFreshness case），意图规划器（原 T-A7-001）不进本任务另立任务；执行预览与部分成功语义（原 T-A7-002/003）作为 mark_lead 内置要求落地。所有工具 confirm:<b>single</b>（线索标记/跟进可逆、巡航发起有日上限+节奏+白名单护栏兜底，无 double 场景）。</p>
+
+<h3>12.1 工具签名（三写工具）</h3>
+<table>
+<tr><th style="width:130px">工具</th><th>参数契约（validateToolCall 全声明）</th><th>边界（description 句尾写明）</th></tr>
+<tr><td class="k">mark_lead</td><td>leadId（string 可选，单条兼容）/ leadIds（string 数组 1~20 可选，批量主形态）/ quality（enum verified·invalid·pending_review <b>必填</b>）/ reason（string ≤200 可选）——quality 不含 duplicate（闸门系统标签，人工不设）</td><td>标记评论线索质检标签并留痕；不做合并/撤销 duplicate（后续任务），不改 leads 表 FR-E8 复核体系</td></tr>
+<tr><td class="k">add_followup</td><td>leadId（string <b>必填</b>）/ note（string 1~500 <b>必填</b>）/ dueDate（YYYY-MM-DD 可选，schema 日期格式校验既有机制）</td><td>登记人工跟进任务；不代发消息、不推进线索阶段（推进走 commentLead:advance 页面链路）</td></tr>
+<tr><td class="k">start_cruise</td><td>targets（object 数组 1~3 <b>必填</b>，item：platform enum PublicDouyin·PublicRedNote·PublicKuaishou·PublicZhihu·PublicTieba 必填 + keywords string 数组 1~5 必填）/ accountId（string 可选）/ maxDetails（number 1~120 可选）</td><td>发起公域巡航采集批次；<b>意图封闭</b>——不暴露任何浏览行为参数（节奏/滚动/冷却/白名单/日上限全部服务端常量，Agent 无权调），不能中止进行中批次</td></tr>
+</table>
+
+<h3>12.2 mark_lead：预检不进确认 + 实体绑定 freshness + 部分成功</h3>
+<table>
+<tr><th style="width:230px">环节</th><th>口径</th></tr>
+<tr><td class="k">预检挂点 precheckWriteTool（新）</td><td>工具层新增导出 <code>precheckWriteTool(toolName, args)</code>（异步）：编排层在<b>写意图进确认卡之前</b>调用——mark_lead/add_followup 逐条 commentLead.get 校验线索存在，缺失/非法账号等返回 ok:false + 可读原因，回执注入对话引导模型纠错（同 validateToolCall 拒绝环），<b>不进确认、零写入</b>；编排层不 if 工具名，裁决仍在工具层。start_cruise 预检 accountId 存在性（指定时），巡航占用检查放执行期（回执 ok:false）</td></tr>
+<tr><td class="k">数组化兼容</td><td>执行取 ids = leadIds ?? [leadId]（leadIds 优先；两者皆缺 = schema 缺必填拒绝——leadId/leadIds 在 ToolDef 均非 required，执行期兜底 ok:false，schema 层无法表达「二选一」故由预检补位）</td></tr>
+<tr><td class="k">预览（buildConfirmationPreview 异步化）</td><td>签名改 async：mark_lead/add_followup 拉取线索行列出<b>将操作线索摘要（id / 昵称 authorName / 当前 quality）</b>多条明细，entityId=首条 id（单条时）/ version=<code>rows.map(id:updatedAt).join('|')</code> 版本摘要；确认卡与 freshness 用同一摘要口径</td></tr>
+<tr><td class="k">freshness（checkEntityFreshness 异步化）</td><td>签名改 async：mark_lead/add_followup 绑定 comment_leads 行——重取行重算 updatedAt 摘要与 versionAtConfirm 比对，行缺失或摘要不一致 → 确认失效（CONFIRM_STALE 既有流程）；账号/巡航工具维持默认 fresh</td></tr>
+<tr><td class="k">执行（部分成功）</td><td>逐条处理失败不中断：<b>成功</b>=commentLeadSetQuality 落库（quality 四值中三值人工可设）；<b>跳过</b>=线索不存在 / 已是同标签（幂等，不重复写轨迹）；<b>失败</b>=写入异常（单条 try/catch）。回执分「成功 N / 跳过 M / 失败 K」明细（ errorCode=PARTIAL_FAILED 仅在有失败时携带），reason 以 execution_log 轨迹留痕（ExecutionAction 增 <b>'mark'</b>，detail=「人工标记 {quality}：{reason}」）</td></tr>
+<tr><td class="k">主进程新通道</td><td>db 增 <code>commentLeadSetQuality(id, quality, logEntry?)</code>（UPDATE quality + execution_log 追加 + updated_at，仿 commentLeadAdvance；未知 quality 值抛错，parseQuality 守卫）；IPC <code>commentLead:setQuality</code> + preload + 契约 <code>CommentLeadApi.setQuality</code>（quality 参数类型 Exclude&lt;CommentLeadQuality,'duplicate'&gt;）；渲染层 fallback 桌面端 only 抛错</td></tr>
+</table>
+
+<h3>12.3 add_followup：跟进登记（既有表直插）</h3>
+<p style="font-size:13px">落库走既有 <code>lead_followups</code> 表与 <code>bridge.followup.add</code> 通道（FollowUpInput：leadId/note/nextAt，零新通道）：dueDate（YYYY-MM-DD）→ nextAt=<code>new Date(dueDate).toISOString()</code>（与 FollowUpPanel 既有约定一致）；nextAt 非空即进 followupListDue 到期清单（done=0 且 next_at 非空升序）。回执含跟进摘要 + 到期提示（「届时进入今日待跟进」），预览列出目标线索摘要与备注截断。freshness 绑定线索行（同 mark_lead 口径）。</p>
+
+<h3>12.4 start_cruise：走既有巡航发起链路（意图封闭）</h3>
+<table>
+<tr><th style="width:230px">要素</th><th>口径</th></tr>
+<tr><td class="k">发起链路</td><td>渲染层经 <code>useMiningStore.runPipeline(targets)</code>（fire-and-forget 不 await——批次 25~40min 不能挂住确认执行流）：其内部即既有链路 bridge.mining.run（IPC 到 main 的 miningRun 同一入口，冷却/白名单/日上限闸门全在主进程）+ <b>截图消费管线 createShotDrainer</b>（Agent 若直调 bridge.mining.run 会丢 OCR→AI→intake 消费管线，故必须走 store 链路）；进度/回执话术由巡航执行台与轮询承载</td></tr>
+<tr><td class="k">占用与启动确认</td><td>发起前 cruiseStatus().running → ok:false「巡航进行中，勿重复发起」（CRUISE_BUSY）；发起后轮询 cruiseStatus（≤2s）确认 running 且取回 <b>runId</b>——<code>MiningCruiseStatus 增 runId 字段</code>（'' 空闲；startRun 写入 / finishRun 清空，run-state.ts）；超时未运行 → ok:false「巡航未能启动（可能处于会话冷却/时段白名单/日上限），详见巡航执行台」——发起失败如实回执不伪装成功</td></tr>
+<tr><td class="k">账号解析</td><td>accountId 缺省：accounts.list 过滤 status=connected 自动取首个（回执说明自动选择结果）；无 connected 账号 → 照常发起（targets 不带 accountId，<b>公域巡逻模式</b>——巡航链路本就支持无账号批次，冷却不登记），回执明示「无已连接账号，以公域巡逻执行」；accountId 指定但不存在 → 预检拒绝不进确认</td></tr>
+<tr><td class="k">参数映射（最小）</td><td>targets[].platform → MiningRunTarget.platform（公域采集器注册表五值）；keywords[] 逐个展开为一条 MiningRunTarget（一关键词一搜索页目标）；maxDetails → cruise.drillPerTarget（每目标下钻详情页上限，钳制 ≤ 日上限 120）；cruise 其余字段（maxScrollsPerTarget/candidateQuota）与节奏/护栏全部主进程常量，Agent 无权调</td></tr>
+<tr><td class="k">回执</td><td>runId + 节奏摘要（RhythmStatus：本会话上限分钟 / 结束冷却分钟 / 今日已浏览 X/上限 Y）+ targets 与账号说明 + 「进度见巡航执行台，批次完成另有汇总」；confirm:single 确认卡预览列平台×关键词与账号口径</td></tr>
+</table>
+
+<h3>12.5 确认分级与测试门槛</h3>
+<ul style="font-size:13px;margin:6px 0 6px 20px">
+<li><b>确认分级</b>：三工具均 single；编排层确认状态机/幂等/审计零改动（T-AC-001 载体沿用），prompt 工具清单由 toolCatalog 自动生成（单一事实源），仅能力边界行修正（mining 巡航可发起 / 不能中止进行中批次）</li>
+<li><b>单测</b>（test/ops/ops-agent-tools.test.ts，19→30+）：三工具 schema 四类断言（合法 / 未知工具 / 缺必填 / 枚举越界——quality 与 platform 为枚举载体，dueDate 日期格式为格式载体）+ 注册表数量断言（6 读 + 5 写）+ 确认卡预览断言（数组多条列出 id/昵称/当前 quality）+ precheck 断言（线索缺失/账号缺失不进确认）+ freshness 断言（updatedAt 摘要比对）+ 部分成功回执断言（成功 N/跳过 M/失败 K 明细）+ start_cruise 占用/发起/回执断言</li>
+<li><b>不许动</b>：cruise-recovery / 注入 / 迁移框架用例；采集铁律（节奏/白名单/日上限/冷却全为主进程常量，Agent 侧零暴露）</li>
+<li><b>门槛</b>：npx tsc 双跑（frontend + electron）0 错误；npm test 全绿报新基线</li>
+</ul>
+
+<footer><span>智客 DTC · 11-获客采集重设计.html</span><span>v1.6 · 2026-11-15 · T-AC-007 获客 Agent 工具组设计</span></footer>
 </div>
 </body>
 </html>
