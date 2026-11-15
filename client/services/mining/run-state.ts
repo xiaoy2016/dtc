@@ -34,6 +34,7 @@ let cruiseStatus: MiningCruiseStatus = {
   shots: zeroShotMetrics(),
   rhythm: zeroRhythm(),
   skippedByCursor: 0,
+  skippedByFingerprint: 0,
 };
 
 function statePath(): string {

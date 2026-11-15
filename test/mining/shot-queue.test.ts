@@ -5,6 +5,10 @@
  * getShotImage 按需读图 / 内存队列护栏（80）与磁盘护栏（200）+ dropped /
  * ack 回写统计（verdict/confidence/ocrFailureRate）/ runId.jsonl 追加存证 /
  * cruise 指标透出（指标变化同步 MiningCruiseStatus.shots）
+ *
+ * T-AC-005 最小适配说明：shoot 助手改为每次调用用唯一 URL——截图指纹（ADR-0025）
+ * 会拦截同内容键的重复截图（comment 3 段上限），而护栏/统计用例的语义是
+ * 「不同内容各截一张」，断言零改动；指纹去重行为本体见 shot-fingerprint.test.ts。
  */
 import '../b2b/helpers/mock-electron'; // 必须第一行：electron mock（userData 指向临时目录）
 import { app } from 'electron';
@@ -27,6 +31,8 @@ import { getCruiseStatus } from '../../client/services/mining/run-state';
 const userData = app.getPath('userData');
 let runCounter = 0;
 let runId = '';
+/** shoot 调用计数：每次唯一 URL，避免触发 T-AC-005 指纹同键拦截 */
+let shootSeq = 0;
 
 /** 伪造执行窗容器：capturePage 返回固定 NativeImage 形状（800x600 → toJPEG 固定 buffer） */
 function makeContainer(): BrowserContainer {
@@ -45,10 +51,11 @@ function makeContainer(): BrowserContainer {
 }
 
 async function shoot(overrides: Partial<Parameters<typeof captureShot>[0]> = {}): Promise<ShotMeta> {
+  shootSeq += 1;
   const meta = await captureShot({
     container: makeContainer(),
     platform: 'TikTok',
-    url: 'https://www.douyin.com/video/1',
+    url: `https://www.douyin.com/video/${shootSeq}`,
     sourceKind: 'comment',
     ...overrides,
   });
@@ -71,7 +78,8 @@ describe('captureShot 落盘存证（T-AC-002）', () => {
   });
 
   it('ShotMeta 元数据完整（id/runId/platform/accountId/url/sourceKind/filePath/capturedAt/seq）', async () => {
-    const meta = await shoot({ accountId: 'acc_1', postId: 'video_9' });
+    // 显式指定 URL 断言元数据透传（shoot 助手默认生成唯一 URL 避开指纹同键拦截）
+    const meta = await shoot({ accountId: 'acc_1', postId: 'video_9', url: 'https://www.douyin.com/video/1' });
     expect(meta.id).toBe('shot_1');
     expect(meta.runId).toBe(runId);
     expect(meta.platform).toBe('TikTok');

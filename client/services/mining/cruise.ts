@@ -34,7 +34,7 @@ import {
   shouldAbort,
   startRun,
 } from './run-state';
-import { captureShot, clearShots, shotsMetrics } from './shot-queue';
+import { captureShot, clearShots, shotsMetrics, skippedShotsByFingerprint } from './shot-queue';
 import { cursorHas, cursorMarkCaptured } from './content-cursor';
 import {
   buildRhythmStatus,
@@ -292,6 +292,7 @@ export async function miningRun(
     qualified: 0,
     failed,
     skippedByCursor: 0,
+    skippedByFingerprint: 0,
   });
   pushLog(
     'collect',
@@ -789,7 +790,7 @@ export async function miningRun(
     const shots = shotsMetrics();
     pushLog(
       'collect',
-      `巡航结束：截图 ${shots.enqueued} 张（护栏淘汰 ${shots.dropped}，拉取 ${shots.pulled}）｜验证码 ${captchaCount} 次｜页面失败 ${failed}｜cursor 跳过已浏览详情页 ${skippedByCursor} 个`
+      `巡航结束：截图 ${shots.enqueued} 张（护栏淘汰 ${shots.dropped}，拉取 ${shots.pulled}）｜验证码 ${captchaCount} 次｜页面失败 ${failed}｜cursor 跳过已浏览详情页 ${skippedByCursor} 个｜指纹跳过重复截图 ${skippedShotsByFingerprint()} 张`
     );
   } finally {
     finishRun();
@@ -839,6 +840,7 @@ export async function miningRun(
       dailyDetailCap: limits.dailyDetailCap ?? 0,
     }),
     skippedByCursor,
+    skippedByFingerprint: skippedShotsByFingerprint(),
   };
 }
 

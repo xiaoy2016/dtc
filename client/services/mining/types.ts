@@ -93,6 +93,26 @@ export interface ContentCursorEntry {
   commentCursor: string | null;
 }
 
+// ---------- 截图指纹去重（T-AC-005 · ADR-0025；共享结构纪律同 ShotMeta） ----------
+
+/**
+ * 内容截图指纹记录（截图层第二道防线：内容进了队列也不重复截图）。
+ * 键 = normalizeContentKey 归一化 URL（复用 T-AC-004 content-cursor 的键生成导出）
+ * + sourceKind，持久化于 userData/mining-fingerprint.json，按「账号|platform」二维分组。
+ */
+export interface ShotFingerprintEntry {
+  /** 内容键（与 content-cursor 同源：normalizeContentKey 归一化 URL） */
+  contentId: string;
+  /** 指纹覆盖的截图形态（仅 detail/comment 进指纹；feed/search 入口页不拦不记） */
+  sourceKind: 'detail' | 'comment';
+  /** 最近一次截图时间（ISO；detail 24h 新鲜期判定依据） */
+  lastShotAt: string;
+  /** 累计截图段数（comment 段数上限判定依据） */
+  shotCount: number;
+  /** 最近一次截图所在批次 runId */
+  runId: string;
+}
+
 // ---------- 拟人节奏（T-AC-003 · ADR-0023；共享结构纪律同 ShotMeta） ----------
 
 /** 节奏参数（全部 ms / px；保守默认，注释即口径——DEFAULT_RHYTHM 实现在 rhythm.ts） */

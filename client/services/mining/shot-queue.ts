@@ -16,6 +16,7 @@ import { app } from 'electron';
 import type { BrowserContainer } from '../publish/browser/container';
 import { DEBUG, getDebugDir } from './debug';
 import { setStatus } from './run-state';
+import { fingerprintAllows, fingerprintRecord } from './shot-fingerprint';
 import { zeroShotMetrics } from './types';
 import type { ShotAnalysisReport, ShotMeta, ShotMetrics, ShotSourceKind } from './types';
 
@@ -33,6 +34,8 @@ const pulledFiles = new Map<string, string>();
 /** 本 run 全部落盘的 meta（按 seq 有序；磁盘护栏从最旧开始淘汰） */
 const runFiles: ShotMeta[] = [];
 let metrics: ShotMetrics = zeroShotMetrics();
+/** 本批次指纹命中跳过的重复截图数（T-AC-005 可观测；clearShots 随批次归零） */
+let skippedByFingerprint = 0;
 
 function screenshotsRoot(): string {
   return path.join(app.getPath('userData'), 'screenshots');
@@ -50,6 +53,7 @@ function syncStatus(): void {
     shotsPending: shots.pending,
     shotsDropped: shots.dropped,
     shots,
+    skippedByFingerprint,
   });
 }
 
@@ -64,7 +68,13 @@ export function clearShots(runId: string): void {
   pulledFiles.clear();
   runFiles.length = 0;
   metrics = zeroShotMetrics();
+  skippedByFingerprint = 0;
   syncStatus();
+}
+
+/** 本批次指纹命中跳过的重复截图数（cruise 收尾日志与批次汇总读取） */
+export function skippedShotsByFingerprint(): number {
+  return skippedByFingerprint;
 }
 
 export interface CaptureShotInput {
@@ -82,6 +92,23 @@ export async function captureShot(input: CaptureShotInput): Promise<ShotMeta | n
     if (!currentRunId) return null;
     const { container, platform, url } = input;
     if (container.win.isDestroyed()) return null;
+    const sourceKind: ShotSourceKind = input.sourceKind ?? 'comment';
+    // T-AC-005 截图指纹去重（captureShot 入队前查，capturePage 之前——命中即不出图
+    // 不入队，省截图动作）：detail 24h 新鲜期 / comment 3 段上限（规则集中注释见
+    // shot-fingerprint.ts）；手动两步模式不豁免。第二道防线——cursor 丢失/淘汰/重置
+    // 后仍挡住重复截图。跨批次指纹记忆持久，本批次跳过计数随 clearShots 归零。
+    if (
+      !fingerprintAllows({
+        platform,
+        ...(input.accountId ? { accountId: input.accountId } : {}),
+        url,
+        sourceKind,
+      })
+    ) {
+      skippedByFingerprint += 1;
+      syncStatus();
+      return null;
+    }
     const image = await container.win.webContents.capturePage();
     // 长边压缩到 1280，JPEG 质量 70——OCR 足够清晰且控制磁盘体积
     // 竖屏页面高度超限时也要压缩（长截图拖慢 OCR 传输与磁盘占用）
@@ -116,7 +143,7 @@ export async function captureShot(input: CaptureShotInput): Promise<ShotMeta | n
       platform,
       ...(input.accountId ? { accountId: input.accountId } : {}),
       url,
-      sourceKind: input.sourceKind ?? 'comment',
+      sourceKind,
       ...(input.postId ? { postId: input.postId } : {}),
       filePath,
       capturedAt: new Date().toISOString(),
@@ -125,6 +152,14 @@ export async function captureShot(input: CaptureShotInput): Promise<ShotMeta | n
     runFiles.push(meta);
     enforceDiskGuard();
     enqueueShot(meta);
+    // T-AC-005：成功入队后登记指纹（LRU 刷新移尾；护栏淘汰发生在入队之后，登记口径=已截过）
+    fingerprintRecord({
+      platform,
+      ...(input.accountId ? { accountId: input.accountId } : {}),
+      url,
+      sourceKind,
+      runId: currentRunId,
+    });
     return meta;
   } catch {
     return null;

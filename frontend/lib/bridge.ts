@@ -383,6 +383,7 @@ const fallback: BridgeApi = {
         params: DEFAULT_RHYTHM,
       },
       skippedByCursor: 0,
+      skippedByFingerprint: 0,
     }),
     pullShots: async () => [],
     getShotImage: async () => '',
