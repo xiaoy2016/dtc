@@ -141,21 +141,31 @@ export async function verifyAccountSessions(): Promise<LoginProbeDelta> {
 
 /**
  * 打开登录窗（T-FIX-008 用户拍板：重新登录 = 清除数据重置状态）：
- * ① 关掉该账号既有浏览器窗；② 清空其会话分区存储（cookie/localStorage 等全部旧登录数据）；
- * ③ 状态重置为未登录；④ 再开干净的登录窗扫码。清理失败不阻塞重新登录（旧数据残留最多
- * 表现为登录页仍带旧态，扫码后关窗判定链会按新 cookie 覆盖状态）。
+ * ① 关掉该账号既有浏览器窗并等销毁落定（win.destroy 后 cookie 回写异步——
+ *    直接清会被回写竞态盖回去，这正是「登录状态没有清」的根因）；
+ * ② 开新窗，在<b>新窗自己的 session</b> 上清理（与窗口同对象，杜绝分区名错位）；
+ * ③ 读回校验：仍有 cookie（销毁回写竞态残留）再补一刀；
+ * ④ 状态重置为未登录，再加载登录页。清理失败不阻塞重新登录（扫码后关窗判定链
+ *    会按新 cookie 覆盖状态兜底）。
  */
 export async function openLoginWindow(accountId: string) {
   const account = accountGet(accountId);
   if (!account) return { ok: false, message: '账号不存在' };
   destroyContainer(accountId);
+  await new Promise((r) => setTimeout(r, 300)); // 等旧窗销毁与 cookie 回写落定
+  const c = getOrCreateContainer(account.id, account.name, account.platform);
+  const ses = c.win.webContents.session;
   try {
-    await session.fromPartition(`persist:channel-${accountId}`).clearStorageData({});
+    await ses.clearStorageData({});
+    if ((await ses.cookies.get({})).length > 0) {
+      // 销毁回写竞态残留：只补清 cookie 一项
+      await ses.clearStorageData({ storages: ['cookies'] });
+    }
+    await ses.clearCache();
   } catch {
     /* 清理失败不阻塞 */
   }
   if (account.status !== 'unverified') accountUpdateStatus(accountId, 'unverified');
-  const c = getOrCreateContainer(account.id, account.name, account.platform);
   c.win.webContents.loadURL(getLoginUrl(account.platform));
   // 登录窗关闭时按 cookie 判定登录态并落库（T-FIX-006；WeakSet 防重复注册）
   // 窗口模式 c.win 即原生 BrowserWindow（类型被 ContainerHost 包装）；内嵌模式无 close 语义，跳过
