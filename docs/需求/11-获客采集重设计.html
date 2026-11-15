@@ -359,6 +359,9 @@ footer{border-top:2px solid var(--ink);margin-top:34px;padding-top:12px;font-siz
 <li><b>门槛</b>：npx tsc 双跑（frontend + electron）0 错误；npm test 全绿报新基线；既有入库语义不破（FR-E8 复核链路 / FR-E9 网关 / 转线索原子链零改动）</li>
 </ul>
 
+<h3>11.6 BUG-002 修复说明（迁移 v7「legacy-w4-lead-schema」· 2026-11-15）</h3>
+<p style="font-size:13px"><b>现象</b>：真机 userData 库（ops.db，user_version=6）启动后渲染层报错——<code>lead:list</code> → SqliteError no such column: quality（db/leads.ts leadList）；<code>lead:dupeList</code> → SqliteError no such table: lead_dupes（db/lead-dupes.ts leadDupeList）。<b>根因</b>：本节落地的闸门域 schema 分两路——comment_leads/comment_evidence 由迁移 v6 显式补列（存量库已覆盖），而 leads.quality 列与 lead_dupes/merge_log 表只存在于 v1 基线建表 SQL；v1 仅对 user_version&lt;1 的库执行，存量老库 user_version 已推进到 1+ 后永不重跑基线，v2~v6 均未覆盖这些对象（测试全绿因测试库一律走 v1 基线新建，未覆盖存量升级形态）。<b>修复（迁移 v7，connection.ts 注册，沿用 pre-migrate 备份框架）</b>：列/表探测幂等补齐——leads.quality（默认值与 v1 基线一致 <code>{"label":"pending","history":[],"reviewHistory":[]}</code>，与 db/leads.ts QUALITY_DEFAULT 同源）、merged_into/identity（防御性一并覆盖：leadList/leadGet SELECT 全引用，SQLite 名字解析先 SELECT 列表后 WHERE，真机首报 quality 不代表其余两列健在）+ idx_leads_merged 与 lead_dupes/merge_log（照抄 v1 基线定义含 CHECK 与查询索引，lead:dupeResolve 合并链路依赖 merge_log）；表存在性防御沿用 v6 约定，迁移框架人工旧库用例零改动。<b>影响面</b>：仅存量老库升级路径——v1 新库 v7 为纯 no-op（列/表不重复加建，CHECK 语义同构）；真机重启后启动链 getDb→runMigrations 发现 user_version 6&lt;7 自动执行 v7 补齐 schema，lead:list/lead:dupeList 恢复。<b>回归用例</b>：test/b2b/lead-w4-schema-migration.test.ts 3 条（真机形态 getDb 启动链自动修复+服务链路恢复+pre-migrate 备份留存 / v5 完成态→v6→v7 链式 / v1 新库幂等 no-op）。</p>
+
 <h2>十二、T-AC-007 获客 Agent 工具组实现设计（WRITE_TOOLS 2→5 · 2026-11-15）</h2>
 
 <p style="font-size:13px;color:var(--soft)"><b>域定义</b>：获客写工具组 = Agent 对线索域与巡航域的<b>写入口</b>（L-1B Agent-first：线索域无写工具是已知最大缺口）。按 L-1A 四件套约定逐工具补齐（ToolDef / executeWriteTool case / buildConfirmationPreview case / checkEntityFreshness case），意图规划器（原 T-A7-001）不进本任务另立任务；执行预览与部分成功语义（原 T-A7-002/003）作为 mark_lead 内置要求落地。所有工具 confirm:<b>single</b>（线索标记/跟进可逆、巡航发起有日上限+节奏+白名单护栏兜底，无 double 场景）。</p>
@@ -403,7 +406,7 @@ footer{border-top:2px solid var(--ink);margin-top:34px;padding-top:12px;font-siz
 <li><b>门槛</b>：npx tsc 双跑（frontend + electron）0 错误；npm test 全绿报新基线</li>
 </ul>
 
-<footer><span>智客 DTC · 11-获客采集重设计.html</span><span>v1.6 · 2026-11-15 · T-AC-007 获客 Agent 工具组设计</span></footer>
+<footer><span>智客 DTC · 11-获客采集重设计.html</span><span>v1.7 · 2026-11-15 · §11.6 BUG-002 迁移 v7 修复说明</span></footer>
 </div>
 </body>
 </html>
