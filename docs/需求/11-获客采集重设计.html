@@ -37,7 +37,7 @@ footer{border-top:2px solid var(--ink);margin-top:34px;padding-top:12px;font-siz
 <div class="topline"><span>智客 DTC · docs/需求/11-获客采集重设计.html</span><span>PRODUCT REDIRECT · v0.4</span></div>
 <h1>获客采集重设计与版本规划 v0.4</h1>
 <div class="kicker">产品聚焦获客 · 截图驱动 · 账号独立</div>
-<div class="dateline">版本：v1.1 ｜ 日期：2026-11-15 ｜ 决议：工作流 LOG-005（推翻 LOG-004「暂缓保留」升级为「内容运营域删除」）｜ 状态：规划定稿 + T-AC-001 实现设计出稿（第六节，CLOSED）+ T-AC-002 实现设计出稿（第七节，CLOSED 提交 2b21d45），代码按开发看板 T-DL/T-AC 任务分步执行</div>
+<div class="dateline">版本：v1.2 ｜ 日期：2026-11-15 ｜ 决议：工作流 LOG-005（推翻 LOG-004「暂缓保留」升级为「内容运营域删除」）｜ 状态：规划定稿 + T-AC-001 实现设计出稿（第六节，CLOSED）+ T-AC-002 实现设计出稿（第七节，CLOSED 提交 2b21d45）+ T-AC-003 实现设计出稿（第八节），代码按开发看板 T-DL/T-AC 任务分步执行</div>
 
 <div class="note"><b>用户决议原文要点（2026-11-15）</b>：① 账号是必须的；② 核心功能 = 浏览网页 + 截图 + 获取线索，<b>不暴力，必须跟正常人节奏一样浏览</b>；③ 要记录上次浏览了哪个网页/文章/视频（断点续采）；④ 主要采集方式是<b>截图</b>（评论截图等），要<b>去重、不反复截图</b>；⑤ 有了线索之后核心就是这个，<b>无关的内容运营全部删掉</b>；⑥ <b>账号管理功能独立处理</b>。</div>
 
@@ -199,7 +199,54 @@ footer{border-top:2px solid var(--ink);margin-top:34px;padding-top:12px;font-siz
 <li><b>门槛</b>：npx tsc 双跑（frontend + electron）0 错误；npm test 全绿报新基线；grep 无旧 pullShots 裸协议（MiningShot base64 直传）残留</li>
 </ul>
 
-<footer><span>智客 DTC · 11-获客采集重设计.html</span><span>v1.1 · 2026-11-15 · 工作流 LOG-005 决议落地</span></footer>
+<h2>八、T-AC-003 拟人节奏实现设计（ADR-0023 落实 · 2026-11-15）</h2>
+<p style="font-size:13px;color:var(--soft)"><b>域定义</b>：节奏控制器 = 巡航随机化决策的唯一 owner——独立模块 <code>client/services/mining/rhythm.ts</code> 集中全部随机分布与时长决策，cruise 主循环只向它索要「下一步等多久 / 滚多少 / 是否回滚 / 会话还剩多久」，不再散落 Math.random。随机分布层<b>叠加</b>在既有工作时段白名单 + 每日详情页上限之上（不替换，mining/index.ts 限频口径原样保留）；采集铁律不破（不动拟人浏览+截图+OCR 管线，不动判定移交渲染层）。所有参数集中 <code>DEFAULT_RHYTHM</code> 常量（注释即口径，保守默认），暂不做 UI 配置面。</p>
+
+<h3>8.1 模块接口（rhythm.ts · rng 可注入便于单测）</h3>
+<table>
+<tr><th style="width:250px">接口</th><th>职责</th></tr>
+<tr><td class="k">uniform(rng, min, max)</td><td>均匀取值（浮点）；logNormalStay(rng, minMs, maxMs, medianMs)——对数正态偏态（Box-Muller，σ=0.55，钳制 [min,max]），详情页停留专用</td></tr>
+<tr><td class="k">createRhythm(params?, rng?)</td><td>绑定参数与随机源返回决策组：detailStayMs / listStayMs / scrollStep{stepPx,pauseMs} / scrollBack{back,px,pauseMs} / navigateGapMs / resumeCalmMs——cruise 每 run 建 一个实例，循环内只调它</td></tr>
+<tr><td class="k">planRhythmSession(now, params?, rng?) → { sessionMs, sessionDeadline, cooldownMs }</td><td>启动时在 25~40min / 10~20min 区间随机<b>取定值</b>（整批恒定，非逐页重抽）；sessionExpired(plan, now) 到点判定；endRhythmSession(plan, accountIds, now) 收尾登记冷却</td></tr>
+<tr><td class="k">checkCooldown(accountIds, now) → { blocked, remainingMs, cooldownUntil }</td><td>任一账号在冷却期内 → blocked + 剩余毫秒；冷却持久化 userData/mining-rhythm.json（重启不绕过，读盘时剪除过期项）</td></tr>
+<tr><td class="k">buildRhythmStatus({ plan, accountIds, detailsToday, dailyDetailCap }) → RhythmStatus</td><td>可观测状态组装；RhythmParams/RhythmStatus/zeroRhythm 落 mining/types.ts（ShotMeta 同款共享结构纪律，contract.ts re-export）</td></tr>
+</table>
+
+<h3>8.2 随机分布层（DEFAULT_RHYTHM · 叠加在白名单/日上限之上）</h3>
+<table>
+<tr><th style="width:170px">参数</th><th style="width:180px">分布与默认</th><th>说明</th></tr>
+<tr><td class="k">detailStay 详情页停留</td><td><b>对数正态偏态</b> 8~45s，中位数 ~15s（σ=0.55 钳制）</td><td>多数页面停留不长、偶发显著长停留（真人形态，非均匀）；同一 URL 二次进入无特殊豁免</td></tr>
+<tr><td class="k">listStay 列表/搜索页停留</td><td>均匀 2~4s</td><td>扫一眼搜索结果就滚（承接原口径）；评论只在详情页，搜索页不长留</td></tr>
+<tr><td class="k">scroll 滚动</td><td>均匀：步长 300~900px、步间停顿 0.5~2.5s</td><td>步长主进程逐轮取定后注入滚动脚本（buildDefaultScrollScript 参数化 stepPx，内部可滚容器行为不变），替换页内脚本散落的 Math.random 屏高滚动</td></tr>
+<tr><td class="k">scrollBack 回滚</td><td>概率 ~10%，幅度 150~350px，停 400~900ms</td><td>真人回看上面内容（承接原 12% 回滚语义并收编幅度随机）</td></tr>
+<tr><td class="k">navigateGap 导航间隔</td><td>均匀 2~8s</td><td>页面之间歇口气再点开下一个（批次首页不插入）</td></tr>
+<tr><td class="k">resumeCalm 验证码恢复</td><td>均匀 4~8s</td><td>人工处理刚过处于风控敏感期，放慢恢复（承接原口径）</td></tr>
+<tr><td class="k">session 会话时长</td><td>启动随机取定 25~40min</td><td>替代固定 MAX_BATCH_MS=40min；到点在页面边界优雅收尾（当前页处理完即停，不中途硬断）</td></tr>
+<tr><td class="k">cooldown 会话冷却</td><td>启动随机取定 10~20min</td><td>同账号下一批次在冷却截止前直接拒绝</td></tr>
+</table>
+<p style="font-size:12.5px"><b>旧散落随机化处置</b>：cruise.ts randBetween 六处调用全部收编进本层；原每轮停顿 scrollPauseMs（[2200,5000]）与「每 3~5 轮阅读停顿（4~9s）」被本层替代——阅读语义由详情页对数正态长停留（中位 15s）承接；契约 MiningCruiseOptions.scrollPauseMs 字段随删（grep 零消费方，主进程兜底默认值移除）。</p>
+
+<h3>8.3 单会话时长与冷却语义</h3>
+<p style="font-size:13px">① <b>会话取定</b>：miningRun 启动时 planRhythmSession 取定本次会话时长上限与冷却时长（pushLog 留痕），批次内恒定；② <b>优雅收尾</b>：会话到点仅在页面边界 break（承接原 batchDeadline 检查位），当前详情页滚动/截图完整做完，不中途硬断；③ <b>冷却登记</b>：批次收尾（finally）且本批实际浏览 ≥1 页时，对本次涉及的账号（input.targets 的 accountId 去重）登记冷却——直接抛错中止（执行窗不可见/目标全无效等零浏览退出）不登记；④ <b>冷却拒绝</b>：miningRun 入口（mining/index.ts，先于日上限检查）checkCooldown 任一账号命中 → throw 报剩余分钟；<b>含手动两步模式</b>（保护语义针对账号会话本身，手动豁免仅适用于白名单与日上限两条既有保护）；无账号的公域巡逻批次不登记不拒绝；⑤ <b>叠加不冲突</b>：白名单 activeHours / 日上限 DAILY_DETAIL_CAP=120 判定逻辑零改动，节奏冷却与其正交共存（用例验证）；随本任务补齐 detailsToday 持久化（原先仅内存态、重启即清零可绕过日上限——拟人保护加固，上限口径与跨天清零不变）；⑥ 崩溃中断的会话不登记冷却（run-state 已持久化现场，用户重启后自然形成间隔）。</p>
+
+<h3>8.4 可观测（RhythmStatus · 参照 T-AC-002 shots 指标模式）</h3>
+<table>
+<tr><th style="width:230px">字段</th><th>口径</th></tr>
+<tr><td class="k">sessionMs / sessionDeadline</td><td>本 run 取定会话时长上限（ms）/ 截止时间戳（epoch ms）</td></tr>
+<tr><td class="k">cooldownMs / cooldownUntil</td><td>本 run 取定冷却时长 / 生效中最近冷却截止（0 = 无冷却）</td></tr>
+<tr><td class="k">detailsToday / dailyDetailCap</td><td>今日已浏览详情页数（经 CruiseLimits.getDetailsToday 注入实时刷新）/ 每日上限</td></tr>
+<tr><td class="k">params</td><td>DEFAULT_RHYTHM 参数快照（暂无 UI 配置面）</td></tr>
+</table>
+<p style="font-size:13px"><b>透出位置（最小改动路径）</b>：① <code>MiningCruiseStatus.rhythm</code>——随既有轮询进巡航进度面板（会话开始与每次详情页浏览时刷新）；② <code>MiningRunSummary.rhythm</code>——批次汇总（finally 登记冷却后取值，cooldownUntil 反映本批登记结果）；③ 会话取定/到点收尾/冷却登记写执行日志。</p>
+
+<h3>8.5 测试与验证门槛</h3>
+<ul style="font-size:13px;margin:6px 0 6px 20px">
+<li><b>rhythm 单测</b>（test/mining/rhythm.test.ts，注入固定 rng）：停留/滚动/间隔落范围断言、偏态分布中位数区间断言（真实 rng 大样本 + 均值>中位数偏态形态）、回滚概率触发（rng 桩命中/未命中）、会话时长取定与到点判定、冷却登记/拒绝/剩余时间/过期解除（含 mining-rhythm.json 持久化）、buildRhythmStatus 组装；<b>叠加组合用例</b>（mining/index.ts rejection 路径）：每日详情页上限仍生效（日上限先写 mining-state）+ 冷却拒绝独立于日上限且报剩余时间——白名单/日上限与节奏层互不干扰</li>
+<li><b>不许动</b>：cruise-recovery / 注入 / 备份迁移框架用例</li>
+<li><b>门槛</b>：npx tsc 双跑（frontend + electron）0 错误；npm test 全绿报新基线；采集铁律不破（截图/OCR 管线与判定移交零改动）</li>
+</ul>
+
+<footer><span>智客 DTC · 11-获客采集重设计.html</span><span>v1.2 · 2026-11-15 · 工作流 LOG-005 决议落地</span></footer>
 </div>
 </body>
 </html>

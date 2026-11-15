@@ -45,8 +45,8 @@ footer{border-top:2px solid var(--ink);margin-top:34px;padding-top:12px;font-siz
 
 <div class="stat">
   <div><b>36</b><span>任务总数</span></div>
-  <div><b style="color:var(--ok)">28</b><span>CLOSED</span></div>
-  <div><b style="color:var(--red-deep)">6</b><span>待办</span></div>
+  <div><b style="color:var(--ok)">29</b><span>CLOSED</span></div>
+  <div><b style="color:var(--red-deep)">5</b><span>待办</span></div>
   <div><b>2</b><span>HOLD</span></div>
 </div>
 
@@ -61,7 +61,7 @@ footer{border-top:2px solid var(--ink);margin-top:34px;padding-top:12px;font-siz
 <tr><td class="k">T-DL-004</td><td><b>数据表清理迁移</b>：迁移 v4「drop-ops-publish-tables」pre-migrate 备份先行 + drop schedule_items/publish_records/content_plans/ops_plans/ticket_logs 五表（v1 baseline 建表同步移除，新库不再建）；tickets（服务工单/线索跟进在用）与 channel_accounts 查证保留未 drop；ops_tickets 表体不存在（T-DL-002 删的是 store facade）、运营指标为 schedule_items 列随表下线</td><td><span class="chip done">CLOSED</span></td><td class="t-ok">迁移用例 4→5 条（新增 v4 drop + 备份留存断言），npm test 387 全绿（新基线，原 386）</td><td>client/services/db（ops.ts 删 + connection.ts 迁移 v4）+ test/b2b/migrations.test.ts（存量样本换载体 b2b_meta）；迁移框架 W7 pre-migrate 备份机制保留沿用；提交 2952315</td></tr>
 <tr><td class="k">T-AC-001</td><td><b>采集账号域独立（ADR-0021）</b>：独立表/服务/UI/Agent 工具（增删查/会话健康度/重登指引），cruise/mining 切换数据源</td><td><span class="chip done">CLOSED</span></td><td class="t-ok">typecheck 双跑 0 错误 + npm test 401 全绿（新基线，原 387）</td><td>迁移 v5 drop channel_accounts（collector_accounts 承接，pre-migrate 备份）+ 新域 client/services/accounts（publish/ 只剩 browser/）+ accounts.* 通道与契约 + components/accounts UI + 导航入口 + Agent 写工具四件套（WRITE_TOOLS 0→2，确认流载体恢复）；用例：新增 test/b2b/accounts.test.ts（CRUD+迁移 v5）、ops-agent-tools.test 11→19；提交 cc90abb</td></tr>
 <tr><td class="k">T-AC-002</td><td><b>截图采集管线（ADR-0022）</b>：浏览→截图规则→落盘→证据关联→视觉模型提取→结构化线索→置信度→复核队列</td><td><span class="chip done">CLOSED</span></td><td class="t-ok">typecheck 双跑 0 错误 + npm test 413 全绿（新基线，原 401）</td><td>shot-queue 落盘存证（userData/screenshots/&lt;runId&gt;/，队列改持 ShotMeta 元数据、base64 不进内存队列、getShotImage 按需读图）+ ack 回写闭环（mining:reportShotAnalysis verdict/confidence/摘要 → run 统计 + runId.jsonl 存证，不进 sqlite）+ 双层护栏（内存队列 80 / 单 run 磁盘 200 超限删最旧记 dropped）+ 指标组 ShotMetrics 透出三面（MiningCruiseStatus.shots 进度面板 / MiningRunSummary.shots 汇总 / Agent get_comment_leads_stats 组合）；采集铁律不破（拟人节奏不动）；用例：新增 test/mining/shot-queue.test.ts 12 条；提交 2b21d45</td></tr>
-<tr><td class="k">T-AC-003</td><td><b>拟人化节奏控制器（ADR-0023）</b>：停留/滚动/间隔随机分布、单会话时长与日限频、超限休眠</td><td><span class="chip todo">待办</span></td><td class="t-no">未开发</td><td>cruise 节奏层；回归=节奏参数单测 + 巡航集成</td></tr>
+<tr><td class="k">T-AC-003</td><td><b>拟人化节奏控制器（ADR-0023）</b>：停留/滚动/间隔随机分布、单会话时长与日限频、超限休眠</td><td><span class="chip done">CLOSED</span></td><td class="t-ok">typecheck 双跑 0 错误 + npm test 424 全绿（新基线，原 413；rhythm 单测新增 11 条）</td><td>新增 client/services/mining/rhythm.ts 随机化决策唯一 owner（rng 可注入；详情页停留对数正态 8~45s 中位 ~15s / 列表 2~4s / 滚动 300~900px+0.5~2.5s / ~10% 回滚 150~350px / 翻页 2~8s，DEFAULT_RHYTHM 落 types.ts 纯模块）+ 单会话 25~40min 启动取定页面边界优雅收尾 + 同账号冷却 10~20min（mining-rhythm.json 持久化，miningRun 入口先于日上限拒绝并报剩余时间，含手动模式）；白名单/日上限不替换（叠加层）；scrollPauseMs 契约字段随删（零消费方）、滚动脚本参数化 stepPx；RhythmStatus 透出 MiningCruiseStatus/MiningRunSummary；detailsToday 补齐持久化（堵重启绕过日上限）；用例：test/mining/rhythm.test.ts（分布/概率桩/会话/冷却/状态组装 + 叠加组合）；采集铁律不破；提交 ce1e712</td></tr>
 <tr><td class="k">T-AC-004</td><td><b>断点记忆（ADR-0024）</b>：content-cursor 粒度（网页/文章/视频）记录已浏览位置，与 FR-F4 check_point 合流，增量续采</td><td><span class="chip todo">待办</span></td><td class="t-no">未开发</td><td>b2b engine check_point 模型；回归=cruise-recovery 全套</td></tr>
 <tr><td class="k">T-AC-005</td><td><b>截图指纹去重（ADR-0025）</b>：URL/postId/评论集指纹落库，已截图跳过，评论区增量补截</td><td><span class="chip todo">待办</span></td><td class="t-no">未开发</td><td>指纹表 + 采集内核；回归=去重幂等用例</td></tr>
 <tr><td class="k">T-AC-006</td><td><b>质检入库</b>（合并原 T-W4-001/T-E9-001~006）：标准化/去重/质量标签/合并撤销 + 截图来源字段</td><td><span class="chip todo">待办</span></td><td class="t-no">未开发</td><td>leads 表迁移 + mining/B2B 双入库入口 + 复核队列 UI；回归=迁移 + reviewHistory + cruise-recovery 线索幂等</td></tr>
@@ -107,7 +107,7 @@ footer{border-top:2px solid var(--ink);margin-top:34px;padding-top:12px;font-siz
 <h2>影响面总览（当前待办任务的波及图）</h2>
 <table>
 <tr><th style="width:110px">改动域</th><th>受影响任务/模块</th><th>回归口径</th></tr>
-<tr><td class="k">删除组（T-DL-001~004）</td><td>Agent 工具面（ops-agent-tools + test/ops）/ 运营 UI（online-ops + store）/ 发布域服务（client/services/publish 收缩为账号域）/ 运营数据表（schedule_items/publish_records/content_plans/ops_plans/ticket_logs，迁移 v4）</td><td>全量回归新基线已刷新（413 绿，T-AC-002 后）</td></tr>
+<tr><td class="k">删除组（T-DL-001~004）</td><td>Agent 工具面（ops-agent-tools + test/ops）/ 运营 UI（online-ops + store）/ 发布域服务（client/services/publish 收缩为账号域）/ 运营数据表（schedule_items/publish_records/content_plans/ops_plans/ticket_logs，迁移 v4）</td><td>全量回归新基线已刷新（424 绿，T-AC-003 后）</td></tr>
 <tr><td class="k">采集组（T-AC-001~007）</td><td>mining/cruise 采集内核 / leads 线索域 / 浏览器会话基建 / Agent 工具面（ops-agent-tools 新写工具）</td><td>cruise-recovery + 迁移用例 + 全量回归</td></tr>
 </table>
 
