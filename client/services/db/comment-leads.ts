@@ -1,6 +1,6 @@
 /**
- * SQLite 数据层 —— 评论线索域（获客专题 v0.4 / 获客执行台 v1.0 · doc5）：
- * 评论线索（comment_leads）+ 截图证据（comment_evidence）+ 跟进记录（lead_followups）
+ * SQLite 数据层 —— 评论线索域（获客专题 v0.4）：
+ * 评论线索（comment_leads）+ 截图证据（comment_evidence）；lead_followups 表保留（存量数据），读写入口已随互动下线移除
  */
 
 import { getDb, safeParse } from './connection';
@@ -11,7 +11,6 @@ import type {
   CommentLeadUpsertInput,
   CommentEvidence,
   EvidenceSource,
-  FollowUpRecord,
   ExecutionLogEntry,
 } from '../../shared/contract';
 import { type LeadInsert } from './leads';
@@ -545,81 +544,4 @@ export function evidenceListByLead(leadId: string): CommentEvidence[] {
 export function evidenceRemove(id: string): void {
   const d = getDb();
   d.prepare('DELETE FROM comment_evidence WHERE id = ?').run(id);
-}
-
-const FOLLOWUP_SELECT = `
-  SELECT id, lead_id AS leadId, note, next_at AS nextAt,
-         done, created_at AS createdAt, done_at AS doneAt
-  FROM lead_followups
-`;
-
-function parseFollowUpRow(raw: Record<string, unknown>): FollowUpRecord {
-  return {
-    id: raw.id as string,
-    leadId: raw.leadId as string,
-    note: raw.note as string,
-    nextAt: (raw.nextAt ?? null) as string | null,
-    done: Number(raw.done ?? 0) === 1,
-    createdAt: raw.createdAt as string,
-    doneAt: (raw.doneAt ?? null) as string | null,
-  };
-}
-
-export function followupInsert(input: {
-  leadId: string;
-  note: string;
-  nextAt?: string | null;
-}): FollowUpRecord {
-  const d = getDb();
-  const record: FollowUpRecord = {
-    id: `fu_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`,
-    leadId: input.leadId,
-    note: input.note.trim().slice(0, 300),
-    nextAt: input.nextAt ?? null,
-    done: false,
-    createdAt: new Date().toISOString(),
-    doneAt: null,
-  };
-  if (!record.note) throw new Error('跟进备注不能为空');
-  d.prepare(`
-    INSERT INTO lead_followups (id, lead_id, note, next_at, done, created_at, done_at)
-    VALUES (@id, @leadId, @note, @nextAt, 0, @createdAt, NULL)
-  `).run(record);
-  return record;
-}
-
-export function followupListByLead(leadId: string): FollowUpRecord[] {
-  const d = getDb();
-  const rows = d
-    .prepare(`${FOLLOWUP_SELECT} WHERE lead_id = ? ORDER BY created_at DESC`)
-    .all(leadId) as Record<string, unknown>[];
-  return rows.map(parseFollowUpRow);
-}
-
-/** 到期/逾期跟进清单：done=0 且 next_at 非空，按 next_at 升序（最早到期最前） */
-export function followupListDue(): FollowUpRecord[] {
-  const d = getDb();
-  const rows = d
-    .prepare(`${FOLLOWUP_SELECT} WHERE done = 0 AND next_at IS NOT NULL ORDER BY next_at ASC`)
-    .all() as Record<string, unknown>[];
-  return rows.map(parseFollowUpRow);
-}
-
-export function followupComplete(id: string): FollowUpRecord {
-  const d = getDb();
-  const now = new Date().toISOString();
-  const res = d
-    .prepare('UPDATE lead_followups SET done = 1, done_at = @doneAt WHERE id = @id AND done = 0')
-    .run({ doneAt: now, id });
-  if (res.changes === 0) throw new Error(`跟进 ${id} 不存在或已完成`);
-  const row = d.prepare(`${FOLLOWUP_SELECT} WHERE id = ?`).get(id) as
-    | Record<string, unknown>
-    | undefined;
-  if (!row) throw new Error(`跟进 ${id} 读取失败`);
-  return parseFollowUpRow(row);
-}
-
-export function followupRemove(id: string): void {
-  const d = getDb();
-  d.prepare('DELETE FROM lead_followups WHERE id = ?').run(id);
 }

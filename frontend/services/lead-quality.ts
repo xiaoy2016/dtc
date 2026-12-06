@@ -12,11 +12,11 @@ import type {
   LeadQualityDimensionAssessment,
   LeadQualityDimensionKey,
 } from '../../client/shared/contract';
-import type { ChatMessage } from '../../client/shared/contract';
-import { BOUNDARY_RULE, untrustedBlock, maskPII } from '../../client/shared/untrusted';
-import { validateAiOutput } from '../../client/shared/ai-output';
-import { chatText } from './llm';
-import { extractJson } from '@/lib/utils';
+
+/**
+ * v11 零密钥化：AI 评分轨（aiEvaluateQuality/buildAiUserContent/提示词）已删除。
+ * 质量评估仅保留规则引擎轨（judgeSource='rule'）；AI 能力由 WorkBuddy 承载。
+ */
 
 /** 规则配置：权重走配置表，golden set 校准后升版固化 */
 export interface LeadQualityRuleConfig {
@@ -216,111 +216,5 @@ export function evaluateQuality(
     judgeSource: 'rule',
     assessedAt: now.toISOString(),
     evidenceRefs: c.url.trim() ? [c.url.trim()] : [],
-  };
-}
-
-/* --------------------------- AI 评分（双轨之 ai 轨） --------------------------- */
-
-/** AI 评分提示词版本号（FR-E8.1：与规则版本一样随评估留痕，golden set 校准后升版） */
-export const AI_QUALITY_PROMPT_VERSION = 'ai-quality-v0-uncalibrated';
-
-const AI_SYSTEM_PROMPT = `你是 B2B 线索质量评估员。依据给定的线索候选与页面上下文，从六个维度独立打分（0~100）并给出可解释的命中信号与扣分原因：
-
-- subject 主体可信度：存在可核验企业主体；仅名称且无法核验不得给高分
-- relevance 业务相关性：与给定 ICP 关键词/区域的匹配程度
-- signal 需求信号：采购/招标/扩产/招聘等可解释信号；仅提企业名不算
-- contact 联系方式可信度：文本出现（低）/格式有效（中）/已验证（高）
-- freshness 时效性：依据采集时间判断；无法判断给 50 并注明
-- evidence 证据完整度：缺原文片段或来源 URL 必须扣分
-
-输出要求（严格遵守）：
-- 只输出一个 JSON 对象，不要输出任何其他文字或代码块标记
-- 不编造证据与事实；无法判断就注明，不许虚构
-- 结构：{"total": 0-100 整数, "dimensions": [{"key": "…", "score": 0-100 整数, "signals": ["…"], "deductions": ["…"]}]}
-- dimensions 必须恰好覆盖六个 key 各一条：subject/relevance/signal/contact/freshness/evidence${BOUNDARY_RULE}`;
-
-const trimText = (v: unknown, max: number) =>
-  typeof v === 'string' ? v.trim().slice(0, max) : '';
-
-/** AI 评分 user content（T-E10-002）：线索候选（页面抽取产物）与页面摘要上下文
- *  均为不可信内容，分别以 untrustedBlock 包裹（ADR-0009）；证据原文/上下文属网页文本，
- *  包裹前先 PII 遮蔽——身份证/银行卡 → [已脱敏]（T-E10-004），联系方式字段保留（业务数据）。
- *  导出供单测断言分层格式。 */
-export function buildAiUserContent(
-  input: { candidate: LeadCandidate; observedAt?: string; context?: AiQualityContext }
-): string {
-  const c = input.candidate;
-  const candidateLines = [
-    `公司名：${trimText(c.company, 120) || '（无）'}`,
-    `联系方式：${c.contacts.length ? c.contacts.map((x) => trimText(x, 80)).join('；') : '（无）'}`,
-    `地区：${trimText(c.region, 60) || '（无）'}`,
-    `信号词：${c.signals.length ? c.signals.map((x) => trimText(x, 60)).join('、') : '（无）'}`,
-    `证据原文：${maskPII(trimText(c.evidence, 600)) || '（无）'}`,
-    `来源 URL：${trimText(c.url, 300) || '（无）'}`,
-    `采集时间：${trimText(input.observedAt, 40) || '（无法判断）'}`,
-  ].join('\n');
-  const ctx = input.context;
-  const ctxLines: string[] = [];
-  if (ctx) {
-    if (ctx.saw) ctxLines.push(`页面摘要（看到什么）：${maskPII(trimText(ctx.saw, 200))}`);
-    if (ctx.found?.length) ctxLines.push(`页面发现：${ctx.found.slice(0, 6).map((x) => maskPII(trimText(x, 120))).join('；')}`);
-    if (ctx.summary) ctxLines.push(`页面小结：${maskPII(trimText(ctx.summary, 300))}`);
-  }
-  const parts = [
-    '请评估以下线索候选并按结构输出 JSON：',
-    untrustedBlock('线索候选', candidateLines),
-  ];
-  if (ctxLines.length) parts.push(untrustedBlock('摘要转述', ctxLines.join('\n')));
-  return parts.filter(Boolean).join('\n');
-}
-
-export interface AiQualityContext {
-  saw?: string;
-  found?: string[];
-  summary?: string;
-}
-
-/**
- * AI 评分入口（双轨之 ai 轨）。与规则引擎分别留痕（judgeSource='ai'），不混写同字段。
- * 输出限定结构（FR-E10 数据边界）：畸形输出整体丢弃返回 null，不做部分采信。
- */
-export async function aiEvaluateQuality(
-  input: { candidate: LeadCandidate; observedAt?: string; context?: AiQualityContext },
-  config: LeadQualityRuleConfig = DEFAULT_QUALITY_RULE_CONFIG,
-  now: Date = new Date()
-): Promise<LeadQualityAssessment | null> {
-  const messages: ChatMessage[] = [
-    { role: 'system', content: AI_SYSTEM_PROMPT },
-    { role: 'user', content: buildAiUserContent(input) },
-  ];
-  const raw = await chatText(messages, { temperature: 0.2 });
-  let dto: unknown = null;
-  try {
-    dto = extractJson<unknown>(raw);
-  } catch {
-    return null; // 畸形输出整体丢弃，不做部分采信
-  }
-  // 统一白名单校验器（T-E10-003，ADR-0010）：未知维度丢弃、score 钳制、
-  // 缺失维度补默认（score 0 + 「AI 未评估此维度」）、整体畸形返回 null
-  const r = validateAiOutput('quality', dto);
-  if (!r.value) return null;
-  const dimensions: LeadQualityDimensionAssessment[] = r.value.dimensions.map((d) => ({
-    key: d.key,
-    score: d.score,
-    weight: config.weights[d.key],
-    signals: d.signals,
-    deductions: d.deductions,
-  }));
-
-  const total = r.value.total
-    ?? clamp(dimensions.reduce((acc, d) => acc + d.score * d.weight, 0));
-
-  return {
-    total,
-    dimensions,
-    ruleVersion: AI_QUALITY_PROMPT_VERSION,
-    judgeSource: 'ai',
-    assessedAt: now.toISOString(),
-    evidenceRefs: input.candidate.url.trim() ? [input.candidate.url.trim()] : [],
   };
 }

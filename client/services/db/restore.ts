@@ -11,7 +11,6 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import { app } from 'electron';
 import { getDb, closeDb, getDbPath } from './connection';
 import { latestVersion } from './migrations';
 import { restoreBackupTo } from './backup';

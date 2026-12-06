@@ -19,8 +19,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
-import { app } from 'electron';
-import { getDb, getDbPath } from './connection';
+import { getDb, getDbPath, userDataDir } from './connection';
 import { secureRead, secureSet, secureReadSync, secureSetSync } from '../secure-store';
 import { b2bMetaGet, b2bMetaSet } from './b2b-tables';
 
@@ -105,7 +104,7 @@ function decryptBufferWithKey(enc: Buffer, key: Buffer): Buffer {
 // ---------- 路径与命名 ----------
 
 export function backupDir(): string {
-  return path.join(app.getPath('userData'), 'backups');
+  return path.join(userDataDir(), 'backups');
 }
 
 function stampFor(kind: BackupKind, now: Date): string {

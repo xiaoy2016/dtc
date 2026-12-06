@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <title>智客采集助手</title>
+  <style>
+    body { width: 300px; margin: 0; padding: 14px; font: 13px/1.6 -apple-system, "PingFang SC", sans-serif; color: #1f2937; }
+    h1 { font-size: 14px; margin: 0 0 10px; }
+    .status { padding: 8px 10px; border-radius: 8px; margin-bottom: 12px; }
+    .ok { background: #ecfdf5; color: #047857; }
+    .bad { background: #fef2f2; color: #b91c1c; }
+    label { display: block; margin-bottom: 4px; color: #6b7280; }
+    input { width: 100%; box-sizing: border-box; padding: 7px 9px; border: 1px solid #d1d5db; border-radius: 8px; font-family: ui-monospace, monospace; font-size: 12px; }
+    button { width: 100%; margin-top: 10px; padding: 8px 0; border: 0; border-radius: 8px; background: #2563eb; color: #fff; cursor: pointer; }
+    button:hover { background: #1d4ed8; }
+    .hint { margin-top: 10px; color: #9ca3af; font-size: 12px; }
+  </style>
+</head>
+<body>
+  <h1>智客采集助手</h1>
+  <div id="status" class="status bad">读取状态中…</div>
+  <label for="token">连接令牌（智客客户端自动生成）</label>
+  <input id="token" type="text" placeholder="粘贴 64 位连接令牌" autocomplete="off" spellcheck="false" />
+  <button id="save">保存并连接</button>
+  <div class="hint">令牌位置：智客客户端 MCP 工具 zhike_ext_token，或桥启动日志。</div>
+  <script src="popup.js"></script>
+</body>
+</html>

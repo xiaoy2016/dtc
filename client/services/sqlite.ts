@@ -1,10 +1,10 @@
 /**
  * SQLite 数据库服务 —— barrel 转出口（纯机械拆分：原单文件实现按域移至 ./db/，
- * 本文件只负责转出，保持既有 import 方（main.ts、b2b.ts、mining/*、b2b-sites.ts、
- * browse-logger.ts、测试等）的引用路径与导出面完全不变。
+ * 本文件只负责转出，保持既有 import 方（main.ts、mining/*、测试等）
+ * 的引用路径与导出面完全不变。
  *
  * 依赖方向（单向无环）：
- *   connection ← leads / comment-leads / tickets / contracts / b2b-tables
+ *   connection ← leads / comment-leads / tickets / contracts / b2b-tables（仅 meta）
  *   （v0.4 T-DL-004：运营域 db/ops.ts 已随 schedule_items/publish_records 等表下线删除）
  *   leads → contracts；comment-leads → leads
  */

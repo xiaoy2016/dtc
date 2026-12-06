@@ -16,7 +16,7 @@
  *   - 后台动作（生命周期清理/备份恢复）记 actor='backend-task'、entry='background'
  */
 import { getDb } from './connection';
-import { maskPII } from '../../shared/untrusted';
+import { maskPII, redactLog } from '../../shared/untrusted';
 
 export type AuditActor = 'local-user' | 'agent' | 'backend-task';
 export type AuditEntry = 'agent' | 'tool-view' | 'background';
@@ -65,10 +65,11 @@ export interface AuditRow {
 
 function summarize(summary: Record<string, unknown> | undefined): string {
   if (!summary || Object.keys(summary).length === 0) return '';
-  // 摘要截断 + 脱敏：字符串值过 maskPII（§8.6 敏感字段不进审计明文）
+  // 摘要截断 + 双层脱敏：redactLog（API key/token/Bearer/路径——A-10-1：此前只接 maskPII，
+  // 密钥类明文会落审计表，违背文件头「不记录 API Key」口径）→ maskPII（身份证/银行卡）
   const safe: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(summary)) {
-    safe[k] = typeof v === 'string' ? maskPII(v) : v;
+    safe[k] = typeof v === 'string' ? maskPII(redactLog(v)) : v;
   }
   let json = JSON.stringify(safe);
   if (json.length > 2000) json = `${json.slice(0, 2000)}…(truncated)`;

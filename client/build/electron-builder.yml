@@ -11,8 +11,6 @@ files:
   - package.json
 
 asar: true
-asarUnpack:
-  - output/dist-electron/bin/**
 
 mac:
   target:

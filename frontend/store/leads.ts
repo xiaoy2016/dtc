@@ -62,14 +62,6 @@ export interface LeadState {
   /** 人工复核（FR-E8.2）：追加 reviewHistory 并更新质量标签，主进程返回更新后的完整记录 */
   reviewQuality: (id: string, review: LeadQualityReviewInput) => Promise<void>;
 
-  /**
-   * 一次性迁移入口：把 capture store 的 pool 写入 leads 表
-   * 已存在的（同 id）会被忽略，不会覆盖用户跟进历史
-   */
-  migrateFromCapture: (
-    pool: Array<{ id: string; name: string; source: string; demand: string; score: number; reply: string; fromCaptureId: string; createdAt: string }>
-  ) => Promise<{ inserted: number; skipped: number }>;
-
   /** 调试用 */
   setItemsForTest: (items: LeadRecord[]) => void;
 }
@@ -185,40 +177,6 @@ export const useLeadsStore = create<LeadState>()((set, get) => ({
   undoMerge: async (mergeId) => {
     await bridge.lead.undoMerge(mergeId);
     await get().reload();
-  },
-
-  migrateFromCapture: async (pool) => {
-    if (!pool.length) return { inserted: 0, skipped: 0 };
-
-    // 先查出已存在的 id
-    const existingIds = new Set((await bridge.lead.list()).map((r) => r.id));
-
-    const toInsert: LeadInsertInput[] = [];
-    let skipped = 0;
-    for (const p of pool) {
-      if (existingIds.has(p.id)) {
-        skipped++;
-        continue;
-      }
-      const score = p.score ?? 0;
-      toInsert.push({
-        id: p.id,
-        name: p.name,
-        source: p.source,
-        demand: p.demand,
-        grade: score >= 75 ? 'A' : score >= 55 ? 'B' : 'C',
-        fromCaptureId: p.fromCaptureId,
-        initialScore: score,
-        suggestedReply: p.reply ?? '',
-        createdAt: p.createdAt,
-      });
-    }
-
-    if (toInsert.length) {
-      await bridge.lead.batchInsert(toInsert);
-    }
-    await get().reload();
-    return { inserted: toInsert.length, skipped };
   },
 
   setItemsForTest: (items) => set({ items, loaded: true }),

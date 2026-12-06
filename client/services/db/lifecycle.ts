@@ -17,8 +17,7 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import { app } from 'electron';
-import { getDb } from './connection';
+import { getDb, userDataDir } from './connection';
 import { b2bMetaGet, b2bMetaSet } from './b2b-tables';
 import { recordAudit } from './audit';
 
@@ -79,9 +78,11 @@ function countSafe(d: any, table: string, where: string, cutoff: string): number
     .c;
 }
 
-/** userData 下的过期文件资产目录（原始证据类，按 mtime 判过期） */
+/** userData 下的过期文件资产目录（原始证据类，按 mtime 判过期）。
+ *  A-10-2：经 connection.userDataDir()（env 感知）取目录——去掉顶层 electron 导入，
+ *  与 backup/restore 同治理口径（db 层全链 electron-free，真库测试可直接运行）。 */
 function fileAssetDirs(): string[] {
-  const root = app.getPath('userData');
+  const root = userDataDir();
   return [path.join(root, 'evidence'), path.join(root, 'captures')];
 }
 

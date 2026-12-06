@@ -41,13 +41,14 @@ frontend/
   lib/              桥接与工具函数
   types.ts          业务数据类型
 docs/
-  工作流.html      全库唯一入口 + 唯一工作流（ENTRY 启动 / SPEC A~G 规范 / 运行态日志）
-  需求/         阶段产物：1-规划 / 2-清单 / 3-PRD / 4-Agent设计 / 5-线索质量设计
-  测试/         阶段⑦产物：获客执行台.html（测试规划 v3.0）
-  测试/         现行测试口径（获客执行台测试规划）
+  工作流/         开发流程入口：00-总纲（唯一工作流）/ 01-架构现状 / 02-版本路线图 / 03-任务拆分 / 21-进度台账（断点）
+  spec/           阶段产物：需求/设计小文档
+.trae/
+  skills/zhike-dtc/  Agent 操作手册（MCP 工具清单 / schema / 应用生命周期脚本）
+  documents/         历史重构计划（mining / b2b 删除 / 结构重组）
 test/
-  b2b/              B2B 获客 vitest 测试（npm test）
-  ops/              运营模块 vitest 测试（npm test）
+  rpa/              评论采集 RPA 纯逻辑回归测试（规则引擎/去重/脚本契约/审计/解析脚本）
+  b2b/ ops/         历史域用例（npm test，按 vitest.config.ts include 恢复）
 ```
 
 > 历史版本文档（v0.1/v0.2）不落盘归档，由 git 历史追溯。

@@ -1,8 +1,17 @@
 import path from 'node:path';
-import { app, BrowserWindow, dialog, ipcMain, Menu, session, shell, Notification } from 'electron';
+import { existsSync } from 'node:fs';
+import {
+  app,
+  BrowserWindow,
+  dialog,
+  ipcMain,
+  Menu,
+  session,
+  shell,
+  Notification,
+} from 'electron';
 import fsp from 'node:fs/promises';
 import type {
-  LLMRequest,
   OpenFileOptions,
   SaveFileOptions,
   CommentLeadStage,
@@ -13,11 +22,7 @@ import {
   secureGet,
   secureSet,
   secureRemove,
-  secureRead,
 } from './services/secure-store';
-import { SECURE_KEY } from './shared/secure-keys';
-import { chat } from './services/llm';
-import { ocrIsAvailable, ocrRecognize } from './services/ocr';
 import {
   getDb,
   leadList,
@@ -61,28 +66,16 @@ import {
   commentLeadImportAtomic,
   commentLeadRemove,
   commentLeadStats,
-  followupInsert,
-  followupListByLead,
-  followupListDue,
-  followupComplete,
-  followupRemove,
-  b2bResetWorkflow,
   maybeRunScheduledBackups,
 } from './services/sqlite';
-import { evidenceAttach, evidenceList, evidenceRemove } from './services/mining/evidence';
-import * as miningService from './services/mining';
-import * as accountsService from './services/accounts';
 import { generateCoverImage } from './services/cover-image';
-import { openInAppBrowser, setBrowserParent } from './services/inapp-browser';
-import { setContainerHost, setEmbeddedBounds } from './services/publish/browser/container';
-import { registerBrowserControlIpc } from './services/browser-control';
-import * as b2bService from './services/b2b';
-import * as b2bV3 from './services/b2b-v3';
+import { registerRpaIpc } from './services/comment-rpa';
+import { startClientMcp, stopClientMcp } from './services/mcp-http/bootstrap';
+import { startBridge, stopBridge } from './services/bridge/browser-bridge';
 import { lifecyclePreview, purgeExpired, type LifecyclePreview } from './services/db/lifecycle';
 import { auditQuery } from './services/db/audit';
 import { listBackups } from './services/db/backup';
 import { restoreBackupFile } from './services/db/restore';
-import { setCruiseEventSender } from './services/b2b/cruise-engine';
 
 // ── 证书容错：仅放行已知平台域名，不全局放行 ──
 const CERT_ALLOW_DOMAINS = [
@@ -107,16 +100,21 @@ app.on('certificate-error', (_e: any, _webContents: any, url: string, _error: an
 const isDev = process.env.NODE_ENV === 'development';
 const DEV_URL = 'http://127.0.0.1:5199';
 
+// 应用图标母版：开发态用于窗口/Dock；打包态该文件不在包内，由 electron-builder 注入 app icon
+const APP_ICON = path.join(app.getAppPath(), 'client/build/resources/icon.png');
+
 let mainWindow: BrowserWindow | null = null;
 
 function createWindow() {
+  // 应用图标：打包态由 electron-builder 注入 app icon；开发态/Win/Linux 显式指定窗口图标
   const win = new BrowserWindow({
     title: '智客 DTC',
     width: 1440,
     height: 900,
     minWidth: 1080,
     minHeight: 680,
-    backgroundColor: '#F8FAFC',
+    backgroundColor: '#F7F9FC', // 品牌云白
+    ...(existsSync(APP_ICON) ? { icon: APP_ICON } : {}),
     show: false,
     titleBarStyle: 'hiddenInset',
     titleBarOverlay: false,
@@ -126,13 +124,15 @@ function createWindow() {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: false,
-      // 获客执行台内嵌浏览器：<webview> 加载第三方页（无 preload / 无 Node 桥接）
-      webviewTag: true,
       spellcheck: false,
     },
   });
 
-  win.once('ready-to-show', () => win.show());
+  // 默认最大化启动（保证宽视口；平台弹层在窄窗会切移动式排版）
+  win.once('ready-to-show', () => {
+    win.maximize();
+    win.show();
+  });
 
   if (isDev) {
     void win.loadURL(DEV_URL);
@@ -151,10 +151,6 @@ function createWindow() {
   });
 
   mainWindow = win;
-  // 内置浏览器窗口以主窗为父窗口
-  setBrowserParent(() => mainWindow);
-  // 内嵌执行现场（挖掘/互动自动化）挂载到主窗口
-  setContainerHost(() => mainWindow);
   return win;
 }
 
@@ -198,6 +194,11 @@ async function promptLifecyclePurge(win: BrowserWindow | null): Promise<void> {
 }
 
 app.whenReady().then(() => {
+  // 开发态让 macOS Dock 显示品牌图标（打包态由 electron-builder 注入，无需设置）
+  if (process.platform === 'darwin' && app.dock && existsSync(APP_ICON)) {
+    app.dock.setIcon(APP_ICON);
+  }
+
   // 迁移 fail-closed（T-07-004，ADR-0015）：结构迁移失败 → 弹窗报错 + 退出，
   // 禁止半迁移状态继续写库；备份文件位于 userData/backups/（pre-migrate 档可恢复）
   try {
@@ -221,10 +222,8 @@ app.whenReady().then(() => {
   // 代理容错：系统代理配置了但代理软件未运行 → 浏览相关会话降级直连（防 ERR_PROXY_CONNECTION_FAILED 白屏）
   void (async () => {
     const { applyProxyFallback } = await import('./services/proxy-fallback');
-    for (const p of [session.defaultSession, session.fromPartition('persist:embed-browser')]) {
-      const r = await applyProxyFallback(p);
-      if (r === 'direct') console.log('[proxy] 系统代理不可达，已降级直连');
-    }
+    const r = await applyProxyFallback(session.defaultSession);
+    if (r === 'direct') console.log('[proxy] 系统代理不可达，已降级直连');
   })();
 
   // macOS 保留原生最小化/最大化快捷键，去掉冗余菜单项
@@ -240,18 +239,21 @@ app.whenReady().then(() => {
   registerIpc();
   createWindow();
 
-  // 启动登录态探测（T-AC-010）：延迟 1.5s 避开启动 IO 高峰——失效自动置 expired，
-  // 新增失效推渲染层（Agent 对话注入重登提醒 + 账号页徽标刷新）；失败不阻塞启动
-  setTimeout(() => {
-    accountsService
-      .verifyAccountSessions()
-      .then((delta) => {
-        if (delta.expired.length > 0) {
-          try { mainWindow?.webContents.send('accounts:loginExpired', delta.expired); } catch {}
-        }
-      })
-      .catch(() => undefined);
-  }, 1500);
+  // 数据生命周期清理提示（T-07-005，ADR-0016）——必须在 createWindow 之后调用：
+  // 此前放在 registerIpc 尾部（先于 createWindow 执行），mainWindow 尚为 null，
+  // dialog.showMessageBox(null) 抛错被 try/catch 吞掉 → 启动提示从未显示过（A-8-1）
+  void promptLifecyclePurge(mainWindow);
+
+  /* V11-T2：客户端启动 = MCP 启动（内嵌 MCP HTTP，WorkBuddy 经 bridge.mjs 接入指挥）。
+     失败不阻塞客户端本地使用（桥接器侧会给出可读错误）。 */
+  startClientMcp()
+    .then((port) => console.log(`[mcp-http] 内嵌 MCP 已启动：http://127.0.0.1:${port}`))
+    .catch((err) => console.error('[mcp-http] 启动失败：', err));
+
+  // B1 浏览器桥（唯一采集通道 = 用户本地 Chrome + MV3 扩展）：启动失败不阻塞客户端本地使用
+  startBridge()
+    .then((port) => console.log(`[bridge] 浏览器桥已启动：ws://127.0.0.1:${port}/ws`))
+    .catch((err) => console.error('[bridge] 启动失败：', err));
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
@@ -264,17 +266,15 @@ app.on('window-all-closed', () => {
 
 app.on('before-quit', () => {
   void store.flush();
-  // 清理所有浏览器登录窗口（session 仍保留在磁盘）
-  accountsService.listOpenLoginWindows().forEach((w: { accountId: string }) => {
-    try { accountsService.closeLoginWindow(w.accountId); } catch {}
-  });
+  // 停止内嵌 MCP HTTP 服务（清理端口文件）
+  stopClientMcp();
+  // 停止浏览器桥（断开扩展连接 + 拒绝在途命令）
+  stopBridge();
 });
 
 /* ------------------------------------------------------------------ */
 /* IPC                                                                 */
 /* ------------------------------------------------------------------ */
-
-const controllers = new Map<string, AbortController>();
 
 function registerIpc() {
   /* 系统级消息通知（工单提醒等） */
@@ -364,27 +364,6 @@ function registerIpc() {
   });
   ipcMain.handle('shell:showItemInFolder', (_e, p: string) => shell.showItemInFolder(p));
 
-  ipcMain.handle('llm:chat', async (_e, request: LLMRequest) => {
-    const signalId = request.signalId ?? `req_${Date.now()}`;
-    const controller = new AbortController();
-    controllers.set(signalId, controller);
-    try {
-      // API Key 只存在主进程加密区；request.apiKey 为遗留字段，一律忽略
-      const apiKey = await secureRead(SECURE_KEY.aiApiKey);
-      return await chat({ ...request, apiKey }, controller.signal);
-    } finally {
-      controllers.delete(signalId);
-    }
-  });
-
-  ipcMain.handle('llm:abort', (_e, signalId: string) => {
-    controllers.get(signalId)?.abort();
-    controllers.delete(signalId);
-  });
-
-  ipcMain.handle('ocr:isAvailable', () => ocrIsAvailable());
-  ipcMain.handle('ocr:recognize', (_e, base64: string) => ocrRecognize(base64));
-
   /* ---------- Leads 线索 ---------- */
 
   ipcMain.handle('lead:list', (_e, query) => leadList(query ?? {}));
@@ -455,22 +434,9 @@ function registerIpc() {
   ipcMain.handle('contract:clear', () => contractClear());
   ipcMain.handle('contract:count', () => contractCount());
 
-  /* ---------- Browser 内置浏览器 ---------- */
+  /* ---------- 评论采集 RPA（只读 · 固定路径 · 零大模型 · 浏览器随客户端） ---------- */
 
-  ipcMain.handle('browser:open', (_e, url: string, title?: string) => {
-    openInAppBrowser(url, title);
-  });
-
-  /* ---------- EmbedHost 内嵌执行现场（获客挖掘/互动，不弹窗） ---------- */
-
-  // 渲染层上报执行现场面板区域；宽/高为 0 = 面板被关闭（解除挂载并中止等待）
-  ipcMain.handle('embed-host:bounds', (_e, rect: { x: number; y: number; width: number; height: number }) => {
-    setEmbeddedBounds(rect);
-  });
-
-  /* ---------- BrowserCtl 浏览器控制标准接口（内容获取 / 操作 / 巡视） ---------- */
-
-  registerBrowserControlIpc();
+  registerRpaIpc();
 
   /* ---------- IPC 错误处理助手（数据型/结果型通道统一收口） ---------- */
 
@@ -505,70 +471,6 @@ function registerIpc() {
     }
   };
 
-  /* ---------- B端企业获客流水线（智能获客 3.0：画像→采集→清洗→信号→评分→入表） ---------- */
-
-  ipcMain.handle('b2b:icpGet', guard(() => b2bService.b2bIcpGetProfile()));
-  ipcMain.handle('b2b:icpSave', guard((_e: any, profile: any) => b2bService.b2bIcpSave(profile)));
-  ipcMain.handle('b2b:sourceList', guard(() => b2bService.b2bSourceListAll()));
-  ipcMain.handle('b2b:sourceSave', guard((_e: any, source: any) => b2bService.b2bSourceSave(source)));
-  ipcMain.handle('b2b:sourceRemove', guard((_e: any, id: string) => b2bService.b2bSourceRemoveById(id)));
-  ipcMain.handle('b2b:sourceEnsureDefaults', guard(() => b2bService.b2bSourceEnsureDefaults()));
-  ipcMain.handle('b2b:collect', guard(() =>
-    b2bService.b2bCollect((p) => {
-      try { mainWindow?.webContents.send('b2b:progress', p); } catch {}
-    })
-  ));
-  // ④ 自动巡航：对人工调整后的当前页执行（进度仍走 b2b:progress，轮次语义）
-  ipcMain.handle('b2b:cruise', guard((_e: any, input: any) =>
-    b2bService.b2bCruise(input, (p) => {
-      try { mainWindow?.webContents.send('b2b:progress', p); } catch {}
-    })
-  ));
-  // ④ 人盯盘单步：对当前页一次「轨迹→快照→AI 整理→入库」，用户翻页后可再点
-  ipcMain.handle('b2b:cruiseHumanStep', guard((_e: any, input: any) =>
-    b2bService.b2bCruiseHumanStep(input, (p) => {
-      try { mainWindow?.webContents.send('b2b:progress', p); } catch {}
-    })
-  ));
-  // ④ 巡航中止：轮次/页面边界即时生效
-  ipcMain.handle('b2b:cruiseStop', guard(() => b2bService.b2bCruiseStop()));
-  ipcMain.handle('b2b:companyList', guard((_e: any, query: any) => b2bService.b2bCompanyListFiltered(query)));
-  ipcMain.handle('b2b:companyIgnore', guard((_e: any, id: string) => b2bService.b2bCompanyIgnore(id)));
-  ipcMain.handle('b2b:pushToCrm', guard((_e: any, minScore: number) => b2bService.b2bPushToCrm(minScore)));
-  ipcMain.handle('b2b:pushOne', guard((_e: any, id: string) => b2bService.b2bPushOne(id)));
-  ipcMain.handle('b2b:resetWorkflow', guard(() => b2bResetWorkflow()));
-
-  /* ---------- B2B V3：网站池 / 浏览日志 / 巡航会话（WP-01 骨架，WP-02/03/08 逐个实装） ---------- */
-  ipcMain.handle('b2b:sites.list', guard(() => b2bV3.sitesList()));
-  ipcMain.handle('b2b:sites.upsert', guard((_e: any, site: any) => b2bV3.sitesUpsert(site)));
-  ipcMain.handle('b2b:sites.remove', guard((_e: any, id: string) => b2bV3.sitesRemove(id)));
-  ipcMain.handle('b2b:sites.toggle', guard((_e: any, id: string, enabled: boolean) => b2bV3.sitesToggle(id, enabled)));
-  ipcMain.handle('b2b:sites.ensureDefaults', guard(() => b2bV3.sitesEnsureDefaults()));
-  ipcMain.handle('b2b:blog.list', guard((_e: any, query: any) => b2bV3.blogList(query)));
-  ipcMain.handle('b2b:blog.detail', guard((_e: any, id: string) => b2bV3.blogDetail(id)));
-  ipcMain.handle('b2b:blog.export', guard((_e: any, opts: any) => b2bV3.blogExport(opts)));
-  ipcMain.handle('b2b:blog.purge', guard((_e: any, days: number) => b2bV3.blogPurge(days)));
-  ipcMain.handle('b2b:blog.stats', guard((_e: any, query: any) => b2bV3.blogStats(query)));
-  ipcMain.handle('b2b:blog.feedback', guard((_e: any, id: string, fb: any) => b2bV3.blogFeedback(id, fb)));
-  // digest 单阶段重算（T-07-006，ADR-0017）：派生摘要凭原始 blocks 重建，同 id UPSERT
-  ipcMain.handle('b2b:digestRecompute', guard((_e: any, digestId: string, ai: any) => b2bV3.digestRecompute(digestId, ai)));
-  ipcMain.handle('b2b:session.start', guard((_e: any, input: any) => b2bV3.sessionStart(input)));
-  ipcMain.handle('b2b:session.pause', guard(() => b2bV3.sessionPause()));
-  ipcMain.handle('b2b:session.resume', guard(() => b2bV3.sessionResume()));
-  ipcMain.handle('b2b:session.stop', guard(() => b2bV3.sessionStop()));
-  ipcMain.handle('b2b:session.status', guard(() => b2bV3.sessionStatus()));
-  ipcMain.handle('b2b:session.loginStates', guard(() => b2bV3.sessionLoginStates()));
-  // 恢复决策（T-F4-005，ADR-0014）：恢复是用户显式决策——决策卡三选项，引擎永不静默续跑
-  ipcMain.handle('b2b:cruiseRecoveryList', guard(() => b2bV3.recoveryList()));
-  ipcMain.handle('b2b:cruiseRecover', guard((_e: any, mode: string, webContentsId?: number) =>
-    b2bV3.recoveryDecide(mode as never, webContentsId)
-  ));
-
-  // V3 巡航事件通道（T-08-065）：引擎 → 渲染层 b2b:cruise-event
-  setCruiseEventSender((ev) => {
-    try { mainWindow?.webContents.send('b2b:cruise-event', ev); } catch { /* 主窗销毁中 */ }
-  });
-
   // 数据生命周期（T-07-005，ADR-0016）：到期清理前提示 → 用户确认后执行
   // （取代旧「启动静默清理 30 天浏览日志」，保留期按决议：原始 180/派生 90/会话 30/审计 180）
   ipcMain.handle('app:lifecyclePreview', guard(() => lifecyclePreview()));
@@ -593,27 +495,12 @@ function registerIpc() {
     const result = await restoreBackupFile(backupFile);
     return { cancelled: false, ...result };
   }));
-  void promptLifecyclePurge(mainWindow);
 
   // 备份调度（T-07-003，ADR-0019）：启动时检查每日/每周档位是否到期，失败不阻塞启动
   maybeRunScheduledBackups().catch(() => undefined);
   setInterval(() => {
     maybeRunScheduledBackups().catch(() => undefined);
   }, 24 * 3600 * 1000).unref?.();
-
-  /* ---------- Channel 渠道账号（获客采集依赖，账号 CRUD/凭证 + 登录窗口） ---------- */
-
-  /* ---------- 采集账号域（ADR-0021 T-AC-001，accounts.* 通道） ---------- */
-  ipcMain.handle('accounts:list', guard(() => accountsService.listAccounts()));
-  ipcMain.handle('accounts:save', guard((_e: any, input: any) => accountsService.saveAccount(input)));
-  ipcMain.handle('accounts:remove', guard((_e: any, id: string) => accountsService.removeAccount(id)));
-  // 参与巡航开关（T-AC-010）
-  ipcMain.handle('accounts:setEnabled', guard((_e: any, id: string, enabled: boolean) =>
-    accountsService.setAccountEnabled(id, enabled)
-  ));
-  ipcMain.handle('accounts:openLoginWindow', safe((_e: any, id: string) => accountsService.openLoginWindow(id)));
-  ipcMain.handle('accounts:closeLoginWindow', safe((_e: any, id: string) => accountsService.closeLoginWindow(id)));
-  ipcMain.handle('accounts:listOpenLoginWindows', guard(() => accountsService.listOpenLoginWindows()));
 
   /* ---------- 封面图（OP-30 文章投放配图：文生图 → 落盘 → 随投放载荷进编辑器） ---------- */
   ipcMain.handle('cover:generate', safe((_e: any, title: string, platformLabel: string) => generateCoverImage(title, platformLabel)));
@@ -639,46 +526,5 @@ function registerIpc() {
   ipcMain.handle('commentLead:remove', guard((_e: any, id: string) => commentLeadRemove(id)));
   ipcMain.handle('commentLead:stats', guard(() => commentLeadStats()));
 
-  /* ---------- 获客执行域（挖掘引擎 / 建联执行器，A01/A02 节点接线） ---------- */
-  ipcMain.handle('mining:getConfig', guard(() => miningService.miningGetConfig()));
-  ipcMain.handle('mining:saveConfig', guard((_e: any, config: any) => miningService.miningSaveConfig(config)));
-  ipcMain.handle('mining:run', guard((_e: any, input: any) => miningService.miningRun(input)));
-  ipcMain.handle('mining:abort', guard(() => miningService.miningAbort()));
-  ipcMain.handle('mining:cruiseStatus', guard(() => miningService.miningCruiseStatus()));
-  ipcMain.handle('mining:pullShots', guard(() => miningService.pullShots()));
-  ipcMain.handle('mining:getShotImage', guard((_e: any, shotId: string) => miningService.getShotImage(shotId)));
-  ipcMain.handle('mining:reportShotAnalysis', guard((_e: any, report: any) => miningService.reportShotAnalysis(report)));
-  // T-AC-006 线索质检入库闸门：渲染层 qualified 证据唯一入库通道
-  ipcMain.handle('mining:intake', guard((_e: any, input: any) => miningService.miningIntake(input)));
-  ipcMain.handle('mining:pendingActions', guard(() => miningService.miningPendingActions()));
-  ipcMain.handle('mining:dismissPending', guard((_e: any, id: string, kind: string) =>
-    miningService.miningDismissPending(id, kind as 'reply' | 'dm')
-  ));
-  ipcMain.handle('mining:runEngagement', guard(() => miningService.miningRunEngagement()));
-  ipcMain.handle('mining:confirmSend', guard((_e: any, id: string, kind: string, text: string) =>
-    miningService.miningConfirmSend(id, kind as 'reply' | 'dm', text)
-  ));
-  ipcMain.handle('mining:markContacted', guard((_e: any, id: string, contact: string) =>
-    miningService.miningMarkContacted(id, contact)
-  ));
-  ipcMain.handle('mining:captureEvidence', guard((_e: any, leadId: string) =>
-    miningService.captureEvidence(leadId)
-  ));
-  ipcMain.handle('mining:captchaState', guard(() => miningService.getCaptchaState()));
-  ipcMain.handle('mining:resolveCaptcha', guard(() => miningService.resolveCaptcha()));
-  ipcMain.handle('mining:runSelfTest', guard(() => miningService.runSelfTest()));
 
-  /* ---------- 截图证据 / 跟进（获客执行台 v1.0 · doc5） ---------- */
-  ipcMain.handle('commentEvidence:attach', guard(
-    (_e: any, leadId: string, base64: string, opts?: any) =>
-      evidenceAttach(leadId, base64, opts ?? {})
-  ));
-  ipcMain.handle('commentEvidence:list', guard((_e: any, leadId: string) => evidenceList(leadId)));
-  ipcMain.handle('commentEvidence:remove', guard((_e: any, id: string) => evidenceRemove(id)));
-
-  ipcMain.handle('followup:add', guard((_e: any, input: any) => followupInsert(input)));
-  ipcMain.handle('followup:listByLead', guard((_e: any, leadId: string) => followupListByLead(leadId)));
-  ipcMain.handle('followup:due', guard(() => followupListDue()));
-  ipcMain.handle('followup:complete', guard((_e: any, id: string) => followupComplete(id)));
-  ipcMain.handle('followup:remove', guard((_e: any, id: string) => followupRemove(id)));
 }

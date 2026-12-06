@@ -2,13 +2,9 @@ import React from 'react';
 import {
   UserPlus,
   FileText,
-  TrendingUp,
   Ticket,
-  Radar,
-  Settings,
   Building2,
-  BotMessageSquare,
-  ScanFace,
+  ScanSearch,
 } from 'lucide-react';
 import { NavItem } from '../types';
 import { cn } from '@/lib/utils';
@@ -22,15 +18,16 @@ interface TabNavProps {
   setActiveTab: (tab: string) => void;
 }
 
-const NAV_ITEMS: NavItem[] = [
-  { id: 'marketing', label: 'AI 助手', icon: TrendingUp },
-  { id: 'acquisition', label: 'B端获客', icon: Radar },
-  { id: 'mining', label: '获客执行台', icon: BotMessageSquare },
-  { id: 'accounts', label: '采集账号', icon: ScanFace },
+/**
+ * 模块 Tab 清单（v11 契约：客户端仅保留 4 个执行型 tab）。
+ * AI 助手与设置已移交 WorkBuddy（经 MCP 完整操控，见 工作流/v11/03-设计方案.md）；
+ * 采集账号页已随账号浏览器域删除（唯一采集通道 = 用户本地 Chrome + MV3 扩展）。
+ */
+export const TABS: NavItem[] = [
+  { id: 'comment-rpa', label: '评论复核', icon: ScanSearch },
   { id: 'leads', label: '线索管理', icon: UserPlus },
   { id: 'tickets', label: '服务追踪', icon: Ticket },
   { id: 'ltc', label: 'LTC 转化', icon: FileText },
-  { id: 'settings', label: '设置', icon: Settings },
 ];
 
 export default function TabNav({ children, activeTab, setActiveTab }: TabNavProps) {
@@ -42,7 +39,7 @@ export default function TabNav({ children, activeTab, setActiveTab }: TabNavProp
         <div className="flex items-center justify-between h-14 w-full">
           <div className="flex items-center h-full">
             <div className="flex items-center gap-1 h-full">
-              {NAV_ITEMS.map((item) => (
+              {TABS.map((item) => (
                 <button
                   key={item.id}
                   onClick={() => setActiveTab(item.id)}
@@ -83,9 +80,9 @@ export default function TabNav({ children, activeTab, setActiveTab }: TabNavProp
         </div>
       </nav>
 
-      {/* 内容区 */}
+      {/* 内容区（留白收窄：给获客执行台等宽内容模块让出更多空间） */}
       <main className="flex-1 overflow-y-auto w-full">
-        <div className="p-8 w-full">
+        <div className="p-4 w-full">
           <motion.div
             key={activeTab}
             initial={{ opacity: 0, y: 10 }}

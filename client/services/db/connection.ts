@@ -18,11 +18,32 @@
 
 import path from 'node:path';
 import fs from 'node:fs';
-import { app } from 'electron';
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const Database = require('better-sqlite3');
 import { runMigrations, registerMigration } from './migrations';
 import { normalizeNickname } from '../../shared/lead-normalize';
+
+/**
+ * userData 目录解析：
+ *   1) 环境变量 ZHIKE_USER_DATA_DIR（测试/诊断用真实目录，非 mock——指向的库就是生产同款
+ *      better-sqlite3 文件并跑同款迁移链）；
+ *   2) Electron app.getPath('userData')（生产唯一路径）。
+ * 惰性 require electron：本模块在 vitest node 环境也被真实加载（去 mock 化），顶层 import electron
+ * 会在非 Electron 环境拿到 undefined/字符串导出；惰性取用保证两条环境都拿到真实值。
+ */
+function resolveUserDataDir(): string {
+  const envDir = process.env.ZHIKE_USER_DATA_DIR;
+  if (envDir) return envDir;
+  // eslint-disable-next-line @typescript-eslint/no-var-requires
+  const { app } = require('electron') as { app?: { getPath(name: string): string } };
+  if (!app) throw new Error('ZHIKE_USER_DATA_DIR 未设置且不在 Electron 主进程内（无法定位 userData）');
+  return app.getPath('userData');
+}
+
+/** userData 目录（供 backup 等兄弟模块取真实目录；env 优先，见 resolveUserDataDir 注记） */
+export function userDataDir(): string {
+  return resolveUserDataDir();
+}
 
 // v1 baseline 注册（ADR-0015）：完整基线 schema 原样收编为第一条迁移
 registerMigration({
@@ -94,7 +115,7 @@ registerMigration({
 // v5（T-AC-001，ADR-0021）：采集账号域独立。
 // 发布语义的 channel_accounts（凭证/mode/token_cache/disabled 状态）退场，账号域改为
 // collector_accounts（id/platform/name/status 三态/last_checked，无凭证字段——登录态本体
-// 在浏览器会话分区 persist:channel-*，见 services/accounts/account-store.ts）。
+// 在浏览器会话分区 persist:channel-*；账号浏览器服务域已删除，仅表保留历史数据）。
 // 搬迁仅保留采集语义字段（id 原样保留：comment_leads.channel_account_id 引用不断链），
 // status 全置 unverified（发布态不适用于采集健康度语义，需重新扫码验证）；
 // pre-migrate 备份（runMigrations 框架）先行，旧数据可回溯。
@@ -284,7 +305,7 @@ let db: any = null;
 /** 获取共享数据库连接（采集账号存储等兄弟模块复用） */
 export function getDb() {
   if (db) return db;
-  const userDataPath = app.getPath('userData');
+  const userDataPath = resolveUserDataDir();
   const dbPath = path.join(userDataPath, 'ops.db');
 
   // 确保目录存在
@@ -1026,6 +1047,5 @@ export function safeParse<T>(raw: string, fallback: T): T {
 // ---------- 数据库文件路径（调试用） ----------
 
 export function getDbPath(): string {
-  const userDataPath = app.getPath('userData');
-  return path.join(userDataPath, 'ops.db');
+  return path.join(resolveUserDataDir(), 'ops.db');
 }

@@ -188,7 +188,7 @@ export function leadBatchInsert(items: LeadInsert[]): string[] {
   const d = getDb();
   const now = new Date().toISOString();
   const stmt = d.prepare(`
-    INSERT OR IGNORE INTO leads
+    INSERT INTO leads
       (id, name, phone, source, grade, demand, budget, status,
        next_follow_up, follow_up_count, follow_up_history, is_customer_created,
        from_capture_id, initial_score, suggested_reply,
@@ -198,7 +198,10 @@ export function leadBatchInsert(items: LeadInsert[]): string[] {
        @nextFollowUp, 0, '[]', 0,
        @fromCaptureId, @initialScore, @suggestedReply,
        @createdAt, @updatedAt)
+    ON CONFLICT(id) DO NOTHING
   `);
+  // A-6-1：显式冲突目标替换 INSERT OR IGNORE（同 A-3-4 纪律）——主键去重语义保留，
+  // 其余约束违规恢复为真报错，不再整行静默吞
   const tx = d.transaction((rows: LeadInsert[]) => {
     for (const r of rows) {
       stmt.run({

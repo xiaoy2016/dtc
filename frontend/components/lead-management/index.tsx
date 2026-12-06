@@ -1,6 +1,5 @@
 import { useState, useMemo, useEffect } from 'react';
 import { AnimatePresence } from 'motion/react';
-import { useCaptureStore } from '@/store/capture';
 import { useLeadsStore, type LeadRecord, type LeadGrade } from '@/store/leads';
 import { useContractsStore } from '@/store/contracts';
 import { useTicketsStore } from '@/store/tickets';
@@ -38,31 +37,18 @@ export default function LeadManagement() {
   const updating = useLeadsStore((s) => s.update);
   const upsertOne = useLeadsStore((s) => s.upsert);
   const removing = useLeadsStore((s) => s.remove);
-  const migrating = useLeadsStore((s) => s.migrateFromCapture);
   const convertToContract = useLeadsStore((s) => s.convertToContract);
   const contractsReload = useContractsStore((s) => s.reload);
 
   // tickets store（跨模块联动：预约确认 → 自动创建 Appointment 工单）
   const createTicket = useTicketsStore((s) => s.insert);
 
-  // capture pool（只读，用于首次迁移）
-  const capturePool = useCaptureStore((s) => s.pool);
-
-  // 组件挂载时：从 SQLite 加载 + 从 capture pool 迁移存量
+  // 组件挂载时：从 SQLite 加载
   useEffect(() => {
     if (!loaded) {
-      void (async () => {
-        await load();
-        // 一次性迁移：capture pool 中有但 leads 表中没有的
-        if (capturePool.length > 0) {
-          const { inserted, skipped } = await migrating(capturePool);
-          if (inserted > 0) {
-            toast.info(`从线索池迁移 ${inserted} 条，${skipped} 条已存在`);
-          }
-        }
-      })();
+      void load();
     }
-  }, [loaded, load, migrating, capturePool.length]);
+  }, [loaded, load]);
 
   const [selectedLead, setSelectedLead] = useState<LeadRecord | null>(null);
   const [isFollowUpModalOpen, setIsFollowUpModalOpen] = useState(false);

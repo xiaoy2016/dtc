@@ -1,5 +1,4 @@
 import type { BridgeApi } from '../../client/shared/contract';
-import { DEFAULT_RHYTHM } from '../../client/services/mining/types';
 
 declare global {
   interface Window {
@@ -111,164 +110,6 @@ const fallback: BridgeApi = {
     },
     showItemInFolder: async () => {},
   },
-  browser: {
-    open: async (url) => {
-      window.open(url, '_blank', 'noopener');
-    },
-  },
-  embedHost: {
-    setBounds: async () => {},
-  },
-  browserctl: {
-    sessionEnsure: async () => {
-      throw new Error('浏览器模式不支持内嵌浏览器控制，请使用桌面端');
-    },
-    sessionGet: async () => {
-      throw new Error('浏览器模式不支持内嵌浏览器控制，请使用桌面端');
-    },
-    sessionList: async () => ({ ok: true, data: [] }),
-    sessionClose: async () => {
-      throw new Error('浏览器模式不支持内嵌浏览器控制，请使用桌面端');
-    },
-    navigate: async () => {
-      throw new Error('浏览器模式不支持内嵌浏览器控制，请使用桌面端');
-    },
-    getContent: async () => {
-      throw new Error('浏览器模式不支持内嵌浏览器控制，请使用桌面端');
-    },
-    screenshot: async () => {
-      throw new Error('浏览器模式不支持内嵌浏览器控制，请使用桌面端');
-    },
-    execute: async () => {
-      throw new Error('浏览器模式不支持内嵌浏览器控制，请使用桌面端');
-    },
-    scroll: async () => {
-      throw new Error('浏览器模式不支持内嵌浏览器控制，请使用桌面端');
-    },
-    click: async () => {
-      throw new Error('浏览器模式不支持内嵌浏览器控制，请使用桌面端');
-    },
-    waitUrl: async () => {
-      throw new Error('浏览器模式不支持内嵌浏览器控制，请使用桌面端');
-    },
-    back: async () => {
-      throw new Error('浏览器模式不支持内嵌浏览器控制，请使用桌面端');
-    },
-    patrolStart: async () => {
-      throw new Error('浏览器模式不支持巡视功能，请使用桌面端');
-    },
-    patrolStop: async () => ({ ok: true, data: true }),
-    patrolStatus: async () => ({
-      ok: true,
-      data: {
-        running: false,
-        runId: null,
-        index: 0,
-        total: 0,
-        round: 1,
-        rounds: 1,
-        detail: '空闲',
-      },
-    }),
-  },
-  b2b: {
-    icpGet: async () => null,
-    icpSave: async () => {
-      throw new Error('浏览器模式不支持 B 端获客流水线，请使用桌面端');
-    },
-    sourceList: async () => [],
-    sourceSave: async () => {
-      throw new Error('浏览器模式不支持 B 端获客流水线，请使用桌面端');
-    },
-    sourceRemove: async () => {},
-    sourceEnsureDefaults: async () => [],
-    collect: async () => {
-      throw new Error('浏览器模式不支持 B 端获客流水线，请使用桌面端');
-    },
-    cruise: async () => {
-      throw new Error('浏览器模式不支持 B 端获客流水线，请使用桌面端');
-    },
-    cruiseHumanStep: async () => {
-      throw new Error('浏览器模式不支持 B 端获客流水线，请使用桌面端');
-    },
-    cruiseStop: async () => true,
-    companyList: async () => [],
-    companyIgnore: async () => {},
-    pushToCrm: async () => {
-      throw new Error('浏览器模式不支持 B 端获客流水线，请使用桌面端');
-    },
-    pushOne: async () => {
-      throw new Error('浏览器模式不支持 B 端获客流水线，请使用桌面端');
-    },
-    resetWorkflow: async () => {
-      throw new Error('浏览器模式不支持 B 端获客流水线，请使用桌面端');
-    },
-  },
-  // B2B V3：浏览器模式降级（查询空集合，写入类抛错——与 b2b 同策略，不造假数据）
-  b2bSites: {
-    list: async () => [],
-    upsert: async () => {
-      throw new Error('浏览器模式不支持网站池写入，请使用桌面端');
-    },
-    remove: async () => {},
-    toggle: async () => {
-      throw new Error('浏览器模式不支持网站池写入，请使用桌面端');
-    },
-    ensureDefaults: async () => [],
-  },
-  b2bBlog: {
-    list: async () => ({ items: [], total: 0 }),
-    detail: async () => null,
-    exportLogs: async () => {
-      throw new Error('浏览器模式不支持日志导出，请使用桌面端');
-    },
-    purge: async () => ({ removed: 0 }),
-    stats: async () => ({ actionCounts: {}, total: 0 }),
-    feedback: async () => {},
-    digestRecompute: async () => {
-      throw new Error('浏览器模式不支持摘要重算，请在客户端中使用');
-    },
-  },
-  b2bSession: {
-    start: async () => {
-      throw new Error('浏览器模式不支持自主巡航，请使用桌面端');
-    },
-    pause: async () => {
-      throw new Error('浏览器模式不支持自主巡航，请使用桌面端');
-    },
-    resume: async () => {
-      throw new Error('浏览器模式不支持自主巡航，请使用桌面端');
-    },
-    stop: async () => {
-      throw new Error('浏览器模式不支持自主巡航，请使用桌面端');
-    },
-    status: async () => null,
-    loginStates: async () => [],
-  },
-  // B2B V3 恢复决策：浏览器模式无引擎可恢复
-  b2bCruiseRecovery: {
-    list: async () => [],
-    decide: async () => {
-      throw new Error('浏览器模式不支持巡航恢复决策，请使用桌面端');
-    },
-  },
-  llm: {
-    chat: async () => {
-      throw new Error(
-        '浏览器模式下无法直接调用模型服务（受 CORS 限制），请使用桌面端：npm run dev'
-      );
-    },
-    abort: async () => {},
-  },
-  ocr: {
-    recognize: async () => {
-      throw new Error('浏览器模式不支持本地 OCR，请使用桌面端');
-    },
-    isAvailable: async () => ({
-      available: false,
-      reason: '浏览器模式不支持本地 OCR，请使用桌面端',
-    }),
-  },
   lead: {
     list: async () => [],
     get: async () => null,
@@ -325,103 +166,6 @@ const fallback: BridgeApi = {
       last7DaysNew: [0, 0, 0, 0, 0, 0, 0],
     }),
   },
-  commentEvidence: {
-    attach: async () => {
-      throw new Error('浏览器模式不支持截图证据留存，请使用桌面端');
-    },
-    list: async () => [],
-    remove: async () => {},
-  },
-  followup: {
-    add: async () => {
-      throw new Error('浏览器模式不支持跟进记录写入，请使用桌面端');
-    },
-    listByLead: async () => [],
-    due: async () => [],
-    complete: async () => {
-      throw new Error('浏览器模式不支持跟进完结，请使用桌面端');
-    },
-    remove: async () => {},
-  },
-  mining: {
-    getConfig: async () => ({
-      level: 'L1' as const,
-      activeHours: [9, 21] as [number, number],
-      dailyLimit: 30,
-      minIntervalSec: 90,
-      maxIntervalSec: 300,
-    }),
-    saveConfig: async () => {
-      throw new Error('浏览器模式不支持自动化配置写入，请使用桌面端');
-    },
-    run: async () => {
-      throw new Error('浏览器模式不支持自动挖掘，请使用桌面端');
-    },
-    cruiseStatus: async () => ({
-      runId: '',
-      running: false,
-      phase: 'idle' as const,
-      detail: '空闲',
-      targetsDone: 0,
-      targetsTotal: 0,
-      collected: 0,
-      qualified: 0,
-      failed: 0,
-      shotsPending: 0,
-      shotsDropped: 0,
-      shots: {
-        enqueued: 0,
-        dropped: 0,
-        pending: 0,
-        pulled: 0,
-        analyzed: 0,
-        qualified: 0,
-        failed: 0,
-        ocrFailureRate: 0,
-      },
-      rhythm: {
-        sessionMs: 0,
-        sessionDeadline: 0,
-        cooldownMs: 0,
-        cooldownUntil: 0,
-        detailsToday: 0,
-        dailyDetailCap: 0,
-        params: DEFAULT_RHYTHM,
-      },
-      skippedByCursor: 0,
-      skippedByFingerprint: 0,
-      intake: { created: 0, updatedEvidence: 0, dedupHits: 0, idempotentSkips: 0 },
-    }),
-    pullShots: async () => [],
-    getShotImage: async () => '',
-    reportShotAnalysis: async () => {},
-    // 浏览器模式无 SQLite：质检闸门降级为空结果（巡航本身在浏览器模式不可用）
-    intake: async () => ({
-      records: [],
-      evidence: [],
-      stats: { created: 0, updatedEvidence: 0, dedupHits: 0, idempotentSkips: 0 },
-    }),
-    abort: async () => {},
-    pendingActions: async () => [],
-    dismissPending: async () => {},
-    runEngagement: async () => {
-      throw new Error('浏览器模式不支持自动互动，请使用桌面端');
-    },
-    confirmSend: async () => {
-      throw new Error('浏览器模式不支持互动发送，请使用桌面端');
-    },
-    markContacted: async () => {
-      throw new Error('浏览器模式不支持建联登记，请使用桌面端');
-    },
-    captureEvidence: async () => {
-      throw new Error('浏览器模式不支持执行窗截图，请使用桌面端');
-    },
-    captchaState: async () => null,
-    resolveCaptcha: async () => {},
-    runSelfTest: async () => {
-      throw new Error('浏览器模式不支持巡航自检，请使用桌面端');
-    },
-  },
   ticket: {
     list: async () => [],
     get: async () => null,
@@ -435,15 +179,6 @@ const fallback: BridgeApi = {
     },
     clear: async () => {},
     count: async () => 0,
-  },
-  accounts: {
-    list: async () => [],
-    save: async (input) => ({ id: input.id ?? 'web' }),
-    remove: async () => {},
-    setEnabled: async () => {},
-    openLoginWindow: async () => ({ ok: false, message: '浏览器模式不支持内嵌浏览器登录，请使用桌面端' }),
-    closeLoginWindow: async () => ({ ok: false, message: '浏览器模式不支持' }),
-    listOpenLoginWindows: async () => [],
   },
   cover: {
     generate: async () => ({
@@ -462,6 +197,13 @@ const fallback: BridgeApi = {
     remove: async () => {},
     clear: async () => {},
     count: async () => 0,
+  },
+  rpa: {
+    comments: async () => [],
+    runs: async () => [],
+    approve: async () => ({ ok: false, updated: 0, skipped: 0 }),
+    ignore: async () => ({ ok: false, updated: 0, skipped: 0 }),
+    purge: async () => ({ deleted: 0, cutoff: new Date().toISOString() }),
   },
   on: () => () => {},
 };

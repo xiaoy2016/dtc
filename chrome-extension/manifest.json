@@ -1,0 +1,15 @@
+{
+  "manifest_version": 3,
+  "name": "智客采集助手",
+  "version": "0.1.0",
+  "description": "智客 DTC 本地采集通道：连接 DTC 浏览器桥，在用户已登录的页面执行只读提取指令。",
+  "permissions": ["tabs", "storage", "alarms", "scripting"],
+  "host_permissions": ["<all_urls>"],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "智客采集助手"
+  }
+}

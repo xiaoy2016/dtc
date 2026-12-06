@@ -36,8 +36,8 @@ export interface AppNotification {
   title: string;
   body: string;
   ticketId?: string;
-  /** 点击后跳转的模块 */
-  target: 'marketing' | 'tickets';
+  /** 点击后跳转的模块（v11：marketing 已移除，工单类通知统一跳服务追踪） */
+  target: 'tickets';
   createdAt: string;
   read: boolean;
 }
@@ -106,7 +106,7 @@ export const useNotificationsStore = create<NotificationsState>()(
         title: '今日待办工单',
         body: `${t.executionTime ? t.executionTime.split(' ')[1] + ' ' : ''}${stage}：${t.customerName}`,
         ticketId: t.id,
-        target: 'marketing',
+        target: 'tickets',
       });
       if (n) added += 1;
     }
@@ -118,7 +118,7 @@ export const useNotificationsStore = create<NotificationsState>()(
         title: '工单已逾期',
         body: `${t.dueDate} 到期：${t.customerName}`,
         ticketId: t.id,
-        target: 'marketing',
+        target: 'tickets',
       });
       if (n) added += 1;
     }
@@ -133,7 +133,7 @@ export const useNotificationsStore = create<NotificationsState>()(
           .slice(0, 3)
           .map((t) => t.customerName)
           .join('；'),
-        target: 'marketing',
+        target: 'tickets',
       });
       if (n) added += 1;
     }

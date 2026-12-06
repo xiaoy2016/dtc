@@ -40,10 +40,11 @@ export APPLE_TEAM_ID="$TEAM_ID"
 log "检查构建环境..."
 command -v node >/dev/null || { err "未找到 node"; exit 1; }
 command -v npx >/dev/null  || { err "未找到 npx"; exit 1; }
-[ -f electron-builder.yml ] || { err "未找到 electron-builder.yml"; exit 1; }
+EB_YML="$ROOT/client/build/electron-builder.yml"
+[ -f "$EB_YML" ] || { err "未找到 $EB_YML"; exit 1; }
 
 # 签名证书
-CERT_ID="$(grep -E '^\s*identity:' electron-builder.yml | sed -E 's/.*"([A-F0-9]+)".*/\1/' | head -1)"
+CERT_ID="$(grep -E '^\s*identity:' "$EB_YML" | sed -E 's/.*"([A-F0-9]+)".*/\1/' | head -1)"
 if security find-identity -v -p codesigning 2>/dev/null | grep -q "$CERT_ID"; then
   ok "签名证书已就绪: $CERT_ID"
 else
@@ -79,8 +80,7 @@ log "② electron-builder 打包签名公证 (arch=$ARCH)..."
 log "   APP_ID=com.zhike.dtc  identity=$CERT_ID  team=$TEAM_ID  appleId=$APPLE_ID"
 npx electron-builder "${ARGS[@]}"
 
-# ── 3. 结果报告 ──────────────────────────────────────────────────────────
-echo
+# ── 3. 结果报告 ──────────────────────────────────────────────────────────echo
 ok "打包完成！产物目录: $ROOT/release"
 log "产物清单:"
 ls -lh "$ROOT/release"/*.dmg 2>/dev/null || warn "未发现 DMG 产物"

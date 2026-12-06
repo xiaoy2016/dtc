@@ -1,0 +1,7 @@
+{
+  "name": "@zhike/comment-rpa",
+  "version": "1.0.0",
+  "private": true,
+  "description": "评论采集数据链纯逻辑包：契约/端口/本地规则引擎/分级/去重/审计与留存/cron。零运行时依赖（不引 electron / node 内置），可独立单测；应用侧经 ports 注入时钟/存储实现（六边形架构，ADR-0026/0031）。",
+  "main": "src/index.ts"
+}
