@@ -1,7 +1,7 @@
 /**
  * 智客 DTC MCP Server 全量功能测试（零依赖，测试驱动）
  *
- * 覆盖面：24 个工具 ×（成功路径 + 错误路径）+ 协议层（initialize/ping/tools/list/未知方法/未知工具）
+ * 覆盖面：34 个工具 ×（成功路径 + 错误路径）+ 协议层（initialize/ping/tools/list/未知方法/未知工具）
  * 隔离性：把真实 ops.db 复制到临时目录，ZHIKE_DB_PATH 指向副本，测试数据零污染。
  * 采集域（B3）：副本库补建 v14 采集表（幂等，与客户端迁移同 DDL）+ 种子任务/记录，
  *              使 rule/task/dataset 工具用例确定可跑；ext_* 无桥契约 isError。
@@ -129,6 +129,8 @@ import { DatabaseSync } from 'node:sqlite';
       total INTEGER NOT NULL DEFAULT 0,
       done INTEGER NOT NULL DEFAULT 0,
       failed INTEGER NOT NULL DEFAULT 0,
+      collected INTEGER NOT NULL DEFAULT 0,
+      skipped INTEGER NOT NULL DEFAULT 0,
       created_at TEXT NOT NULL,
       finished_at TEXT
     );
@@ -151,13 +153,56 @@ import { DatabaseSync } from 'node:sqlite';
       dedup_key TEXT NOT NULL UNIQUE,
       captured_at TEXT NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS comment_capture (
+      id TEXT PRIMARY KEY,
+      run_id TEXT NOT NULL,
+      platform TEXT NOT NULL,
+      account_id TEXT,
+      content_ref TEXT,
+      source_url TEXT NOT NULL,
+      author_name TEXT NOT NULL,
+      comment_text TEXT NOT NULL,
+      posted_at TEXT,
+      likes INTEGER NOT NULL DEFAULT 0,
+      captured_at TEXT NOT NULL,
+      script_version TEXT NOT NULL,
+      score INTEGER NOT NULL DEFAULT 0,
+      grade TEXT NOT NULL DEFAULT 'irrelevant',
+      hit_reasons TEXT,
+      review_status TEXT NOT NULL DEFAULT 'pending'
+    );
   `);
   const now = new Date().toISOString();
+  // comment_capture 种子（zhike_list_comment_captures 用例确定可跑）
+  {
+    const hasCap = seedDb.prepare(`SELECT 1 FROM comment_capture WHERE id = 'cap-seed-1'`).get();
+    if (!hasCap) {
+      const capStmt = seedDb.prepare(
+        `INSERT INTO comment_capture (id, run_id, platform, source_url, author_name, comment_text, captured_at, script_version, score, grade, review_status)
+         VALUES (?, 'run-seed-cap', 'PublicYouTube', ?, ?, ?, ?, '1.0.0', ?, ?, 'pending')`,
+      );
+      capStmt.run('cap-seed-1', 'https://youtu.be/1', 'Ｂｏｂ', '多少钱', now, 90, 'high');
+      capStmt.run('cap-seed-2', 'https://youtu.be/2', 'bob2', '天气不错', now, 0, 'irrelevant');
+    }
+  }
   const hasTask = (id) => seedDb.prepare('SELECT 1 FROM capture_tasks WHERE id = ?').get(id);
+  // v15 列探测（真实库可能尚未跑 v15 迁移——副本库幂等补列）
+  {
+    const cols = seedDb.prepare('PRAGMA table_info(capture_tasks)').all().map((c) => c.name);
+    if (cols.length && !cols.includes('collected')) seedDb.exec('ALTER TABLE capture_tasks ADD COLUMN collected INTEGER NOT NULL DEFAULT 0');
+    if (cols.length && !cols.includes('skipped')) seedDb.exec('ALTER TABLE capture_tasks ADD COLUMN skipped INTEGER NOT NULL DEFAULT 0');
+  }
+  // 规则种子（zhike_trace 任务链要串联规则版本）
+  if (!seedDb.prepare(`SELECT 1 FROM capture_rules WHERE id = 'rule-seed'`).get()) {
+    seedDb.prepare(
+      `INSERT INTO capture_rules (id, name, version, rule_json, created_at, updated_at)
+       VALUES ('rule-seed', '种子规则', 1, ?, ?, ?)`,
+    ).run(JSON.stringify({ id: 'rule-seed', name: '种子规则', version: 1, startUrls: ['https://seed.example.com/1'], fields: [{ name: 'title', selector: '.t' }] }), now, now);
+  }
   if (!hasTask('task-seed-1')) {
     seedDb.prepare(
-      `INSERT INTO capture_tasks (id, rule_id, status, total, done, failed, created_at)
-       VALUES ('task-seed-1', 'rule-seed', 'Pending', 3, 1, 1, ?)`,
+      `INSERT INTO capture_tasks (id, rule_id, status, total, done, failed, collected, skipped, created_at)
+       VALUES ('task-seed-1', 'rule-seed', 'Pending', 3, 1, 1, 5, 3, ?)`,
     ).run(now);
     seedDb.prepare(
       `INSERT INTO task_items (task_id, url, seq, status, attempts, error) VALUES
@@ -202,19 +247,20 @@ check('协议: ping', async () => {
   const res = await client.request('ping', {});
   expect(res.result !== undefined, 'ping 无应答');
 });
-check('协议: tools/list 返回 30 个工具', async () => {
+check('协议: tools/list 返回 35 个工具', async () => {
   const res = await client.request('tools/list', {});
   const names = (res.result?.tools ?? []).map((t) => t.name).sort();
-  expect(names.length === 30, `工具数量 ${names.length} ≠ 30`);
+  expect(names.length === 35, `工具数量 ${names.length} ≠ 35`);
   const expected = ['zhike_stats', 'zhike_list_leads', 'zhike_get_lead', 'zhike_create_lead',
-    'zhike_update_lead', 'zhike_add_followup', 'zhike_list_comment_leads', 'zhike_update_comment_lead',
-    'zhike_import_comment_lead', 'zhike_list_b2b_companies', 'zhike_import_b2b_company', 'zhike_db_info',
+    'zhike_update_lead', 'zhike_add_followup', 'zhike_update_strategy_step', 'zhike_list_comment_leads', 'zhike_update_comment_lead',
+    'zhike_import_comment_lead', 'zhike_list_comment_captures', 'zhike_write_comment_leads',
+    'zhike_list_b2b_companies', 'zhike_import_b2b_company', 'zhike_db_info',
     'zhike_analytics_funnel', 'zhike_analytics_trend', 'zhike_analytics_platform',
     'zhike_export_leads_csv', 'zhike_schedule_list',
-    'zhike_ext_status', 'zhike_ext_token', 'zhike_ext_snapshot',
+    'zhike_ext_status', 'zhike_ext_token', 'zhike_ext_snapshot', 'zhike_ext_tabs',
     'zhike_rule_set', 'zhike_rule_list', 'zhike_ext_task_run',
     'zhike_task_status', 'zhike_task_list', 'zhike_task_retry', 'zhike_task_pause',
-    'zhike_dataset_list', 'zhike_dataset_export',
+    'zhike_dataset_list', 'zhike_dataset_export', 'zhike_trace',
     'zhike_daily_report'].sort();
   expect(JSON.stringify(names) === JSON.stringify(expected), `工具清单不符：${names.join(',')}`);
 });
@@ -225,6 +271,9 @@ check('daily_report: Markdown 结构完整 + 落盘 + days clamp', async () => {
   expect(!r.isError, `isError：${r.text}`);
   const j = r.json;
   expect(typeof j.markdown === 'string' && j.markdown.includes('# 智客日报 ·'), 'markdown 缺标题');
+  expect(j.markdown.includes('采集任务：'), 'markdown 缺采集段（v15.1 dataset 口径）');
+  expect(j.markdown.includes('入库记录：'), 'markdown 缺入库记录行');
+  expect(!j.markdown.includes('复核通过'), '不应再含 RPA 时代复核口径（P12）');
   expect(typeof j.file === 'string' && j.file, 'file 缺失');
   expect(fs.existsSync(j.file), `日报未落盘：${j.file}`);
   expect(fs.readFileSync(j.file, 'utf8') === j.markdown, '落盘内容与返回不一致');
@@ -240,8 +289,11 @@ check('schedule_list: 只读视图结构（副本库可能无调度数据）', a
   const r = await client.call('zhike_schedule_list', {});
   expect(!r.isError, `isError：${r.text}`);
   const j = r.json;
-  expect(Array.isArray(j.schedules), 'schedules 非数组');
-  expect(j.count === j.schedules.length, `count ${j.count} 与数组长度不符`);
+  // v17.1 Contract v1：items 为规范列表字段；schedules 保留兼容一版
+  expect(Array.isArray(j.items), 'items 非数组（Contract v1）');
+  expect(j.count === j.items.length, `count ${j.count} 与 items 长度不符`);
+  expect(Array.isArray(j.schedules), 'schedules 旧字段非数组');
+  expect(JSON.stringify(j.items) === JSON.stringify(j.schedules), 'items 与旧字段内容不一致');
   for (const s of j.schedules) {
     expect(typeof s.id === 'string' && s.id, '调度 id 缺失');
     expect(typeof s.cronExpr === 'string' && s.cronExpr.split(/\s+/).length === 5, `cron 表达式非 5 段：${s.cronExpr}`);
@@ -282,9 +334,11 @@ check('rule_set: 合法规则入库（version 1，limits clamp）+ 同 id 递增
   expect(r2.json.version === 2, `同 id 应 version 2：${r2.text}`);
   // clamp 落库（9999→500 / 500→100）
   const raw = await client.call('zhike_task_list', {}); // 顺带确认 task_list 可用（真实 SQL）
-  expect(Array.isArray(raw.json.tasks), 'task_list.tasks 非数组');
+  expect(Array.isArray(raw.json.items), 'task_list.items 非数组（Contract v1）');
+  expect(raw.json.count === raw.json.items.length, 'task_list.count 与 items 长度不符');
   const list = await client.call('zhike_rule_list', {});
   expect(!list.isError && list.json.count >= 1, `rule_list：${list.text}`);
+  expect(Array.isArray(list.json.items) && list.json.items.length === list.json.count, 'rule_list items/count 不一致（Contract v1）');
   const saved = list.json.rules.find((x) => x.id === 'rule-fulltest');
   expect(saved && saved.fields === 2, `字段数不符：${JSON.stringify(saved)}`);
   expect(JSON.stringify(saved.startUrls) === JSON.stringify(['https://fulltest.example.com/list']), 'startUrls 不符');
@@ -299,11 +353,12 @@ check('rule_set: 非法规则 isError（缺 startUrls / 非 http 协议 / 缺 ru
   const r4 = await client.call('zhike_rule_set', {});
   expect(r4.isError && r4.text.includes('rule'), `应报缺参：${r4.text}`);
 });
-check('task_status: 种子任务结构 + 进度计数自洽', async () => {
+check('task_status: 种子任务结构 + 进度计数自洽 + 运行统计透出（P10）', async () => {
   const r = await client.call('zhike_task_status', { taskId: 'task-seed-1' });
   expect(!r.isError, `isError：${r.text}`);
   expect(r.json.task.id === 'task-seed-1' && r.json.task.status === 'Pending', `任务行不符：${r.text}`);
   expect(r.json.task.total === 3 && r.json.task.done === 1 && r.json.task.failed === 1, '进度计数不符');
+  expect(r.json.task.collected === 5 && r.json.task.skipped === 3, `运行统计不符：${JSON.stringify(r.json.task)}`);
   expect(r.json.items.length === 3, '条目数不符');
   expect(r.json.items.map((i) => i.status).join() === 'ok,failed,pending', '条目状态不符');
   expect(r.json.items[1].attempts === 2 && r.json.items[1].error === '种子失败原因', 'attempts/error 不符');
@@ -346,7 +401,8 @@ check('task_retry: failed → pending 重置（stdio 仅重置 + 续跑指引）
 check('dataset_list: 种子记录结构 + taskId 过滤', async () => {
   const r = await client.call('zhike_dataset_list', { taskId: 'task-seed-1' });
   expect(!r.isError && r.json.count === 2, `isError/count：${r.text}`);
-  const rec = r.json.records[0];
+  expect(Array.isArray(r.json.items) && r.json.items.length === 2, 'dataset_list items/count 不一致（Contract v1）');
+  const rec = r.json.items[0];
   for (const k of ['id', 'taskId', 'ruleId', 'url', 'record', 'capturedAt']) {
     expect(k in rec, `字段 ${k} 缺失`);
   }
@@ -608,6 +664,172 @@ check('import_comment_lead: 不存在的 id 报错', async () => {
   expect(r.isError && r.text.includes('不存在'), `应报不存在：${r.text}`);
 });
 
+/* ---------- WorkBuddy 分工（职责切分 v2026-12）：读原始 → 分析 → 写线索 ---------- */
+check('list_comment_captures: 过滤与默认条数', async () => {
+  const all = await client.call('zhike_list_comment_captures', { runId: 'run-seed-cap' });
+  expect(!all.isError, `isError：${all.text}`);
+  expect(all.json.count === 2, `count ${all.json.count} ≠ 2`);
+  const high = await client.call('zhike_list_comment_captures', { grade: 'high', runId: 'run-seed-cap' });
+  expect(high.json.count === 1 && high.json.records[0].id === 'cap-seed-1', 'grade 过滤失效');
+  expect(high.json.records[0].authorName === 'Ｂｏｂ', 'authorName 不符');
+  expect(Array.isArray(high.json.records[0].hitReasons), 'hitReasons 应为数组');
+  const kw = await client.call('zhike_list_comment_captures', { keyword: '天气不错', runId: 'run-seed-cap' });
+  expect(kw.json.count === 1 && kw.json.records[0].id === 'cap-seed-2', 'keyword 过滤失效');
+  const bad = await client.call('zhike_list_comment_captures', { grade: 'ghost' });
+  expect(bad.isError && bad.text.includes('仅允许'), `应报枚举错：${bad.text}`);
+});
+check('write_comment_leads: 全角/半角昵称聚合 + 分析轨迹 + trace 审计', async () => {
+  const r = await client.call('zhike_write_comment_leads', {
+    leads: [
+      { platform: 'PublicYouTube', authorName: 'Ｃａｒｏｌ', commentText: '多少钱', intentScore: 85, intentSignals: ['询价'], summary: '高意向', suggestedReply: '您好', analysisNote: '购买意向明确' },
+      { platform: 'PublicYouTube', authorName: 'carol', commentText: '求报价', intentScore: 65 },
+    ],
+    source: { taskId: 'task-seed-1', datasetId: 'ds-seed-1' },
+  });
+  expect(!r.isError, `isError：${r.text}`);
+  expect(r.json.created === 1 && r.json.updated === 1, `聚合结果 ${r.json.created}/${r.json.updated} ≠ 1/1`);
+  const d = new DatabaseSync(testDb);
+  d.exec('PRAGMA busy_timeout = 5000');
+  const row = d.prepare(`SELECT * FROM comment_leads WHERE author_key = 'PublicYouTube::carol'`).get();
+  expect(row, '归一化 authorKey 行缺失');
+  expect(Number(row.comment_count) === 2, `comment_count ${row.comment_count} ≠ 2`);
+  expect(Number(row.intent_score) === 85, `intent_score ${row.intent_score} ≠ 85`);
+  const logs = JSON.parse(row.execution_log);
+  expect(logs.some((l) => l.action === 'analyze' && l.result === '购买意向明确'), '分析轨迹缺失');
+  const audit = d.prepare(`SELECT * FROM rpa_audit_log WHERE run_id = ? AND event = 'trace'`).all(row.id);
+  expect(audit.length >= 1 && audit[0].detail.includes('taskId=task-seed-1'), 'trace 审计缺失');
+  d.close();
+});
+check('write_comment_leads: 缺 leads / 条目缺字段报错', async () => {
+  const r1 = await client.call('zhike_write_comment_leads', {});
+  expect(r1.isError && r1.text.includes('leads'), `应报缺 leads：${r1.text}`);
+  const r2 = await client.call('zhike_write_comment_leads', { leads: [{ platform: 'x' }] });
+  expect(r2.isError && r2.text.includes('leads[0]'), `应报条目缺字段：${r2.text}`);
+});
+
+/* ---------- v17.6 跟进策略：写入 / 更新 / 导入搬运 / 列表返回 ---------- */
+const STRATEGY_FIXTURE = {
+  version: 1, intentLevel: 'high', intentScore: 88,
+  rationale: '评论明确下月交房并追问整装报价', channels: ['私信', '电话'],
+  entryHook: '交房季整装清单',
+  steps: [
+    { at: '当天', channel: '评论', action: '评论区破冰', script: '用交房季清单引导私信', goal: '引导私信' },
+    { at: '+2天', channel: '私信', action: '发同小区案例', script: '发案例+报价区间', goal: '问户型预算' },
+  ],
+  nextAction: '私信发案例', nextAt: '2026-12-09',
+  generatedAt: '2026-12-07T10:30:00.000Z', generatedBy: 'workbuddy',
+};
+check('v17.6 write_comment_leads: 带 followUpStrategy 写入并可列表读回', async () => {
+  const r = await client.call('zhike_write_comment_leads', {
+    leads: [{ platform: 'PublicDouyin', authorName: '策略测试甲', commentText: '下月交房求整装报价', intentScore: 88, followUpStrategy: STRATEGY_FIXTURE }],
+  });
+  expect(!r.isError, `isError：${r.text}`);
+  const list = await client.call('zhike_list_comment_leads', { limit: 100 });
+  const row = list.json.commentLeads.find((c) => c.author_name === '策略测试甲');
+  expect(row, '带策略写入的评论线索未找到');
+  expect(row.follow_up_strategy && row.follow_up_strategy.intentLevel === 'high', `follow_up_strategy 未落库：${JSON.stringify(row.follow_up_strategy)}`);
+  expect(row.follow_up_strategy.steps.length === 2, '策略 steps 未完整落库');
+  ctx.strategyCommentId = row.id;
+});
+check('v17.6 update_comment_lead: 补写 followUpStrategy 生效且不传时保持', async () => {
+  const patch = { ...STRATEGY_FIXTURE, intentLevel: 'medium', rationale: '更新后的研判' };
+  const r = await client.call('zhike_update_comment_lead', { id: ctx.strategyCommentId, followUpStrategy: patch });
+  expect(!r.isError && r.json.updated === true, `isError/updated：${r.text}`);
+  const list = await client.call('zhike_list_comment_leads', { limit: 100 });
+  const row = list.json.commentLeads.find((c) => c.id === ctx.strategyCommentId);
+  expect(row.follow_up_strategy?.intentLevel === 'medium' && row.follow_up_strategy?.rationale === '更新后的研判', '策略补写未生效');
+  const r2 = await client.call('zhike_update_comment_lead', { id: ctx.strategyCommentId, suggestedDm: '私信话术' });
+  expect(!r2.isError, `不传策略的更新失败：${r2.text}`);
+  const list2 = await client.call('zhike_list_comment_leads', { limit: 100 });
+  const row2 = list2.json.commentLeads.find((c) => c.id === ctx.strategyCommentId);
+  expect(row2.follow_up_strategy?.intentLevel === 'medium', '不传策略时原策略被覆盖');
+});
+check('v17.6 import_comment_lead: 策略随评论线索搬运到 CRM 线索', async () => {
+  const r = await client.call('zhike_import_comment_lead', { id: ctx.strategyCommentId, grade: 'A', phone: '13900008888' });
+  expect(!r.isError && r.json.imported === true, `isError/imported：${r.text}`);
+  const g = await client.call('zhike_get_lead', { id: r.json.leadId });
+  expect(!g.isError, `get_lead isError：${g.text}`);
+  expect(g.json.lead.followUpStrategy?.intentLevel === 'medium', `CRM 线索未带策略：${JSON.stringify(g.json.lead.followUpStrategy)}`);
+  expect(g.json.lead.followUpStrategy?.steps.length === 2, 'CRM 线索策略 steps 未搬运');
+  ctx.strategyImportedLeadId = r.json.leadId;
+});
+check('v17.6 import_comment_lead: 手机号重复挂已有线索时补写策略', async () => {
+  const r0 = await client.call('zhike_write_comment_leads', {
+    leads: [{ platform: 'PublicDouyin', authorName: '策略测试乙', commentText: '也问整装', intentScore: 70, followUpStrategy: STRATEGY_FIXTURE }],
+  });
+  expect(!r0.isError, `isError：${r0.text}`);
+  const list = await client.call('zhike_list_comment_leads', { limit: 100 });
+  const row = list.json.commentLeads.find((c) => c.author_name === '策略测试乙');
+  expect(row, '策略测试乙未写入');
+  const r = await client.call('zhike_import_comment_lead', { id: row.id, grade: 'B', phone: '13900008888' });
+  expect(!r.isError && r.json.leadId === ctx.strategyImportedLeadId, `应挂到已有线索：${r.text}`);
+  const g = await client.call('zhike_get_lead', { id: ctx.strategyImportedLeadId });
+  expect(g.json.lead.followUpStrategy?.intentLevel === 'medium', '重复挂接时目标线索策略应保持（不覆盖）');
+});
+/* ---------- v17.7 策略步骤执行回填 ---------- */
+check('v17.7 update_strategy_step: 按 leadId 回填步骤 status=done + result，读回一致', async () => {
+  const r = await client.call('zhike_update_strategy_step', {
+    leadId: ctx.strategyImportedLeadId, stepIndex: 0, status: 'done', result: '已回复，客户已私信',
+    doneAt: '2026-12-07T11:00:00.000Z',
+  });
+  expect(!r.isError && r.json.updated === true, `isError/updated：${r.text}`);
+  const g = await client.call('zhike_get_lead', { id: ctx.strategyImportedLeadId });
+  const step0 = g.json.lead.followUpStrategy?.steps[0];
+  expect(step0?.status === 'done', `步骤 status 未回填：${JSON.stringify(step0)}`);
+  expect(step0?.result === '已回复，客户已私信', 'result 未回填');
+  expect(step0?.doneAt === '2026-12-07T11:00:00.000Z', 'doneAt 未回填');
+  expect(step0?.operator === 'workbuddy', 'operator 应为 workbuddy');
+  expect(g.json.lead.followUpStrategy?.steps[1]?.status === undefined, '其他步骤不应被改动');
+});
+check('v17.7 update_strategy_step: 幂等重复写 + 撤销 pending 清空执行字段', async () => {
+  const r1 = await client.call('zhike_update_strategy_step', {
+    leadId: ctx.strategyImportedLeadId, stepIndex: 0, status: 'done', result: '第二次回填',
+  });
+  expect(!r1.isError, `重复写报错：${r1.text}`);
+  const r2 = await client.call('zhike_update_strategy_step', {
+    leadId: ctx.strategyImportedLeadId, stepIndex: 0, status: 'pending',
+  });
+  expect(!r2.isError, `撤销报错：${r2.text}`);
+  const g = await client.call('zhike_get_lead', { id: ctx.strategyImportedLeadId });
+  const step0 = g.json.lead.followUpStrategy?.steps[0];
+  expect(step0?.status === 'pending', `撤销后应为 pending：${JSON.stringify(step0)}`);
+  expect(step0?.doneAt === undefined && step0?.result === undefined && step0?.operator === undefined,
+    `撤销后执行字段应清空：${JSON.stringify(step0)}`);
+});
+check('v17.7 update_strategy_step: 按 commentLeadId 回填评论线索步骤', async () => {
+  const r = await client.call('zhike_update_strategy_step', {
+    commentLeadId: ctx.strategyCommentId, stepIndex: 1, status: 'skipped', result: '客户未回复，跳过',
+  });
+  expect(!r.isError && r.json.updated === true, `isError/updated：${r.text}`);
+  const list = await client.call('zhike_list_comment_leads', { limit: 100 });
+  const row = list.json.commentLeads.find((c) => c.id === ctx.strategyCommentId);
+  expect(row?.follow_up_strategy?.steps[1]?.status === 'skipped', '评论线索步骤 skipped 未回填');
+});
+check('v17.7 update_strategy_step: 校验（stepIndex 越界 / 双 id / 无 id / 非法 status）', async () => {
+  const r1 = await client.call('zhike_update_strategy_step', { leadId: ctx.strategyImportedLeadId, stepIndex: 99, status: 'done' });
+  expect(r1.isError && r1.text.includes('越界'), `应报越界：${r1.text}`);
+  const r2 = await client.call('zhike_update_strategy_step', {
+    leadId: ctx.strategyImportedLeadId, commentLeadId: ctx.strategyCommentId, stepIndex: 0, status: 'done',
+  });
+  expect(r2.isError && r2.text.includes('二选一'), `应报双 id：${r2.text}`);
+  const r3 = await client.call('zhike_update_strategy_step', { stepIndex: 0, status: 'done' });
+  expect(r3.isError, '无 id 应报错');
+  const r4 = await client.call('zhike_update_strategy_step', { leadId: ctx.strategyImportedLeadId, stepIndex: 0, status: 'bogus' });
+  expect(r4.isError && r4.text.includes('status'), `应报非法 status：${r4.text}`);
+});
+check('create_lead: sourceRef 溯源审计（trace run_id=leadId）', async () => {
+  const r = await client.call('zhike_create_lead', {
+    name: '溯源客', source: '测试', sourceTaskId: 'task-seed-1', sourceUrl: 'https://seed.example.com/1',
+  });
+  expect(!r.isError && r.json.created === true, `isError：${r.text}`);
+  const d = new DatabaseSync(testDb);
+  d.exec('PRAGMA busy_timeout = 5000');
+  const audit = d.prepare(`SELECT * FROM rpa_audit_log WHERE run_id = ? AND event = 'trace'`).all(r.json.leadId);
+  expect(audit.length === 1, `trace 审计 ${audit.length} ≠ 1`);
+  expect(audit[0].detail.includes('taskId=task-seed-1') && audit[0].detail.includes('url='), 'detail 缺来源');
+  d.close();
+});
+
 /* ---------- zhike_list_b2b_companies / import ---------- */
 check('list_b2b_companies: 返回企业列表', async () => {
   const r = await client.call('zhike_list_b2b_companies', { limit: 50 });
@@ -645,6 +867,31 @@ check('import_b2b_company: 导入后的线索可读回', async () => {
 check('import_b2b_company: 不存在的 id 报错', async () => {
   const r = await client.call('zhike_import_b2b_company', { id: 'no-such' });
   expect(r.isError && r.text.includes('不存在'), `应报不存在：${r.text}`);
+});
+
+/* ---------- zhike_trace（全链溯源：线索怎么来的） ---------- */
+check('trace: 评论线索转换链（leadId → 评论线索 + 转换 trace 审计）', async () => {
+  const r = await client.call('zhike_trace', { leadId: ctx.importedLeadId });
+  expect(!r.isError && r.json.found === true && r.json.entry === 'lead', `isError/found/entry：${r.text}`);
+  expect(r.json.commentLeads.some((c) => c.id === ctx.commentToImport), '评论线索未串联');
+  expect(r.json.audit.some((e) => e.event === 'trace' && e.runId === ctx.importedLeadId), '转换 trace 审计缺失');
+});
+check('trace: B2B 转换链 + 种子任务链（taskId → rule → dataset 统计）', async () => {
+  const r = await client.call('zhike_trace', { leadId: ctx.b2bLeadId });
+  expect(!r.isError && r.json.found === true, `isError/found：${r.text}`);
+  expect(r.json.audit.some((e) => e.event === 'trace'), 'B2B 转换 trace 审计缺失');
+  const t = await client.call('zhike_trace', { taskId: 'task-seed-1' });
+  expect(!t.isError && t.json.entry === 'task' && t.json.chains?.length === 1, `taskId 链：${t.text}`);
+  expect(t.json.chains[0].rule?.id, '规则版本缺失');
+  expect(t.json.datasetRows?.length === 2, `taskId 入口应回填入库记录行（P11）：${JSON.stringify(t.json.datasetRows)}`);
+  expect(t.json.datasetRows[0].record.title, '入库记录行缺 record');
+  expect(t.json.audit.length >= 0, '审计字段缺失');
+});
+check('trace: 参数校验（缺参/多参 isError）', async () => {
+  const r1 = await client.call('zhike_trace', {});
+  expect(r1.isError && r1.text.includes('三选一'), `缺参应报错：${r1.text}`);
+  const r2 = await client.call('zhike_trace', { leadId: 'a', taskId: 'b' });
+  expect(r2.isError && r2.text.includes('只能提供一个'), `多参应报错：${r2.text}`);
 });
 
 /* ---------- 终态一致性 ---------- */

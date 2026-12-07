@@ -87,19 +87,20 @@ function makeBaseDeps(): McpHttpDeps {
 }
 
 describe('工具面数量与命名（契约锁定）', () => {
-  it('仅 db 层：16 个工具（14 db（含 list_comment_captures/write_comment_leads）+ health + app_info）', () => {
+  it('仅 db 层：17 个工具（15 db（含 list_comment_captures/write_comment_leads/update_strategy_step）+ health + app_info）', () => {
     const { tools } = createTools(makeBaseDeps());
-    expect(tools.size).toBe(16);
+    expect(tools.size).toBe(17);
     expect(tools.has('zhike_stats')).toBe(true);
     expect(tools.has('zhike_health')).toBe(true);
+    expect(tools.has('zhike_update_strategy_step')).toBe(true);
     expect(tools.has('zhike_rpa_approve')).toBe(false);
   });
 
-  it('域依赖注入后：36 个工具（+4 调度 +16 采集（含 zhike_trace 溯源）；日报在导出域）', () => {
+  it('域依赖注入后：37 个工具（+4 调度 +16 采集（含 zhike_trace 溯源）；日报在导出域）', () => {
     const deps = makeDeps();
     const { tools } = createTools(deps);
     registerDomainTools(tools, deps);
-    expect(tools.size).toBe(36);
+    expect(tools.size).toBe(37);
     for (const n of ['zhike_schedule_list', 'zhike_schedule_set', 'zhike_schedule_toggle', 'zhike_schedule_run_now',
       'zhike_ext_status', 'zhike_ext_token', 'zhike_ext_snapshot', 'zhike_ext_tabs', 'zhike_ext_open', 'zhike_ext_close',
       'zhike_rule_set', 'zhike_rule_list', 'zhike_ext_task_run',
@@ -359,6 +360,64 @@ describe('WorkBuddy 分工工具（v2026-12 职责切分：DTC 采集存储，Wo
     expect(lead.lead.followUpStrategy?.steps).toHaveLength(3);
   });
 
+  it('v17.7 update_strategy_step: 回填步骤执行态 → 读回 → 撤销清空 → 校验', () => {
+    const { tools } = createTools(makeBaseDeps());
+    const strategy = {
+      version: 1, intentLevel: 'high', intentScore: 80, rationale: 'r', channels: ['私信'], entryHook: 'h',
+      steps: [
+        { at: '当天', channel: '评论', action: '破冰', script: 's', goal: 'g' },
+        { at: '+2天', channel: '私信', action: '发案例', script: 's', goal: 'g' },
+      ],
+      nextAction: '发案例', nextAt: '2026-12-09', generatedAt: '2026-12-07T10:30:00.000Z', generatedBy: 'workbuddy',
+    };
+    const out = tools.get('zhike_write_comment_leads')!.run({
+      leads: [{ platform: 'x', authorName: '策略回填HTTP', commentText: '求报价', intentScore: 80, followUpStrategy: strategy }],
+    }) as { created: number };
+    expect(out.created).toBe(1);
+    const listed = tools.get('zhike_list_comment_leads')!.run({ limit: 100 }) as {
+      items: Array<{ id: string; author_name: string }>;
+    };
+    const clId = listed.items.find((c) => c.author_name === '策略回填HTTP')!.id;
+    const imported = tools.get('zhike_import_comment_lead')!.run({ id: clId, grade: 'A' }) as { leadId: string };
+    const leadId = imported.leadId;
+
+    // 回填 step 0 = done
+    const r = tools.get('zhike_update_strategy_step')!.run({
+      leadId, stepIndex: 0, status: 'done', result: '已私信', doneAt: '2026-12-07T11:00:00.000Z',
+    }) as { updated: boolean };
+    expect(r.updated).toBe(true);
+    let lead = tools.get('zhike_get_lead')!.run({ id: leadId }) as { lead: { followUpStrategy: typeof strategy } };
+    const s0 = lead.lead.followUpStrategy.steps[0] as typeof strategy.steps[0] & {
+      status?: string; result?: string; doneAt?: string; operator?: string;
+    };
+    expect(s0.status).toBe('done');
+    expect(s0.result).toBe('已私信');
+    expect(s0.operator).toBe('workbuddy');
+    expect((lead.lead.followUpStrategy.steps[1] as { status?: string }).status).toBeUndefined();
+
+    // 撤销 pending 清空执行字段
+    tools.get('zhike_update_strategy_step')!.run({ leadId, stepIndex: 0, status: 'pending' });
+    lead = tools.get('zhike_get_lead')!.run({ id: leadId }) as { lead: { followUpStrategy: typeof strategy } };
+    const s0b = lead.lead.followUpStrategy.steps[0] as { status?: string; result?: string; doneAt?: string; operator?: string };
+    expect(s0b.status).toBe('pending');
+    expect(s0b.result).toBeUndefined();
+    expect(s0b.doneAt).toBeUndefined();
+    expect(s0b.operator).toBeUndefined();
+
+    // commentLeadId 通道 + skipped
+    tools.get('zhike_update_strategy_step')!.run({ commentLeadId: clId, stepIndex: 1, status: 'skipped', result: '未回复' });
+    const list2 = tools.get('zhike_list_comment_leads')!.run({ limit: 100 }) as {
+      items: Array<{ id: string; follow_up_strategy: { steps: Array<{ status?: string }> } }>;
+    };
+    expect(list2.items.find((c) => c.id === clId)?.follow_up_strategy.steps[1]?.status).toBe('skipped');
+
+    // 校验：越界 / 双 id / 非法 status
+    expect(() => tools.get('zhike_update_strategy_step')!.run({ leadId, stepIndex: 99, status: 'done' })).toThrow('越界');
+    expect(() => tools.get('zhike_update_strategy_step')!.run({ leadId, commentLeadId: clId, stepIndex: 0, status: 'done' })).toThrow('二选一');
+    expect(() => tools.get('zhike_update_strategy_step')!.run({ stepIndex: 0, status: 'done' })).toThrow();
+    expect(() => tools.get('zhike_update_strategy_step')!.run({ leadId, stepIndex: 0, status: 'bogus' })).toThrow('status');
+  });
+
   it('zhike_write_comment_leads：行级 datasetId 精确溯源（P14——trace 只回填该条记录，不再按 URL 全量）', () => {
     // zhike_trace 属采集域：需要完整 deps 注册（makeBaseDeps 只注册线索域）
     const deps = makeDeps();
@@ -450,8 +509,8 @@ describe('分析域工具（v13.2，纯 SQL 只读）', () => {
     d.close();
   });
 
-  it('工具面 36 → 39（funnel/trend/platform）', () => {
-    expect(withAnalytics().size).toBe(39); // 36 域全量（db 16 + 调度 4 + 采集 16（含 zhike_trace））+ 3 分析
+  it('工具面 37 → 40（funnel/trend/platform）', () => {
+    expect(withAnalytics().size).toBe(40); // 37 域全量（db 17 + 调度 4 + 采集 16（含 zhike_trace））+ 3 分析
   });
 
   it('zhike_analytics_funnel：阶段漏斗 + 转化率', () => {
@@ -595,9 +654,9 @@ describe('HTTP 层（JSON-RPC over HTTP，随机端口）', () => {
     const init = await post({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2024-11-05' } });
     expect((init.body as { result: { serverInfo: { name: string } } }).result.serverInfo.name).toBe('zhike-dtc');
 
-    // tools/list（域 36 + 分析 3 + 导出 2（CSV+日报）→ 41）
+    // tools/list（域 37 + 分析 3 + 导出 2（CSV+日报）→ 42）
     const list = await post({ jsonrpc: '2.0', id: 2, method: 'tools/list' });
-    expect((list.body as { result: { tools: unknown[] } }).result.tools).toHaveLength(41);
+    expect((list.body as { result: { tools: unknown[] } }).result.tools).toHaveLength(42);
 
     // tools/call 正常
     const call = await post({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'zhike_schedule_toggle', arguments: { id: 's1', enabled: false } } });

@@ -139,6 +139,26 @@ function parseJson(raw, fallback) {
 
 /* v17.6 跟进策略：stdio 侧独立运行时实现（.mjs 不 import .ts 契约模块）。
  * 与 client/shared/followup-strategy.ts 同语义：宽松解析失败返回 null，不阻塞线索读取。 */
+const STEP_STATUS = ['pending', 'done', 'skipped'];
+/** v17.7 归一单步执行字段 */
+function normalizeStep(raw) {
+  const s = (raw && typeof raw === 'object' ? raw : {});
+  const step = {
+    at: typeof s.at === 'string' ? s.at : '',
+    channel: typeof s.channel === 'string' ? s.channel : '',
+    action: typeof s.action === 'string' ? s.action : '',
+    script: typeof s.script === 'string' ? s.script : '',
+    goal: typeof s.goal === 'string' ? s.goal : '',
+  };
+  const status = STEP_STATUS.includes(s.status) ? s.status : null;
+  if (status) step.status = status;
+  if (status && status !== 'pending') {
+    if (typeof s.doneAt === 'string') step.doneAt = s.doneAt;
+    if (typeof s.result === 'string') step.result = s.result;
+    if (typeof s.operator === 'string') step.operator = s.operator;
+  }
+  return step;
+}
 function parseFollowUpStrategy(raw) {
   if (!raw) return null;
   let p = raw;
@@ -149,11 +169,30 @@ function parseFollowUpStrategy(raw) {
   if (!p || typeof p !== 'object') return null;
   if (p.intentLevel !== 'high' && p.intentLevel !== 'medium' && p.intentLevel !== 'low') return null;
   if (!Array.isArray(p.steps)) return null;
-  return p;
+  return { ...p, steps: p.steps.map(normalizeStep) };
 }
 function stringifyFollowUpStrategy(value) {
   const p = parseFollowUpStrategy(value);
   return p ? JSON.stringify(p) : '';
+}
+/** v17.7 单步原子改写（纯函数，不改入参）；越界返回 null */
+function updateStrategyStep(strategy, stepIndex, patch, now = new Date().toISOString()) {
+  if (!Number.isInteger(stepIndex) || stepIndex < 0 || stepIndex >= strategy.steps.length) return null;
+  const steps = strategy.steps.map((step, i) => {
+    if (i !== stepIndex) return step;
+    const next = { ...step };
+    if (patch.status === 'pending') {
+      next.status = 'pending';
+      delete next.doneAt; delete next.result; delete next.operator;
+    } else {
+      next.status = patch.status;
+      next.doneAt = patch.doneAt || now;
+      if (patch.result !== undefined) next.result = patch.result; else delete next.result;
+      next.operator = patch.operator || 'workbuddy';
+    }
+    return next;
+  });
+  return { ...strategy, steps };
 }
 /** 幂等补策略列（stdio 直连库不跑客户端迁移；与 v16 dataset_id 同款守卫） */
 function ensureStrategyColumns(d) {
@@ -547,6 +586,32 @@ const tools = {
     params.push(nowIso(), id);
     d.prepare(`UPDATE comment_leads SET ${sets.join(', ')} WHERE id = ?`).run(...params);
     return { updated: true, id };
+  },
+
+  /** v17.7 回填跟进策略某一步的执行状态（单步原子改写，双通道之一） */
+  zhike_update_strategy_step(args = {}) {
+    const hasLead = typeof args.leadId === 'string' && args.leadId.trim() !== '';
+    const hasComment = typeof args.commentLeadId === 'string' && args.commentLeadId.trim() !== '';
+    if (hasLead === hasComment) throw new Error('leadId 与 commentLeadId 必须二选一');
+    const stepIndex = Number(args.stepIndex);
+    assertEnum('status', args.status, STEP_STATUS);
+    const d = openDb();
+    const table = hasLead ? 'leads' : 'comment_leads';
+    const id = hasLead ? args.leadId : args.commentLeadId;
+    const row = d.prepare(`SELECT follow_up_strategy FROM ${table} WHERE id = ?`).get(id);
+    if (!row) throw new Error(`${hasLead ? '线索' : '评论线索'} ${id} 不存在`);
+    const strategy = parseFollowUpStrategy(row.follow_up_strategy);
+    if (!strategy) throw new Error(`${hasLead ? '线索' : '评论线索'} ${id} 无有效跟进策略`);
+    const next = updateStrategyStep(strategy, stepIndex, {
+      status: args.status,
+      ...(args.result !== undefined ? { result: String(args.result) } : {}),
+      ...(args.doneAt !== undefined ? { doneAt: String(args.doneAt) } : {}),
+      operator: 'workbuddy',
+    });
+    if (!next) throw new Error(`stepIndex ${stepIndex} 越界（策略共 ${strategy.steps.length} 步）`);
+    d.prepare(`UPDATE ${table} SET follow_up_strategy = ?, updated_at = ? WHERE id = ?`)
+      .run(stringifyFollowUpStrategy(next), nowIso(), id);
+    return { updated: true, [hasLead ? 'leadId' : 'commentLeadId']: id, stepIndex, status: args.status };
   },
 
   /** 评论线索 → CRM 线索（转线索原子链路的 MCP 版：建档 + 阶段推进 + 回写指针） */
@@ -1401,6 +1466,18 @@ const toolDefs = [
       note: '跟进内容',
       nextAt: '下次跟进时间（可选）',
     }, ['leadId', 'note']),
+  },
+  {
+    name: 'zhike_update_strategy_step',
+    description: 'v17.7 回填跟进策略某一步的执行状态（单步原子改写，operator=workbuddy）。leadId 与 commentLeadId 二选一；status=pending 时清空执行字段',
+    inputSchema: s('', {
+      leadId: 'CRM 线索 id（leads 表；与 commentLeadId 二选一）',
+      commentLeadId: '评论线索 id（comment_leads 表；与 leadId 二选一）',
+      stepIndex: { type: 'number', description: '步骤索引，从 0 起' },
+      status: { type: 'string', enum: STEP_STATUS, description: '执行状态：pending/done/skipped' },
+      result: '执行结果/实际话术/客户反馈（可选）',
+      doneAt: '完成时间 ISO（可选，不填用当前时间）',
+    }, ['stepIndex', 'status']),
   },
   {
     name: 'zhike_list_comment_leads',

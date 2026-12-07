@@ -307,6 +307,12 @@ export default function LeadManagement() {
                 setSelectedLead(useLeadsStore.getState().items.find((i) => i.id === selectedLead.id) ?? selectedLead);
               });
             }}
+            onUpdateStrategy={(strategy) => {
+              const update = useLeadsStore.getState().update;
+              void update(selectedLead.id, { followUpStrategy: strategy }).then(() => {
+                setSelectedLead(useLeadsStore.getState().items.find((i) => i.id === selectedLead.id) ?? selectedLead);
+              });
+            }}
           />
         )}
       </AnimatePresence>

@@ -203,6 +203,9 @@ export interface LeadFollowUpEntry {  date: string;
 
 /* ---------------- v17.6 线索跟进策略（结构化剧本） ---------------- */
 
+/** v17.7 策略步骤执行状态：pending(默认) / done(已完成) / skipped(已跳过) */
+export type StepExecutionStatus = 'pending' | 'done' | 'skipped';
+
 /** 策略分阶段节奏的一步（相对时点 + 渠道 + 动作 + 可直接发送的话术 + 该步目标） */
 export interface FollowUpStep {
   at: string;
@@ -210,6 +213,14 @@ export interface FollowUpStep {
   action: string;
   script: string;
   goal: string;
+  /** v17.7 执行状态（可选；缺省视为 pending） */
+  status?: StepExecutionStatus;
+  /** v17.7 完成/跳过时间 ISO；空=未执行 */
+  doneAt?: string;
+  /** v17.7 执行结果/实际话术/客户反馈 */
+  result?: string;
+  /** v17.7 执行人：'user'(前端勾选) / 'workbuddy'(MCP 回填) */
+  operator?: string;
 }
 
 /**

@@ -21,6 +21,7 @@ import type {
   CollectTraceResult,
   LeadQualityReviewInput,
   FollowUpStrategy,
+  StepExecutionStatus,
 } from '../../../../client/shared/contract';
 import { bridge } from '@/lib/bridge';
 import { formatCurrency } from '@/lib/utils';
@@ -37,9 +38,116 @@ const INTENT_CLASS: Record<FollowUpStrategy['intentLevel'], string> = {
 
 /**
  * v17.6 跟进策略卡：WorkBuddy 采集分析时一并提交的结构化剧本。
- * 空策略显示空态；紧凑版用于来源溯源列表项展开。
+ * v17.7：每步可勾选完成/跳过并回填结果（传 onStrategyChange 时启用；compact 只读）。
  */
-function StrategyCard({ strategy, compact = false }: { strategy: FollowUpStrategy | null; compact?: boolean }) {
+function StepRow({
+  step, index, compact, onChange,
+}: {
+  step: FollowUpStrategy['steps'][number];
+  index: number;
+  compact: boolean;
+  onChange?: (index: number, status: StepExecutionStatus, result?: string) => void;
+}) {
+  const [result, setResult] = useState(step.result ?? '');
+  const status = step.status ?? 'pending';
+  useEffect(() => { setResult(step.result ?? ''); }, [step.result]);
+
+  const toggle = () => {
+    if (!onChange) return;
+    const next: StepExecutionStatus = status === 'done' ? 'pending' : 'done';
+    onChange(index, next, result || undefined);
+  };
+  const skip = () => {
+    if (!onChange) return;
+    onChange(index, status === 'skipped' ? 'pending' : 'skipped', result || undefined);
+  };
+
+  const statusCls = status === 'done'
+    ? 'border-emerald-200 bg-emerald-50/60'
+    : status === 'skipped'
+      ? 'border-slate-200 bg-slate-50 opacity-70'
+      : 'border-slate-100';
+
+  return (
+    <div className={`rounded-lg border px-2.5 py-2 ${statusCls}`}>
+      <div className="flex gap-2 items-start">
+        {!compact && onChange && (
+          <button
+            type="button"
+            onClick={toggle}
+            title={status === 'done' ? '撤销完成' : '标记完成'}
+            className={`shrink-0 mt-0.5 w-4 h-4 rounded-full border flex items-center justify-center transition-colors ${
+              status === 'done'
+                ? 'bg-emerald-500 border-emerald-500 text-white'
+                : 'border-slate-300 hover:border-emerald-400'
+            }`}
+          >
+            {status === 'done' && <CheckCircle2 size={11} />}
+          </button>
+        )}
+        <span className={`text-[9px] font-bold whitespace-nowrap pt-0.5 ${status === 'done' ? 'text-emerald-600' : 'text-blue-600'}`}>
+          {step.at}
+        </span>
+        <div className="min-w-0 flex-1">
+          <div className={`text-[11px] font-bold text-slate-700 ${status === 'skipped' ? 'line-through' : ''}`}>
+            {step.action}
+            {step.channel && <span className="ml-1.5 text-[9px] font-normal text-slate-400">· {step.channel}</span>}
+          </div>
+          {step.script && <div className="text-[10px] text-slate-500 leading-relaxed mt-0.5">{step.script}</div>}
+          {step.goal && (
+            <div className="text-[9px] text-emerald-600 mt-0.5 flex items-center gap-1">
+              <Target size={10} /> 目标：{step.goal}
+            </div>
+          )}
+          {(step.doneAt || step.operator) && (
+            <div className="text-[9px] text-slate-400 mt-1 flex items-center gap-1.5">
+              {step.doneAt && <span>完成 {step.doneAt.slice(0, 10)}</span>}
+              {step.operator && (
+                <span className="px-1 rounded bg-slate-100">
+                  {step.operator === 'workbuddy' ? 'WorkBuddy' : '我'}
+                </span>
+              )}
+            </div>
+          )}
+        </div>
+        {!compact && onChange && status !== 'done' && (
+          <button
+            type="button"
+            onClick={skip}
+            title={status === 'skipped' ? '恢复待执行' : '跳过此步'}
+            className={`shrink-0 text-[9px] px-1.5 py-0.5 rounded border transition-colors ${
+              status === 'skipped' ? 'bg-slate-200 text-slate-600 border-slate-300' : 'text-slate-400 border-slate-200 hover:border-slate-400'
+            }`}
+          >
+            {status === 'skipped' ? '恢复' : '跳过'}
+          </button>
+        )}
+      </div>
+      {!compact && onChange && (status === 'done' || status === 'skipped') && (
+        <input
+          value={result}
+          onChange={(e) => setResult(e.target.value)}
+          onBlur={() => { if (result !== (step.result ?? '')) onChange(index, status, result || undefined); }}
+          placeholder="执行结果 / 客户反馈（可选）"
+          className="mt-1.5 w-full text-[10px] px-2 py-1 rounded border border-slate-200 bg-white text-slate-600 focus:outline-none focus:border-emerald-300"
+        />
+      )}
+      {compact && step.result && (
+        <div className="text-[9px] text-emerald-600 mt-1">结果：{step.result}</div>
+      )}
+    </div>
+  );
+}
+
+function StrategyCard({
+  strategy,
+  compact = false,
+  onStrategyChange,
+}: {
+  strategy: FollowUpStrategy | null;
+  compact?: boolean;
+  onStrategyChange?: (s: FollowUpStrategy) => void;
+}) {
   if (!strategy) {
     return (
       <div className="text-[10px] text-slate-400 bg-slate-50 rounded-lg px-3 py-2 border border-slate-100">
@@ -48,6 +156,24 @@ function StrategyCard({ strategy, compact = false }: { strategy: FollowUpStrateg
     );
   }
   const level = strategy.intentLevel;
+  const handleStepChange = (index: number, status: StepExecutionStatus, result?: string) => {
+    if (!onStrategyChange) return;
+    const steps = strategy.steps.map((step, i) => {
+      if (i !== index) return step;
+      const next = { ...step };
+      if (status === 'pending') {
+        next.status = 'pending';
+        delete next.doneAt; delete next.result; delete next.operator;
+      } else {
+        next.status = status;
+        next.doneAt = new Date().toISOString();
+        if (result !== undefined) next.result = result; else delete next.result;
+        next.operator = 'user';
+      }
+      return next;
+    });
+    onStrategyChange({ ...strategy, steps });
+  };
   return (
     <div className={`rounded-xl border border-slate-100 bg-white ${compact ? 'p-2.5' : 'p-4'} space-y-3`}>
       {!compact && (
@@ -99,21 +225,13 @@ function StrategyCard({ strategy, compact = false }: { strategy: FollowUpStrateg
           <div className="text-[9px] font-bold text-slate-400 mb-1.5">分阶段跟进节奏</div>
           <div className="space-y-1.5">
             {strategy.steps.map((step, i) => (
-              <div key={i} className="flex gap-2 rounded-lg border border-slate-100 px-2.5 py-2">
-                <span className="text-[9px] text-blue-600 font-bold whitespace-nowrap pt-0.5">{step.at}</span>
-                <div className="min-w-0">
-                  <div className="text-[11px] font-bold text-slate-700">
-                    {step.action}
-                    {step.channel && <span className="ml-1.5 text-[9px] font-normal text-slate-400">· {step.channel}</span>}
-                  </div>
-                  {step.script && <div className="text-[10px] text-slate-500 leading-relaxed mt-0.5">{step.script}</div>}
-                  {step.goal && (
-                    <div className="text-[9px] text-emerald-600 mt-0.5 flex items-center gap-1">
-                      <Target size={10} /> 目标：{step.goal}
-                    </div>
-                  )}
-                </div>
-              </div>
+              <StepRow
+                key={i}
+                step={step}
+                index={i}
+                compact={compact}
+                onChange={!compact ? handleStepChange : undefined}
+              />
             ))}
           </div>
         </div>
@@ -148,6 +266,8 @@ interface Props {
   onConvertToContract: () => void;
   /** FR-E8.2 人工复核：动作写 reviewHistory 并更新质量标签（主进程保证不覆盖原则） */
   onReviewQuality: (action: LeadQualityReviewInput['action']) => void;
+  /** v17.7 策略步骤执行回填：把带执行态的策略写回线索 */
+  onUpdateStrategy: (strategy: FollowUpStrategy) => void;
 }
 
 export default function LeadDetailDrawer({
@@ -158,6 +278,7 @@ export default function LeadDetailDrawer({
   onUpdateStatus,
   onConvertToContract,
   onReviewQuality,
+  onUpdateStrategy,
 }: Props) {
   const statusActions: { status: LeadStatus; label: string; icon: typeof Clock; color: string }[] = [
     { status: 'Following', label: '标记跟进中', icon: Clock, color: 'amber' },
@@ -388,9 +509,9 @@ export default function LeadDetailDrawer({
               )}
             </div>
 
-            {/* v17.6 跟进策略：WorkBuddy 采集分析时一并提交，点击线索即可查看 */}
+            {/* v17.6 跟进策略：WorkBuddy 采集分析时一并提交，点击线索即可查看；v17.7 可勾选回填执行态 */}
             <div>
-              <StrategyCard strategy={lead.followUpStrategy ?? null} />
+              <StrategyCard strategy={lead.followUpStrategy ?? null} onStrategyChange={onUpdateStrategy} />
             </div>
 
             {/* Info Grid */}

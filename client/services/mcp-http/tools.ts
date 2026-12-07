@@ -15,7 +15,7 @@ import { buildLeadsCsv } from './export-csv';
 import { buildDailyReport, collectDailyReportData, localDateKey } from './report';
 import { rpaAudit } from '../comment-rpa/db';
 import { commentLeadUpsertBatch } from '../db/comment-leads';
-import { parseFollowUpStrategy, stringifyFollowUpStrategy } from '../../shared/followup-strategy';
+import { parseFollowUpStrategy, stringifyFollowUpStrategy, updateStrategyStep } from '../../shared/followup-strategy';
 import type { CommentLeadUpsertInput } from '../../shared/contract';
 
 /* ------------------------------ 形状契约 ------------------------------ */
@@ -690,6 +690,49 @@ export function createTools(deps: McpHttpDeps): { tools: Map<string, McpTool>; s
         ).run(JSON.stringify(history), a.nextAt ?? null, now, leadId);
         return { added: true, leadId, followUpCount: history.length };
       });
+    },
+  });
+
+  reg({
+    def: {
+      name: 'zhike_update_strategy_step',
+      description: 'v17.7 回填跟进策略某一步的执行状态（单步原子改写，operator=workbuddy）。leadId 与 commentLeadId 二选一；status=pending 时清空执行字段',
+      inputSchema: s('', {
+        leadId: 'CRM 线索 id（leads 表；与 commentLeadId 二选一）',
+        commentLeadId: '评论线索 id（comment_leads 表；与 leadId 二选一）',
+        stepIndex: { type: 'number', description: '步骤索引，从 0 起' },
+        status: { type: 'string', enum: ['pending', 'done', 'skipped'], description: '执行状态' },
+        result: '执行结果/实际话术/客户反馈（可选）',
+        doneAt: '完成时间 ISO（可选，不填用当前时间）',
+      }, ['stepIndex', 'status']),
+    },
+    run(args) {
+      const a = args as {
+        leadId?: string; commentLeadId?: string; stepIndex?: number;
+        status?: 'pending' | 'done' | 'skipped'; result?: string; doneAt?: string;
+      };
+      const hasLead = typeof a.leadId === 'string' && a.leadId.trim() !== '';
+      const hasComment = typeof a.commentLeadId === 'string' && a.commentLeadId.trim() !== '';
+      if (hasLead === hasComment) throw new Error('leadId 与 commentLeadId 必须二选一');
+      const stepIndex = Number(a.stepIndex);
+      if (!['pending', 'done', 'skipped'].includes(a.status ?? '')) throw new Error('status 非法：须为 pending/done/skipped');
+      const d = openDb();
+      const table = hasLead ? 'leads' : 'comment_leads';
+      const id = (hasLead ? a.leadId : a.commentLeadId)!;
+      const row = d.prepare(`SELECT follow_up_strategy FROM ${table} WHERE id = ?`).get(id) as Record<string, unknown> | undefined;
+      if (!row) throw new Error(`${hasLead ? '线索' : '评论线索'} ${id} 不存在`);
+      const strategy = parseFollowUpStrategy(row.follow_up_strategy);
+      if (!strategy) throw new Error(`${hasLead ? '线索' : '评论线索'} ${id} 无有效跟进策略`);
+      const next = updateStrategyStep(strategy, stepIndex, {
+        status: a.status!,
+        ...(a.result !== undefined ? { result: String(a.result) } : {}),
+        ...(a.doneAt !== undefined ? { doneAt: String(a.doneAt) } : {}),
+        operator: 'workbuddy',
+      });
+      if (!next) throw new Error(`stepIndex ${stepIndex} 越界（策略共 ${strategy.steps.length} 步）`);
+      d.prepare(`UPDATE ${table} SET follow_up_strategy = ?, updated_at = ? WHERE id = ?`)
+        .run(stringifyFollowUpStrategy(next), nowIso(), id);
+      return { updated: true, [hasLead ? 'leadId' : 'commentLeadId']: id, stepIndex, status: a.status };
     },
   });
 
