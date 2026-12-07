@@ -22,6 +22,20 @@ import os from 'node:os';
 import path from 'node:path';
 import fs from 'node:fs';
 
+/* ------------------------------ 形状契约 ------------------------------ */
+
+/**
+ * v17.1 / Contract v1：与 HTTP tools.ts 同款列表形状包装。
+ *
+ * 为什么两侧都要改：WorkBuddy 经 bridge 走 HTTP、本地 Agent 可直连 stdio，
+ * 同一工具在两条通道必须返回同构 JSON，否则 Agent 需要按通道写两套解析。
+ * 规范字段 items + count；旧业务字段（leads/rules/tasks/records/...）兼容一个版本。
+ * 设计依据见 docs/工作流/spec/v17.1-MCP接口契约.md §1.2。
+ */
+function listShape(items, legacyKey, extra = {}) {
+  return { items, count: items.length, [legacyKey]: items, ...extra };
+}
+
 /* ------------------------------ DB 连接 ------------------------------ */
 
 /** ops.db 候选路径（按序探测，首个存在者胜出） */
@@ -70,6 +84,9 @@ function openDb() {
   db = new DatabaseSync(found);
   db.exec('PRAGMA busy_timeout = 5000');
   db.exec('PRAGMA foreign_keys = ON');
+  // v17.6：stdio 直连库不跑客户端迁移，首次打开统一幂等补策略列——
+  // LEAD_COLS 等常量 SELECT 依赖该列存在，必须在任何 handler 查询前补好。
+  ensureStrategyColumns(db);
   return db;
 }
 
@@ -120,6 +137,33 @@ function parseJson(raw, fallback) {
   }
 }
 
+/* v17.6 跟进策略：stdio 侧独立运行时实现（.mjs 不 import .ts 契约模块）。
+ * 与 client/shared/followup-strategy.ts 同语义：宽松解析失败返回 null，不阻塞线索读取。 */
+function parseFollowUpStrategy(raw) {
+  if (!raw) return null;
+  let p = raw;
+  if (typeof raw === 'string') {
+    if (!raw.trim()) return null;
+    try { p = JSON.parse(raw); } catch { return null; }
+  }
+  if (!p || typeof p !== 'object') return null;
+  if (p.intentLevel !== 'high' && p.intentLevel !== 'medium' && p.intentLevel !== 'low') return null;
+  if (!Array.isArray(p.steps)) return null;
+  return p;
+}
+function stringifyFollowUpStrategy(value) {
+  const p = parseFollowUpStrategy(value);
+  return p ? JSON.stringify(p) : '';
+}
+/** 幂等补策略列（stdio 直连库不跑客户端迁移；与 v16 dataset_id 同款守卫） */
+function ensureStrategyColumns(d) {
+  for (const table of ['comment_leads', 'leads']) {
+    try {
+      d.exec(`ALTER TABLE ${table} ADD COLUMN follow_up_strategy TEXT NOT NULL DEFAULT ''`);
+    } catch { /* 列已存在 */ }
+  }
+}
+
 function mapLeadRow(r) {
   return {
     id: r.id,
@@ -138,6 +182,7 @@ function mapLeadRow(r) {
     isCustomerCreated: Boolean(r.is_customer_created),
     initialScore: r.initial_score,
     suggestedReply: r.suggested_reply,
+    followUpStrategy: parseFollowUpStrategy(r.follow_up_strategy),
     createdAt: r.created_at,
     updatedAt: r.updated_at,
   };
@@ -145,7 +190,7 @@ function mapLeadRow(r) {
 
 const LEAD_COLS = `id, name, phone, source, grade, demand, budget, status,
   next_follow_up, follow_up_count, follow_up_history, quality, merged_into,
-  is_customer_created, initial_score, suggested_reply, created_at, updated_at`;
+  is_customer_created, initial_score, suggested_reply, follow_up_strategy, created_at, updated_at`;
 
 /* ------------------------------ 采集域辅助（B3） ------------------------------ */
 
@@ -263,6 +308,8 @@ function mapTaskRow(r) {
     total: r.total,
     done: r.done,
     failed: r.failed,
+    collected: Number(r.collected) || 0,
+    skipped: Number(r.skipped) || 0,
     createdAt: r.created_at,
     finishedAt: r.finished_at ?? null,
   };
@@ -332,7 +379,7 @@ const tools = {
     const rows = openDb()
       .prepare(`SELECT ${LEAD_COLS} FROM leads WHERE ${clauses.join(' AND ')} ORDER BY created_at DESC LIMIT ?`)
       .all(...params, Math.min(Number(limit) || 20, 200));
-    return { count: rows.length, leads: rows.map(mapLeadRow) };
+    return listShape(rows.map(mapLeadRow), 'leads');
   },
 
   zhike_get_lead(args = {}) {
@@ -385,6 +432,20 @@ const tools = {
       args.suggestedReply ?? '',
       now, now,
     );
+    // 溯源留痕：sourceRef 任意提供即写 trace 审计（zhike_trace 按 leadId 可查；与客户端 tools.ts 同语义）
+    const srcBits = [];
+    if (args.sourceTaskId) srcBits.push(`taskId=${args.sourceTaskId}`);
+    if (args.sourceDatasetId) srcBits.push(`datasetId=${args.sourceDatasetId}`);
+    if (args.sourceUrl) srcBits.push(`url=${args.sourceUrl}`);
+    if (srcBits.length > 0) {
+      d.prepare(
+        `INSERT INTO rpa_audit_log (id, run_id, at, event, platform, script_version, detail)
+         VALUES (?, ?, ?, 'trace', '-', '-', ?) ON CONFLICT(id) DO NOTHING`
+      ).run(
+        `rpaudit_${randomUUID()}`, id, now,
+        `MCP 直写 CRM 线索（来源 ${srcBits.join(' ')}）`,
+      );
+    }
     return { created: true, leadId: id };
   },
 
@@ -457,17 +518,15 @@ const tools = {
     const rows = openDb()
       .prepare(`SELECT id, platform, source_type, author_name, author_user_id, comment_text,
         comment_count, intent_score, intent_signals, summary, suggested_reply, suggested_dm,
-        hook, stage, quality, imported_lead_id, first_seen_at, last_seen_at
+        hook, follow_up_strategy, stage, quality, imported_lead_id, first_seen_at, last_seen_at
         FROM comment_leads ${where} ORDER BY intent_score DESC, last_seen_at DESC LIMIT ?`)
       .all(...params, Math.min(Number(limit) || 20, 200));
-    return {
-      count: rows.length,
-      commentLeads: rows.map((r) => ({
+    return listShape(rows.map((r) => ({
         ...r,
         intent_signals: parseJson(r.intent_signals, []),
+        follow_up_strategy: parseFollowUpStrategy(r.follow_up_strategy),
         imported_lead_id: r.imported_lead_id || null,
-      })),
-    };
+      })), 'commentLeads');
   },
 
   zhike_update_comment_lead(args = {}) {
@@ -482,6 +541,7 @@ const tools = {
     if (args.stage) { sets.push(`stage = ?`); params.push(args.stage); }
     if (args.suggestedReply !== undefined) { sets.push(`suggested_reply = ?`); params.push(String(args.suggestedReply)); }
     if (args.suggestedDm !== undefined) { sets.push(`suggested_dm = ?`); params.push(String(args.suggestedDm)); }
+    if (args.followUpStrategy !== undefined) { sets.push(`follow_up_strategy = ?`); params.push(stringifyFollowUpStrategy(args.followUpStrategy)); }
     if (sets.length === 0) throw new Error('未提供任何要更新的字段');
     sets.push(`updated_at = ?`);
     params.push(nowIso(), id);
@@ -499,7 +559,6 @@ const tools = {
     if (c.imported_lead_id) {
       return { imported: false, leadId: c.imported_lead_id, message: '该评论线索已转线索' };
     }
-
     const leadId = `mcp-${randomUUID()}`;
     const now = nowIso();
     const targetLeadId = withTransaction(d, () => {
@@ -516,20 +575,202 @@ const tools = {
         d.prepare(
           `INSERT INTO leads (id, name, phone, source, grade, demand, budget, status,
              next_follow_up, follow_up_count, follow_up_history, is_customer_created,
-             initial_score, suggested_reply, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, 'Following', '', 0, '[]', 0, ?, ?, ?, ?)`
+             initial_score, suggested_reply, follow_up_strategy, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, 'Following', '', 0, '[]', 0, ?, ?, ?, ?, ?)`
         ).run(
           leadId, c.author_name, phone || '', `评论-${c.platform}`,
           args.grade ?? 'B', c.summary || c.comment_text || '', 0,
-          Number(c.intent_score) || 0, c.suggested_reply || '', now, now,
+          Number(c.intent_score) || 0, c.suggested_reply || '', String(c.follow_up_strategy ?? ''), now, now,
         );
+      } else {
+        // v17.6 手机号命中已有线索：把策略补写到目标线索（仅当目标该列为空，不覆盖已有策略）
+        const strategy = String(c.follow_up_strategy ?? '');
+        if (strategy) {
+          d.prepare(`UPDATE leads SET follow_up_strategy = ?, updated_at = ?
+                     WHERE id = ? AND (follow_up_strategy IS NULL OR follow_up_strategy = '')`)
+            .run(strategy, now, targetLeadId);
+        }
       }
       d.prepare(
         `UPDATE comment_leads SET stage = 'Imported', imported_lead_id = ?, updated_at = ? WHERE id = ?`
       ).run(targetLeadId, now, id);
       return targetLeadId;
     });
+    // 溯源留痕：comment_leads → leads 的转换事件（zhike_trace 按 CRM 线索 id 可查）
+    d.prepare(
+      `INSERT INTO rpa_audit_log (id, run_id, at, event, platform, script_version, detail)
+       VALUES (?, ?, ?, 'trace', ?, '-', ?) ON CONFLICT(id) DO NOTHING`
+    ).run(
+      `rpaudit_${randomUUID()}`, targetLeadId, now, String(c.platform ?? '-'),
+      `评论线索转换：comment_leads ${id}（${c.author_name}）→ leads ${targetLeadId}；来源页面 ${c.content_ref ?? '-'}；通道 ${c.source_type ?? '-'}`,
+    );
     return { imported: true, leadId: targetLeadId };
+  },
+
+  /* ---------- WorkBuddy 大脑/执行台分工（职责切分 v2026-12）：读原始 → 分析 → 写线索 ---------- */
+
+  zhike_list_comment_captures(args = {}) {
+    assertEnum('grade', args.grade, ['high', 'medium', 'low', 'irrelevant']);
+    const limit = Math.max(1, Math.min(500, Math.round(Number(args.limit) || 100)));
+    const clauses = [];
+    const params = [];
+    if (args.grade) { clauses.push('grade = ?'); params.push(args.grade); }
+    if (typeof args.runId === 'string' && args.runId.trim()) { clauses.push('run_id = ?'); params.push(args.runId.trim()); }
+    if (typeof args.keyword === 'string' && args.keyword.trim()) {
+      clauses.push('(author_name LIKE ? OR comment_text LIKE ?)');
+      params.push(`%${args.keyword.trim()}%`, `%${args.keyword.trim()}%`);
+    }
+    const where = clauses.length ? `WHERE ${clauses.join(' AND ')}` : '';
+    const rows = openDb().prepare(
+      `SELECT id, run_id, platform, content_ref, source_url, author_name, comment_text,
+         posted_at, likes, captured_at, script_version, score, grade, hit_reasons, review_status
+       FROM comment_capture ${where} ORDER BY captured_at DESC LIMIT ?`
+    ).all(...params, limit);
+    return listShape(rows.map((r) => ({
+        id: r.id,
+        runId: r.run_id,
+        platform: r.platform,
+        contentRef: r.content_ref ?? '',
+        sourceUrl: r.source_url,
+        authorName: r.author_name,
+        commentText: r.comment_text,
+        postedAt: r.posted_at ?? null,
+        likes: Number(r.likes) || 0,
+        capturedAt: r.captured_at,
+        score: Number(r.score) || 0,
+        grade: r.grade,
+        hitReasons: r.hit_reasons ? String(r.hit_reasons).split('｜') : [],
+        reviewStatus: r.review_status,
+      })), 'records');
+  },
+
+  /** 评论线索批量聚合 upsert（与客户端 commentLeadUpsertBatch 同语义：
+   *  authorKey = platform::归一化昵称（全角→半角+小写）；新建插行 / 已存在聚合更新） */
+  zhike_write_comment_leads(args = {}) {
+    const rawLeads = args.leads;
+    if (!Array.isArray(rawLeads) || rawLeads.length === 0) {
+      throw new Error('缺少必填参数 leads（非空数组）');
+    }
+    if (rawLeads.length > 200) throw new Error('单批最多 200 条（拆批写入）');
+    const d = openDb();
+    const now = nowIso();
+    const srcBits = [];
+    if (typeof args.source?.taskId === 'string' && args.source.taskId) srcBits.push(`taskId=${args.source.taskId}`);
+    if (typeof args.source?.datasetId === 'string' && args.source.datasetId) srcBits.push(`datasetId=${args.source.datasetId}`);
+
+    // 归一化（与 client/services/db/comment-leads.ts normalizeAuthorName 逐字符同语义）
+    const normalizeAuthorName = (name) =>
+      name
+        .trim()
+        .replace(/[\uFF01-\uFF5E]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0xFEE0))
+        .replace(/\u3000/g, ' ')
+        .toLowerCase();
+
+    const selectByAuthorKey = d.prepare(
+      `SELECT id, intent_signals, summary, suggested_reply, suggested_dm, hook, follow_up_strategy, execution_log
+       FROM comment_leads WHERE author_key = ?`
+    );
+    // v16 行级 dataset 溯源列（客户端迁移可能未跑——幂等补列）
+    try {
+      d.exec('ALTER TABLE comment_leads ADD COLUMN dataset_id TEXT');
+    } catch { /* 列已存在 */ }
+    const insert = d.prepare(`
+      INSERT INTO comment_leads
+        (id, platform, channel_account_id, content_ref, source_type,
+         author_name, author_key, dedup_key, comment_text, comment_count,
+         intent_score, intent_signals, summary, suggested_reply, suggested_dm, hook,
+         follow_up_strategy, dataset_id, stage, execution_log, first_seen_at, last_seen_at, created_at, updated_at)
+      VALUES
+        (?, ?, NULL, ?, 'public',
+         ?, ?, ?, ?, 1,
+         ?, ?, ?, ?, ?, ?,
+         ?, ?, 'New', ?, ?, ?, ?, ?)
+    `);
+    const update = d.prepare(`
+      UPDATE comment_leads SET
+        comment_count   = comment_count + 1,
+        comment_text    = ?,
+        last_seen_at    = ?,
+        intent_score    = MAX(intent_score, ?),
+        intent_signals  = ?,
+        summary         = CASE WHEN ? != '' THEN ? ELSE summary END,
+        suggested_reply = CASE WHEN ? != '' THEN ? ELSE suggested_reply END,
+        suggested_dm    = CASE WHEN ? != '' THEN ? ELSE suggested_dm END,
+        hook            = CASE WHEN ? != '' THEN ? ELSE hook END,
+        follow_up_strategy = CASE WHEN ? != '' THEN ? ELSE follow_up_strategy END,
+        dataset_id      = CASE WHEN ? IS NOT NULL AND ? != '' THEN ? ELSE dataset_id END,
+        execution_log   = ?,
+        updated_at      = ?
+      WHERE id = ?
+    `);
+
+    let created = 0;
+    let updated = 0;
+    const touched = []; // { id, platform }
+    withTransaction(d, () => {
+      for (let i = 0; i < rawLeads.length; i++) {
+        const it = rawLeads[i] ?? {};
+        const platform = typeof it.platform === 'string' && it.platform.trim() ? it.platform.trim() : '';
+        const authorName = typeof it.authorName === 'string' && it.authorName.trim() ? it.authorName.trim() : '';
+        const commentText = typeof it.commentText === 'string' && it.commentText.trim() ? it.commentText.trim() : '';
+        if (!platform || !authorName || !commentText) {
+          throw new Error(`leads[${i}] 缺少必填字段 platform / authorName / commentText`);
+        }
+        const signals = Array.isArray(it.intentSignals) ? it.intentSignals.map(String) : [];
+        const summary = typeof it.summary === 'string' ? it.summary : '';
+        const suggestedReply = typeof it.suggestedReply === 'string' ? it.suggestedReply : '';
+        const contentRef = typeof it.contentRef === 'string' ? it.contentRef : '';
+        const datasetId = typeof it.datasetId === 'string' && it.datasetId.trim() ? it.datasetId.trim() : null;
+        const note = typeof it.analysisNote === 'string' && it.analysisNote.trim() ? it.analysisNote.trim() : '';
+        const strategyJson = stringifyFollowUpStrategy(it.followUpStrategy);
+        const score = Math.max(0, Math.min(100, Math.round(Number(it.intentScore) || 0)));
+        const logEntry = {
+          at: now,
+          action: 'analyze',
+          detail: `WorkBuddy 分析写入（MCP）｜评分 ${score}｜${signals.join('/') || '无信号'}`,
+          ...(note ? { result: note } : {}),
+        };
+        const authorKey = `${platform}::${normalizeAuthorName(authorName)}`;
+        const existing = selectByAuthorKey.get(authorKey);
+        if (!existing) {
+          const id = `cl_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+          insert.run(
+            id, platform, contentRef, authorName, authorKey, authorKey, commentText,
+            score, JSON.stringify(signals), summary, suggestedReply, '', '',
+            strategyJson, datasetId, JSON.stringify([logEntry]), now, now, now, now,
+          );
+          created += 1;
+          touched.push({ id, platform });
+          continue;
+        }
+        // 聚合更新：count+1 / last_seen / score 取最高 / 非空覆盖 / log 追加（保留最近 50 条）
+        const logs = parseJson(existing.execution_log ?? '[]', []);
+        logs.push(logEntry);
+        if (logs.length > 50) logs.splice(0, logs.length - 50);
+        const signalsKeep = signals.length ? JSON.stringify(signals) : String(existing.intent_signals ?? '[]');
+        update.run(
+          commentText, now, score, signalsKeep,
+          summary, summary, suggestedReply, suggestedReply, '', '', '', '',
+          strategyJson, strategyJson,
+          datasetId, datasetId, datasetId,
+          JSON.stringify(logs), now, existing.id,
+        );
+        updated += 1;
+        touched.push({ id: existing.id, platform });
+      }
+    });
+
+    // 溯源审计：每条涉及记录写 trace 事件（zhike_trace 按 leadId=评论线索 id 可查）
+    for (const t of touched) {
+      d.prepare(
+        `INSERT INTO rpa_audit_log (id, run_id, at, event, platform, script_version, detail)
+         VALUES (?, ?, ?, 'trace', ?, '-', ?) ON CONFLICT(id) DO NOTHING`
+      ).run(
+        `rpaudit_${randomUUID()}`, t.id, now, t.platform,
+        `WorkBuddy 分析写入评论线索（${srcBits.length ? `来源 ${srcBits.join(' ')}；` : ''}created=${created} updated=${updated}）`,
+      );
+    }
+    return { created, updated, records: touched };
   },
 
   /* ---------- B2B 企业线索（b2b_companies） ---------- */
@@ -547,10 +788,7 @@ const tools = {
         status, relevance, relevance_score, first_seen_at, updated_at
         FROM b2b_companies ${where} ORDER BY score DESC, updated_at DESC LIMIT ?`)
       .all(...params, Math.min(Number(limit) || 20, 200));
-    return {
-      count: rows.length,
-      companies: rows.map((r) => ({ ...r, signals: parseJson(r.signals, []) })),
-    };
+    return listShape(rows.map((r) => ({ ...r, signals: parseJson(r.signals, []) })), 'companies');
   },
 
   /** B2B 企业 → CRM 线索（建档 + 状态推进 Imported） */
@@ -565,7 +803,7 @@ const tools = {
     const leadId = `mcp-${randomUUID()}`;
     const now = nowIso();
     const signals = parseJson(c.signals, []);
-    return withTransaction(d, () => {
+    const leadIdOut = withTransaction(d, () => {
       d.prepare(
         `INSERT INTO leads (id, name, phone, source, grade, demand, budget, status,
            next_follow_up, follow_up_count, follow_up_history, is_customer_created,
@@ -579,8 +817,17 @@ const tools = {
         c.source_url || c.website || '', now, now,
       );
       d.prepare(`UPDATE b2b_companies SET status = 'Imported', updated_at = ? WHERE id = ?`).run(now, id);
-      return { imported: true, leadId };
+      return leadId;
     });
+    // 溯源留痕：b2b_companies → leads 的转换事件（zhike_trace 按 CRM 线索 id 可查）
+    d.prepare(
+      `INSERT INTO rpa_audit_log (id, run_id, at, event, platform, script_version, detail)
+       VALUES (?, ?, ?, 'trace', '-', '-', ?) ON CONFLICT(id) DO NOTHING`
+    ).run(
+      `rpaudit_${randomUUID()}`, leadIdOut, now,
+      `B2B 企业转换：b2b_companies ${id}（${c.name}）→ leads ${leadIdOut}；来源 ${c.source} ${c.source_url}`,
+    );
+    return { imported: true, leadId: leadIdOut };
   },
 
   /* ---------- 数据源信息 ---------- */
@@ -644,7 +891,7 @@ const tools = {
     ).all(`-${days} days`)) {
       const i = idx.get(r.day); if (i !== undefined) series[i].commentsNew = r.c;
     }
-    return { days, series };
+    return listShape(series, 'series', { days });
   },
 
   zhike_analytics_platform() {
@@ -653,7 +900,7 @@ const tools = {
          ROUND(AVG(intent_score), 1) AS avgIntentScore
        FROM comment_leads GROUP BY platform ORDER BY total DESC`,
     ).all();
-    return { platforms: rows };
+    return listShape(rows, 'platforms');
   },
 
   zhike_export_leads_csv(args = {}) {
@@ -686,7 +933,7 @@ const tools = {
   },
 
   zhike_daily_report(args = {}) {
-    // 与客户端 tools.ts 同语义：本地时区窗口聚合 → Markdown 返回全文 + 落盘 exports/reports/<日期>.md
+    // 与客户端 tools.ts 同语义（v15.1 dataset 口径）：本地时区窗口聚合 → Markdown 返回全文 + 落盘 exports/reports/<日期>.md
     const daysRaw = Number(args.days) || 1;
     const days = Math.max(1, Math.min(30, Math.round(daysRaw)));
     const d = openDb();
@@ -699,31 +946,42 @@ const tools = {
     const pad = (n) => String(n).padStart(2, '0');
     const now = new Date();
     const dateKey = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
-    const pct = (n) => `${Math.round(n * 1000) / 10}%`;
 
-    const capturedTotal = one(`SELECT COUNT(*) AS c FROM comment_capture WHERE captured_at >= ?`, startIso);
-    const capturedApproved = one(`SELECT COUNT(*) AS c FROM comment_capture WHERE captured_at >= ? AND review_status = 'approved'`, startIso);
-    const byGradeRows = d.prepare(`SELECT grade, COUNT(*) AS c FROM comment_capture WHERE captured_at >= ? GROUP BY grade`).all(startIso);
-    const byGrade = { high: 0, medium: 0, low: 0, irrelevant: 0 };
-    for (const r of byGradeRows) { if (r.grade in byGrade) byGrade[r.grade] = r.c; }
-    const byPlatformRows = d.prepare(`SELECT platform, COUNT(*) AS total FROM comment_capture WHERE captured_at >= ? GROUP BY platform ORDER BY total DESC`).all(startIso);
+    const collectTablesExist = d.prepare(
+      `SELECT COUNT(*) AS c FROM sqlite_master WHERE type = 'table' AND name IN ('capture_tasks', 'dataset')`,
+    ).get().c === 2;
+    let captureTasks = 0, captureRecords = 0, dedupSkipped = 0;
+    const byRuleRows = [];
+    if (collectTablesExist) {
+      // 扩展引擎采集口径（与客户端 report.ts 同语义）：任务按 created_at、记录按 captured_at 计窗口；
+      // 去重跳过按窗口内创建任务的 skipped 累计值求和（任务级累计数的窗口近似口径）
+      captureTasks = one(`SELECT COUNT(*) AS c FROM capture_tasks WHERE created_at >= ?`, startIso);
+      captureRecords = one(`SELECT COUNT(*) AS c FROM dataset WHERE captured_at >= ?`, startIso);
+      dedupSkipped = one(`SELECT COALESCE(SUM(skipped), 0) AS c FROM capture_tasks WHERE created_at >= ?`, startIso);
+      const rows = d.prepare(`
+        SELECT dt.rule_id AS ruleId, COALESCE(cr.name, dt.rule_id) AS ruleName, COUNT(*) AS c
+        FROM dataset dt LEFT JOIN capture_rules cr ON cr.id = dt.rule_id
+        WHERE dt.captured_at >= ? GROUP BY dt.rule_id ORDER BY c DESC
+      `).all(startIso);
+      for (const r of rows) byRuleRows.push({ ruleId: r.ruleId, ruleName: r.ruleName, total: Number(r.c) || 0 });
+    }
     const leadsNew = one(`SELECT COUNT(*) AS c FROM leads WHERE created_at >= ? AND (merged_into IS NULL OR merged_into = '')`, startIso);
     const leadsConverted = one(`SELECT COUNT(*) AS c FROM leads WHERE status = 'Converted' AND updated_at >= ? AND (merged_into IS NULL OR merged_into = '')`, startIso);
 
-    const platformLine = byPlatformRows.length
-      ? byPlatformRows.map((p) => `${p.platform} ${p.total}`).join('、')
+    const ruleLine = byRuleRows.length
+      ? byRuleRows.map((p) => `${p.ruleName} ${p.total}`).join('、')
       : '无';
-    const funnel = capturedTotal
-      ? `捕获 ${capturedTotal} → 通过 ${capturedApproved} → 新增线索 ${leadsNew} → 成交 ${leadsConverted}`
+    const funnel = captureTasks
+      ? `任务 ${captureTasks} → 入库 ${captureRecords} → 新增线索 ${leadsNew} → 成交 ${leadsConverted}`
       : '窗口内无采集数据';
     const md = [
       `# 智客日报 · ${dateKey}`, '',
       `> 统计窗口：近 ${days} 天（本地时区，截至当日 24:00）`, '',
       '## 采集',
-      `- 捕获评论：${capturedTotal} 条`,
-      `- 复核通过：${capturedApproved} 条（通过率 ${pct(capturedTotal ? capturedApproved / capturedTotal : 0)}）`,
-      `- 意向分级：高 ${byGrade.high} / 中 ${byGrade.medium} / 低 ${byGrade.low} / 无关 ${byGrade.irrelevant}`,
-      `- 平台分布：${platformLine}`, '',
+      `- 采集任务：${captureTasks} 个`,
+      `- 入库记录：${captureRecords} 条`,
+      `- 去重跳过：${dedupSkipped} 条`,
+      `- 按规则分布：${ruleLine}`, '',
       '## 线索',
       `- 新增线索：${leadsNew} 条`,
       `- 窗口内成交：${leadsConverted} 笔`, '',
@@ -745,7 +1003,7 @@ const tools = {
       `SELECT COUNT(*) AS c FROM sqlite_master WHERE type = 'table' AND name = 'rpa_schedules'`,
     ).get().c > 0;
     if (!tableExists) {
-      return { count: 0, schedules: [], hint: '客户端尚未创建调度表（需启动客户端完成 v11 迁移），或客户端版本过旧' };
+      return listShape([], 'schedules', { hint: '客户端尚未创建调度表（需启动客户端完成 v11 迁移），或客户端版本过旧' });
     }
     const rows = d.prepare(
       `SELECT id, name, kind, platform, account_id, cron_expr, payload, enabled,
@@ -753,9 +1011,7 @@ const tools = {
        FROM rpa_schedules ORDER BY created_at DESC`,
     ).all();
     const mapPayload = (raw) => { try { return JSON.parse(raw ?? '{}'); } catch { return {}; } };
-    return {
-      count: rows.length,
-      schedules: rows.map((r) => ({
+    return listShape(rows.map((r) => ({
         id: r.id,
         name: r.name,
         kind: r.kind,
@@ -768,9 +1024,9 @@ const tools = {
         nextRunAt: r.next_run_at ?? null,
         createdAt: r.created_at,
         updatedAt: r.updated_at,
-      })),
-      hint: '修改/启停/立即执行（set/toggle/run_now）需客户端在线：经 bridge 调用同名工具',
-    };
+      })), 'schedules', {
+        hint: '修改/启停/立即执行（set/toggle/run_now）需客户端在线：经 bridge 调用同名工具',
+      });
   },
 
   /* ---------- 采集域（B3：规则/任务/数据集直连库；ext_* 需浏览器桥 → stdio 无桥契约） ---------- */
@@ -785,6 +1041,10 @@ const tools = {
   },
 
   zhike_ext_snapshot() {
+    bridgeOnlyTool();
+  },
+
+  zhike_ext_tabs() {
     bridgeOnlyTool();
   },
 
@@ -818,12 +1078,10 @@ const tools = {
   zhike_rule_list() {
     const d = openDb();
     if (!collectTablesReady(d)) {
-      return { count: 0, rules: [], hint: '采集表尚未创建（需启动客户端完成 v14 迁移）' };
+      return listShape([], 'rules', { hint: '采集表尚未创建（需启动客户端完成 v14 迁移）' });
     }
     const rows = d.prepare('SELECT * FROM capture_rules ORDER BY updated_at DESC').all();
-    return {
-      count: rows.length,
-      rules: rows.map((r) => {
+    return listShape(rows.map((r) => {
         const rule = parseJson(r.rule_json, {});
         return {
           id: r.id,
@@ -833,8 +1091,7 @@ const tools = {
           fields: Array.isArray(rule.fields) ? rule.fields.length : 0,
           updatedAt: r.updated_at,
         };
-      }),
-    };
+      }), 'rules');
   },
 
   zhike_task_status(args = {}) {
@@ -850,11 +1107,11 @@ const tools = {
   zhike_task_list(args = {}) {
     const d = openDb();
     if (!collectTablesReady(d)) {
-      return { count: 0, tasks: [], hint: '采集表尚未创建（需启动客户端完成 v14 迁移）' };
+      return listShape([], 'tasks', { hint: '采集表尚未创建（需启动客户端完成 v14 迁移）' });
     }
     const limit = Math.min(Math.max(Math.round(Number(args.limit) || 50), 1), 200);
     const rows = d.prepare('SELECT * FROM capture_tasks ORDER BY created_at DESC LIMIT ?').all(limit);
-    return { count: rows.length, tasks: rows.map(mapTaskRow) };
+    return listShape(rows.map(mapTaskRow), 'tasks');
   },
 
   zhike_task_retry(args = {}) {
@@ -891,23 +1148,20 @@ const tools = {
   zhike_dataset_list(args = {}) {
     const d = openDb();
     if (!collectTablesReady(d)) {
-      return { count: 0, records: [], hint: '采集表尚未创建（需启动客户端完成 v14 迁移）' };
+      return listShape([], 'records', { hint: '采集表尚未创建（需启动客户端完成 v14 迁移）' });
     }
     const limit = Math.min(Math.max(Math.round(Number(args.limit) || 100), 1), 2000);
     const rows = args.taskId
       ? d.prepare('SELECT * FROM dataset WHERE task_id = ? ORDER BY captured_at DESC LIMIT ?').all(String(args.taskId), limit)
       : d.prepare('SELECT * FROM dataset ORDER BY captured_at DESC LIMIT ?').all(limit);
-    return {
-      count: rows.length,
-      records: rows.map((r) => ({
+    return listShape(rows.map((r) => ({
         id: r.id,
         taskId: r.task_id,
         ruleId: r.rule_id,
         url: r.url,
         record: parseJson(r.record_json, {}),
         capturedAt: r.captured_at,
-      })),
-    };
+      })), 'records');
   },
 
   zhike_dataset_export(args = {}) {
@@ -944,6 +1198,131 @@ const tools = {
     const file = args.outPath || path.join(dir, `dataset-${taskId}-${Date.now()}.csv`);
     fs.writeFileSync(file, '\ufeff' + lines.join('\r\n') + '\r\n', 'utf8');
     return { file, count: rows.length, bytes: fs.statSync(file).size };
+  },
+
+  zhike_trace(args = {}) {
+    // 全链溯源（与客户端 collect/db.ts 同语义）：leadId | taskId | datasetId 三选一
+    const d = openDb();
+    const input = {};
+    for (const k of ['leadId', 'taskId', 'datasetId']) {
+      if (typeof args[k] === 'string' && args[k].trim()) input[k] = args[k].trim();
+    }
+    const keys = Object.keys(input);
+    if (keys.length === 0) throw new Error('leadId / taskId / datasetId 三选一，至少提供一个');
+    if (keys.length > 1) throw new Error('leadId / taskId / datasetId 只能提供一个');
+
+    const auditByRunIds = (runIds) => {
+      const uniq = [...new Set(runIds.filter(Boolean))];
+      if (uniq.length === 0) return [];
+      const ph = uniq.map(() => '?').join(', ');
+      return d.prepare(`SELECT * FROM rpa_audit_log WHERE run_id IN (${ph}) ORDER BY at ASC`).all(...uniq).map((r) => ({
+        id: r.id, runId: r.run_id, at: r.at, event: r.event,
+        platform: r.platform ?? '', scriptVersion: r.script_version ?? '', detail: r.detail ?? '',
+      }));
+    };
+    const chainForTask = (taskId) => {
+      const t = d.prepare('SELECT * FROM capture_tasks WHERE id = ?').get(taskId);
+      if (!t) return null;
+      const rule = d.prepare('SELECT * FROM capture_rules WHERE id = ?').get(t.rule_id);
+      const ruleJson = rule ? parseJson(rule.rule_json, {}) : {};
+      return {
+        task: mapTaskRow(t),
+        rule: rule ? { id: rule.id, name: rule.name, version: rule.version, startUrls: Array.isArray(ruleJson.startUrls) ? ruleJson.startUrls : [], updatedAt: rule.updated_at } : null,
+        items: d.prepare('SELECT * FROM task_items WHERE task_id = ? ORDER BY seq ASC').all(taskId).map(mapItemRow),
+        datasetCount: d.prepare('SELECT COUNT(*) AS c FROM dataset WHERE task_id = ?').get(taskId).c,
+      };
+    };
+
+    if (input.taskId) {
+      requireCollectTables(d);
+      const chain = chainForTask(input.taskId);
+      if (!chain) throw new Error(`采集任务 ${input.taskId} 不存在`);
+      const datasetRows = d.prepare('SELECT * FROM dataset WHERE task_id = ? ORDER BY captured_at DESC LIMIT 2000').all(input.taskId).map((r) => ({
+        id: r.id, taskId: r.task_id, ruleId: r.rule_id, url: r.url, record: parseJson(r.record_json, {}), capturedAt: r.captured_at,
+      }));
+      return { entry: 'task', found: true, channel: chain.datasetCount > 0 ? 'extension-engine' : 'unknown', commentLeads: [], crmLead: null, datasetRows, captureRun: null, chains: [chain], audit: auditByRunIds([input.taskId]) };
+    }
+    if (input.datasetId) {
+      requireCollectTables(d);
+      const row = d.prepare('SELECT * FROM dataset WHERE id = ?').get(input.datasetId);
+      if (!row) throw new Error(`采集记录 ${input.datasetId} 不存在`);
+      const chain = chainForTask(row.task_id);
+      return {
+        entry: 'dataset', found: true, channel: 'extension-engine', commentLeads: [], crmLead: null,
+        datasetRows: [{ id: row.id, taskId: row.task_id, ruleId: row.rule_id, url: row.url, record: parseJson(row.record_json, {}), capturedAt: row.captured_at }],
+        captureRun: null, chains: chain ? [chain] : [], audit: auditByRunIds([row.task_id]),
+      };
+    }
+
+    // leadId 入口：CRM 线索 → comment_leads（imported_lead_id 双向）→ dataset/capture_run → 任务 → 规则 → 审计
+    const leadId = input.leadId;
+    let crm = d.prepare('SELECT id, name, phone, source, status, grade, created_at FROM leads WHERE id = ?').get(leadId);
+    let cls = d.prepare('SELECT * FROM comment_leads WHERE imported_lead_id = ? ORDER BY last_seen_at DESC').all(leadId);
+    if (cls.length === 0) {
+      const direct = d.prepare('SELECT * FROM comment_leads WHERE id = ?').get(leadId);
+      if (direct) {
+        cls = [direct];
+        if (!crm && direct.imported_lead_id) {
+          crm = d.prepare('SELECT id, name, phone, source, status, grade, created_at FROM leads WHERE id = ?').get(direct.imported_lead_id);
+        }
+      }
+    }
+    const commentLeads = cls.map((c) => ({
+      id: c.id, platform: c.platform, contentRef: c.content_ref ?? '', sourceType: c.source_type ?? '',
+      authorName: c.author_name ?? '', commentText: c.comment_text ?? '', stage: c.stage ?? '',
+      intentScore: c.intent_score ?? 0, importedLeadId: c.imported_lead_id || null,
+      datasetId: c.dataset_id || null,
+      firstSeenAt: c.first_seen_at ?? '', lastSeenAt: c.last_seen_at ?? '',
+    }));
+    const datasetRows = [];
+    const taskIds = [];
+    const runIds = [];
+    let captureRun = null;
+    const collectReady = collectTablesReady(d);
+    for (const cl of commentLeads) {
+      // P14：行级 datasetId 优先精确回填；命中即不再按 URL 全量（同页其它评论不混入），未命中才回退
+      if (collectReady && cl.datasetId) {
+        const exact = d.prepare('SELECT * FROM dataset WHERE id = ?').get(cl.datasetId);
+        if (exact) {
+          datasetRows.push({ id: exact.id, taskId: exact.task_id, ruleId: exact.rule_id, url: exact.url, record: parseJson(exact.record_json, {}), capturedAt: exact.captured_at });
+          taskIds.push(exact.task_id);
+          continue;
+        }
+      }
+      if (!cl.contentRef) continue;
+      if (collectReady) {
+        for (const r of d.prepare('SELECT * FROM dataset WHERE url = ? ORDER BY captured_at DESC').all(cl.contentRef)) {
+          if (datasetRows.some((row) => row.id === r.id)) continue; // 已回填（其他线索的精确行），去重
+          datasetRows.push({ id: r.id, taskId: r.task_id, ruleId: r.rule_id, url: r.url, record: parseJson(r.record_json, {}), capturedAt: r.captured_at });
+          taskIds.push(r.task_id);
+        }
+      }
+      const cc = d.prepare('SELECT run_id FROM capture_content WHERE content_ref = ? LIMIT 1').get(cl.contentRef);
+      if (cc) {
+        runIds.push(cc.run_id);
+        if (!captureRun) {
+          const run = d.prepare('SELECT * FROM capture_run WHERE id = ?').get(cc.run_id);
+          if (run) {
+            captureRun = { id: run.id, platform: run.platform, keywordSummary: run.keyword_summary ?? null, status: run.status, collected: run.collected ?? 0, startedAt: run.started_at ?? '', finishedAt: run.finished_at ?? null };
+          }
+        }
+      }
+    }
+    const chains = collectReady ? [...new Set(taskIds)].map(chainForTask).filter(Boolean) : [];
+    const channel = datasetRows.length > 0 ? 'extension-engine' : captureRun ? 'rpa-or-api' : 'unknown';
+    const found = commentLeads.length > 0 || !!crm;
+    return {
+      entry: 'lead',
+      found,
+      channel,
+      note: found ? undefined : `未找到 ${leadId} 对应的线索或采集痕迹`,
+      commentLeads,
+      crmLead: crm ? { id: crm.id, name: crm.name ?? '', source: crm.source ?? '', status: crm.status ?? '', grade: crm.grade ?? '', createdAt: crm.created_at ?? '' } : null,
+      datasetRows,
+      captureRun,
+      chains,
+      audit: auditByRunIds([leadId, ...commentLeads.map((c) => c.importedLeadId ?? ''), ...taskIds, ...runIds]),
+    };
   },
 };
 
@@ -983,7 +1362,7 @@ const toolDefs = [
   },
   {
     name: 'zhike_create_lead',
-    description: '向智客线索池新增一条线索（手机号重复时软去重不建档）。name 与 source 必填',
+    description: '向智客线索池新增一条线索（手机号重复时软去重不建档）。name 与 source 必填；可选 sourceTaskId/sourceDatasetId/sourceUrl 记录来源并写入溯源审计',
     inputSchema: s('', {
       name: '客户名称',
       phone: '手机号',
@@ -995,6 +1374,9 @@ const toolDefs = [
       suggestedReply: '建议话术',
       initialScore: { type: 'number', description: '初始评分' },
       nextFollowUp: '下次跟进时间（文本/ISO；与客户端 tools.ts A-4-2 同步补声明）',
+      sourceTaskId: '来源采集任务 id（可选，溯源用）',
+      sourceDatasetId: '来源采集记录 id（可选，溯源用）',
+      sourceUrl: '来源内容 URL（可选，溯源用）',
     }, ['name', 'source']),
   },
   {
@@ -1031,12 +1413,13 @@ const toolDefs = [
   },
   {
     name: 'zhike_update_comment_lead',
-    description: '更新评论线索的阶段（New/Replied/Messaged/Contacted/Imported/Discarded）或建议话术',
+    description: '更新评论线索的阶段（New/Replied/Messaged/Contacted/Imported/Discarded）或建议话术或跟进策略',
     inputSchema: s('', {
       id: '评论线索 id',
       stage: { type: 'string', enum: COMMENT_STAGE, description: '阶段' },
       suggestedReply: '建议回复话术',
       suggestedDm: '建议私信话术',
+      followUpStrategy: { type: 'object', description: 'v17.6 跟进策略 { version, intentLevel, intentScore, rationale, channels, entryHook, steps:[{at,channel,action,script,goal}], nextAction, nextAt, generatedAt, generatedBy }' },
     }, ['id']),
   },
   {
@@ -1047,6 +1430,28 @@ const toolDefs = [
       grade: { type: 'string', enum: LEAD_GRADE, description: '导入后的分级，默认 B' },
       phone: '补充手机号（可选，用于去重与建档）',
     }, ['id']),
+  },
+  {
+    name: 'zhike_list_comment_captures',
+    description: '读取原始采集评论（comment_capture，DTC 扩展/API 通道落库的原始数据，含历史打标）。WorkBuddy 分析前的数据源；过滤 grade/runId/keyword，按采集时间倒序',
+    inputSchema: s('', {
+      grade: { type: 'string', enum: ['high', 'medium', 'low', 'irrelevant'], description: '意向分级过滤（历史 RPA/API 通道打标；扩展通道为 irrelevant 缺省）' },
+      runId: '采集批次 id（capture_run；可选）',
+      keyword: '关键词（作者昵称/评论文本 LIKE；可选）',
+      limit: { type: 'number', description: '返回条数上限，默认 100，最大 500' },
+    }),
+  },
+  {
+    name: 'zhike_write_comment_leads',
+    description: 'WorkBuddy 分析原始评论后批量写入评论线索（comment_leads，同作者聚合 upsert）。入参 leads 每条 { platform, authorName, commentText, intentScore?, intentSignals?, summary?, suggestedReply?, contentRef?, datasetId?, analysisNote?, followUpStrategy? }，source 可选 { taskId, datasetId } 记录批次来源；followUpStrategy 为 v17.6 结构化跟进策略（与线索一并提交落库，导入 CRM 时自动搬运）；行级 datasetId 用于 trace 精确回填，写入即含分析轨迹与溯源审计',
+    inputSchema: s('', {
+      leads: {
+        type: 'array',
+        description: '评论线索数组，每条 { platform, authorName, commentText, intentScore?, intentSignals?, summary?, suggestedReply?, contentRef?, datasetId?, analysisNote?, followUpStrategy? }；followUpStrategy 结构见 zhike_update_comment_lead',
+        items: { type: 'object' },
+      },
+      source: { type: 'object', description: '批次来源 { taskId?, datasetId? }（溯源审计用，可选）' },
+    }, ['leads']),
   },
   {
     name: 'zhike_list_b2b_companies',
@@ -1090,10 +1495,10 @@ const toolDefs = [
   },
   {
     name: 'zhike_schedule_list',
-    description: '列出全部定时采集/日报任务（只读视图；新增/启停/立即执行需客户端在线，经 bridge 调用同名工具）',
+    description: '列出全部定时采集/日报任务：返回 {items, count}（items=调度数组；旧字段 schedules 兼容一版）。只读视图——新增/启停/立即执行需客户端在线，经 bridge 调用同名工具',
     inputSchema: s('无参数'),
   },
-  /* ---------- 采集域（12，B3：ext_* 需浏览器桥 → stdio 无桥可读错误契约） ---------- */
+  /* ---------- 采集域（14，B3：ext_* 需浏览器桥 → stdio 无桥可读错误契约；trace/数据域直连库） ---------- */
   {
     name: 'zhike_ext_status',
     description: '浏览器桥连接状态：listening/port/connected/tokenHint（桥在智客客户端内；stdio 调用返回可读指引错误）',
@@ -1110,13 +1515,18 @@ const toolDefs = [
     inputSchema: s('当前页结构快照', { tabId: { type: 'number', description: '目标标签页 id（可选，缺省取活动标签页）' } }),
   },
   {
+    name: 'zhike_ext_tabs',
+    description: '列出扩展侧全部 http(s) 标签页（id/title/url）——规则校准先取 tabId 再 snapshot（需客户端在线桥——stdio 无桥返回指引错误）',
+    inputSchema: s('列出标签页'),
+  },
+  {
     name: 'zhike_rule_set',
     description: '保存/更新采集规则（JSON 契约：{name, startUrls, itemSelector?, fields:[{name,selector,attr?}], pagination?, limits?}；同 id 保存 version+1 留痕）。返回 {id, version}',
     inputSchema: s('保存采集规则', { rule: '{ name, startUrls, fields, itemSelector?, pagination?, limits? }（rule.id 缺省自动生成）' }, ['rule']),
   },
   {
     name: 'zhike_rule_list',
-    description: '列出全部采集规则（id/name/version/startUrls/字段数/更新时间）',
+    description: '列出全部采集规则：返回 {items, count}（items=[{id,name,version,startUrls,fields,updatedAt}]；旧字段 rules 兼容一版）',
     inputSchema: s('无参数'),
   },
   {
@@ -1130,7 +1540,7 @@ const toolDefs = [
   },
   {
     name: 'zhike_task_status',
-    description: '查询采集任务详情：状态/进度（total/done/failed）+ 条目明细（每 URL 的 pending|ok|failed 与 attempts）',
+    description: '查询采集任务详情：状态/进度（total/done/failed/collected 提取条数/skipped 去重跳过条数）+ 条目明细（每 URL 的 pending|ok|failed 与 attempts）。Done 且 0 条入库时看 skipped>0 即「全被去重」',
     inputSchema: s('查询采集任务', { taskId: '任务 id（zhike_ext_task_run 返回）' }, ['taskId']),
   },
   {
@@ -1157,6 +1567,11 @@ const toolDefs = [
     name: 'zhike_dataset_export',
     description: '导出采集数据集为 CSV（UTF-8 BOM，RFC 4180；列 = url/captured_at/记录字段并集），落盘 exports/ 并返回文件路径',
     inputSchema: s('导出采集数据集', { taskId: '任务 id', outPath: '输出路径（可选，默认 exports/dataset-<taskId>-<时间戳>.csv）' }, ['taskId']),
+  },
+  {
+    name: 'zhike_trace',
+    description: '全链溯源（回答「这条线索怎么来的」）：leadId（CRM mcp-* 或评论线索 id）/ taskId / datasetId 三选一，串联 线索 ↔ 采集记录(dataset) ↔ 采集任务 ↔ 规则版本 ↔ 审计事件，并判定采集通道（扩展引擎 / RPA·API）',
+    inputSchema: s('全链溯源', { leadId: '线索 id（CRM 线索或评论线索 id，可选）', taskId: '采集任务 id（可选）', datasetId: '采集记录 id（可选）' }),
   },
   {
     name: 'zhike_daily_report',

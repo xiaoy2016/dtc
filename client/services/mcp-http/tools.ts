@@ -13,6 +13,27 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { buildLeadsCsv } from './export-csv';
 import { buildDailyReport, collectDailyReportData, localDateKey } from './report';
+import { rpaAudit } from '../comment-rpa/db';
+import { commentLeadUpsertBatch } from '../db/comment-leads';
+import { parseFollowUpStrategy, stringifyFollowUpStrategy } from '../../shared/followup-strategy';
+import type { CommentLeadUpsertInput } from '../../shared/contract';
+
+/* ------------------------------ 形状契约 ------------------------------ */
+
+/**
+ * v17.1 / Contract v1：列表类工具返回形状统一。
+ *
+ * 为什么需要这个 helper：历史上 HTTP 侧有的工具返回裸数组（rule_list/task_list），
+ * 有的返回 {count, leads}，stdio 侧又是第三种 {count, rules, hint}。Agent 若要解析
+ * 任意列表，就得为每种工具写一套分支——E2E P8 记录的正是这个试错成本。
+ *
+ * 统一口径：规范字段 `items`（数组）+ `count`（本页条数）；旧业务字段（leads/rules/
+ * tasks/records/...）指向同一数组保留一个版本，避免已有 Agent 一次性失效。
+ * v18 清理旧字段。设计依据见 docs/工作流/spec/v17.1-MCP接口契约.md §1.2/§1.3。
+ */
+function listShape<T>(items: T[], legacyKey: string, extra: Record<string, unknown> = {}): Record<string, unknown> {
+  return { items, count: items.length, [legacyKey]: items, ...extra };
+}
 
 /* ------------------------------ 类型 ------------------------------ */
 
@@ -36,14 +57,10 @@ export interface McpHttpDeps {
   dbPath: string;
   /** 应用信息注入（客户端传 electron app 实际值；测试可省略） */
   appInfo?: { version?: string; platform?: string; arch?: string; electron?: string; chrome?: string };
-  /** RPA 数据链域依赖（复核 + YouTube API 通道；缺省则相关工具报错） */
-  rpa?: Record<string, (...args: unknown[]) => unknown>;
   /** 调度域依赖（v14.0 注入 scheduler 服务：list/set/toggle/run_now） */
   scheduler?: Record<string, (...args: unknown[]) => unknown>;
   /** 采集域依赖（B3 注入 collect facade：本地 Chrome 扩展通道 + 通用采集引擎） */
   collect?: Record<string, (...args: unknown[]) => unknown>;
-  /** 工作流域依赖（v15.2 注入 workflow executor：list/get/run/status/results） */
-  workflow?: Record<string, (...args: unknown[]) => unknown>;
   /** 导出目录（v13.3 注入 userData/exports；缺省 dbPath 同级 exports/） */
   exportDir?: string;
 }
@@ -113,6 +130,7 @@ function mapLeadRow(r: Record<string, unknown>) {
     isCustomerCreated: Boolean(r.is_customer_created),
     initialScore: r.initial_score,
     suggestedReply: r.suggested_reply,
+    followUpStrategy: parseFollowUpStrategy(r.follow_up_strategy),
     createdAt: r.created_at,
     updatedAt: r.updated_at,
   };
@@ -120,7 +138,7 @@ function mapLeadRow(r: Record<string, unknown>) {
 
 const LEAD_COLS = `id, name, phone, source, grade, demand, budget, status,
   next_follow_up, follow_up_count, follow_up_history, quality, merged_into,
-  is_customer_created, initial_score, suggested_reply, created_at, updated_at`;
+  is_customer_created, initial_score, suggested_reply, follow_up_strategy, created_at, updated_at`;
 
 /** 注册分析域工具（v13.2）：纯 SQL 只读，与 stdio server.mjs 同语义（双侧测试锁定）。
  *  getDb：由 createTools 闭包提供（携带 deps.dbPath 与单例连接）。 */
@@ -195,7 +213,7 @@ export function registerAnalyticsTools(list: Map<string, McpTool>, getDb: () => 
          WHERE first_seen_at >= date('now', ?) GROUP BY day`,
       ).all(`-${days} days`) as { day: string; c: number }[];
       for (const r of commentRows) { const i = idx.get(r.day); if (i !== undefined) series[i].commentsNew = r.c; }
-      return { days, series };
+      return listShape(series, 'series', { days });
     },
   });
 
@@ -212,7 +230,7 @@ export function registerAnalyticsTools(list: Map<string, McpTool>, getDb: () => 
            ROUND(AVG(intent_score), 1) AS avgIntentScore
          FROM comment_leads GROUP BY platform ORDER BY total DESC`,
       ).all() as { platform: string; total: number; imported: number; avgIntentScore: number }[];
-      return { platforms: rows };
+      return listShape(rows, 'platforms');
     },
   });
 }
@@ -364,7 +382,7 @@ export function createTools(deps: McpHttpDeps): { tools: Map<string, McpTool>; s
       const rows = openDb()
         .prepare(`SELECT ${LEAD_COLS} FROM leads WHERE ${clauses.join(' AND ')} ORDER BY created_at DESC LIMIT ?`)
         .all(...params, Math.min(Number(limit) || 20, 200)) as Record<string, unknown>[];
-      return { count: rows.length, leads: rows.map(mapLeadRow) };
+      return listShape(rows.map(mapLeadRow), 'leads');
     },
   });
 
@@ -392,7 +410,7 @@ export function createTools(deps: McpHttpDeps): { tools: Map<string, McpTool>; s
   reg({
     def: {
       name: 'zhike_create_lead',
-      description: '向智客线索池新增一条线索（手机号重复时软去重不建档）。name 与 source 必填',
+      description: '向智客线索池新增一条线索（手机号重复时软去重不建档）。name 与 source 必填；可选 sourceTaskId/sourceDatasetId/sourceUrl 记录来源并写入溯源审计',
       inputSchema: s('', {
         name: '客户名称',
         phone: '手机号',
@@ -404,6 +422,9 @@ export function createTools(deps: McpHttpDeps): { tools: Map<string, McpTool>; s
         suggestedReply: '建议话术',
         initialScore: { type: 'number', description: '初始评分' },
         nextFollowUp: '下次跟进时间（文本/ISO；A-4-2：此前运行时支持但 schema 未声明，Agent 无法发现）',
+        sourceTaskId: '来源采集任务 id（可选，溯源用）',
+        sourceDatasetId: '来源采集记录 id（可选，溯源用）',
+        sourceUrl: '来源内容 URL（可选，溯源用）',
       }, ['name', 'source']),
     },
     run(args) {
@@ -440,7 +461,157 @@ export function createTools(deps: McpHttpDeps): { tools: Map<string, McpTool>; s
         (a.suggestedReply as string) ?? '',
         now, now,
       );
+      // 溯源留痕：sourceRef 三选一任意提供即写 trace 审计（zhike_trace 按 leadId 可查）
+      const srcBits: string[] = [];
+      if (a.sourceTaskId) srcBits.push(`taskId=${a.sourceTaskId}`);
+      if (a.sourceDatasetId) srcBits.push(`datasetId=${a.sourceDatasetId}`);
+      if (a.sourceUrl) srcBits.push(`url=${a.sourceUrl}`);
+      if (srcBits.length > 0) {
+        rpaAudit.append({
+          id: `rpaudit_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`,
+          runId: id,
+          at: now,
+          event: 'trace',
+          platform: '-',
+          scriptVersion: '-',
+          detail: `MCP 直写 CRM 线索（来源 ${srcBits.join(' ')}）`,
+        });
+      }
       return { created: true, leadId: id };
+    },
+  });
+
+  /* ---------- WorkBuddy 大脑/执行台分工（职责切分 v2026-12）：读原始 → 分析 → 写线索 ---------- */
+
+  reg({
+    def: {
+      name: 'zhike_list_comment_captures',
+      description: '读取原始采集评论（comment_capture，DTC 扩展/API 通道落库的原始数据，含历史打标）。WorkBuddy 分析前的数据源；过滤 grade/runId/keyword，按采集时间倒序',
+      inputSchema: s('', {
+        grade: { type: 'string', enum: ['high', 'medium', 'low', 'irrelevant'], description: '意向分级过滤（历史 RPA/API 通道打标；扩展通道为 irrelevant 缺省）' },
+        runId: '采集批次 id（capture_run；可选）',
+        keyword: '关键词（作者昵称/评论文本 LIKE；可选）',
+        limit: { type: 'number', description: '返回条数上限，默认 100，最大 500' },
+      }),
+    },
+    run(args) {
+      const a = args as { grade?: unknown; runId?: unknown; keyword?: unknown; limit?: unknown };
+      assertEnum('grade', a.grade, ['high', 'medium', 'low', 'irrelevant']);
+      const limit = Math.max(1, Math.min(500, Math.round(Number(a.limit) || 100)));
+      const d = openDb();
+      const clauses: string[] = [];
+      const params: Array<string | number> = [];
+      if (typeof a.grade === 'string' && a.grade) { clauses.push('grade = ?'); params.push(a.grade); }
+      if (typeof a.runId === 'string' && a.runId.trim()) { clauses.push('run_id = ?'); params.push(a.runId.trim()); }
+      if (typeof a.keyword === 'string' && a.keyword.trim()) {
+        clauses.push('(author_name LIKE ? OR comment_text LIKE ?)');
+        const kw = `%${a.keyword.trim()}%`;
+        params.push(kw, kw);
+      }
+      const where = clauses.length ? `WHERE ${clauses.join(' AND ')}` : '';
+      const rows = d.prepare(
+        `SELECT id, run_id, platform, content_ref, source_url, author_name, comment_text,
+           posted_at, likes, captured_at, script_version, score, grade, hit_reasons, review_status
+         FROM comment_capture ${where} ORDER BY captured_at DESC LIMIT ?`
+      ).all(...params, limit) as Array<Record<string, unknown>>;
+      return listShape(rows.map((r) => ({
+          id: r.id,
+          runId: r.run_id,
+          platform: r.platform,
+          contentRef: r.content_ref ?? '',
+          sourceUrl: r.source_url,
+          authorName: r.author_name,
+          commentText: r.comment_text,
+          postedAt: r.posted_at ?? null,
+          likes: Number(r.likes) || 0,
+          capturedAt: r.captured_at,
+          score: Number(r.score) || 0,
+          grade: r.grade,
+          hitReasons: r.hit_reasons ? String(r.hit_reasons).split('｜') : [],
+          reviewStatus: r.review_status,
+        })), 'records');
+    },
+  });
+
+  reg({
+    def: {
+      name: 'zhike_write_comment_leads',
+      description: 'WorkBuddy 分析原始评论后批量写入评论线索（comment_leads，同作者聚合 upsert）。入参 leads 每条 { platform, authorName, commentText, intentScore?, intentSignals?, summary?, suggestedReply?, contentRef?, datasetId?, analysisNote?, followUpStrategy? }，source 可选 { taskId, datasetId } 记录批次来源；followUpStrategy 为 v17.6 结构化跟进策略（与线索一并提交落库，导入 CRM 时自动搬运）；行级 datasetId 用于 trace 精确回填，写入即含分析轨迹与溯源审计',
+      inputSchema: s('', {
+        leads: {
+          type: 'array',
+          description: '评论线索数组，每条 { platform, authorName, commentText, intentScore?, intentSignals?, summary?, suggestedReply?, contentRef?, datasetId?, analysisNote?, followUpStrategy? }；followUpStrategy 结构见 zhike_update_comment_lead',
+          items: { type: 'object' },
+        },
+        source: { type: 'object', description: '批次来源 { taskId?, datasetId? }（溯源审计用，可选）' },
+      }, ['leads']),
+    },
+    run(args) {
+      const a = args as { leads?: unknown; source?: { taskId?: unknown; datasetId?: unknown } };
+      const rawLeads = a.leads;
+      if (!Array.isArray(rawLeads) || rawLeads.length === 0) {
+        throw new Error('缺少必填参数 leads（非空数组）');
+      }
+      if (rawLeads.length > 200) throw new Error('单批最多 200 条（拆批写入）');
+      const now = nowIso();
+      const srcBits: string[] = [];
+      if (typeof a.source?.taskId === 'string' && a.source.taskId) srcBits.push(`taskId=${a.source.taskId}`);
+      if (typeof a.source?.datasetId === 'string' && a.source.datasetId) srcBits.push(`datasetId=${a.source.datasetId}`);
+      const items = rawLeads.map((raw, i) => {
+        const it = raw as Record<string, unknown>;
+        const platform = typeof it.platform === 'string' && it.platform.trim() ? it.platform.trim() : '';
+        const authorName = typeof it.authorName === 'string' && it.authorName.trim() ? it.authorName.trim() : '';
+        const commentText = typeof it.commentText === 'string' && it.commentText.trim() ? it.commentText.trim() : '';
+        if (!platform || !authorName || !commentText) {
+          throw new Error(`leads[${i}] 缺少必填字段 platform / authorName / commentText`);
+        }
+        const signals = Array.isArray(it.intentSignals) ? (it.intentSignals as unknown[]).map(String) : [];
+        const note = typeof it.analysisNote === 'string' && it.analysisNote.trim() ? it.analysisNote.trim() : '';
+        const score = Math.max(0, Math.min(100, Math.round(Number(it.intentScore) || 0)));
+        const datasetId = typeof it.datasetId === 'string' && it.datasetId.trim() ? it.datasetId.trim() : null;
+        return {
+          platform,
+          sourceType: 'public' as const,
+          authorName,
+          contentRef: typeof it.contentRef === 'string' ? it.contentRef : '',
+          commentText,
+          intentScore: score,
+          intentSignals: signals,
+          summary: typeof it.summary === 'string' ? it.summary : '',
+          suggestedReply: typeof it.suggestedReply === 'string' ? it.suggestedReply : '',
+          suggestedDm: typeof it.suggestedDm === 'string' ? it.suggestedDm : '',
+          hook: typeof it.hook === 'string' ? it.hook : '',
+          followUpStrategy: it.followUpStrategy as CommentLeadUpsertInput['followUpStrategy'],
+          datasetId,
+          logEntry: {
+            at: now,
+            action: 'analyze' as const,
+            detail: `WorkBuddy 分析写入（MCP）｜评分 ${score}｜${signals.join('/') || '无信号'}`,
+            ...(note ? { result: note } : {}),
+          },
+        };
+      });
+      const out = commentLeadUpsertBatch(items);
+      // 溯源审计：每条涉及记录写 trace 事件（zhike_trace 按 leadId=评论线索 id 可查）
+      for (const r of out.records) {
+        rpaAudit.append({
+          id: `rpaudit_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}_${r.id.slice(-4)}`,
+          runId: r.id,
+          at: now,
+          event: 'trace',
+          platform: r.platform,
+          scriptVersion: '-',
+          detail: `WorkBuddy 分析写入评论线索（${srcBits.length ? `来源 ${srcBits.join(' ')}；` : ''}created=${out.created} updated=${out.updated}）`,
+        });
+      }
+      return {
+        created: out.created,
+        updated: out.updated,
+        records: out.records.map((r) => ({
+          id: r.id, platform: r.platform, authorName: r.authorName,
+          stage: r.stage, intentScore: r.intentScore, importedLeadId: r.importedLeadId,
+        })),
+      };
     },
   });
 
@@ -544,33 +715,32 @@ export function createTools(deps: McpHttpDeps): { tools: Map<string, McpTool>; s
       const rows = openDb()
         .prepare(`SELECT id, platform, source_type, author_name, author_user_id, comment_text,
           comment_count, intent_score, intent_signals, summary, suggested_reply, suggested_dm,
-          hook, stage, quality, imported_lead_id, first_seen_at, last_seen_at
+          hook, follow_up_strategy, stage, quality, imported_lead_id, first_seen_at, last_seen_at
           FROM comment_leads ${where} ORDER BY intent_score DESC, last_seen_at DESC LIMIT ?`)
         .all(...params, Math.min(Number(limit) || 20, 200)) as Record<string, unknown>[];
-      return {
-        count: rows.length,
-        commentLeads: rows.map((r) => ({
+      return listShape(rows.map((r) => ({
           ...r,
           intent_signals: parseJson(r.intent_signals, []),
+          follow_up_strategy: parseFollowUpStrategy(r.follow_up_strategy),
           imported_lead_id: r.imported_lead_id || null,
-        })),
-      };
+        })), 'commentLeads');
     },
   });
 
   reg({
     def: {
       name: 'zhike_update_comment_lead',
-      description: '更新评论线索的阶段（New/Replied/Messaged/Contacted/Imported/Discarded）或建议话术',
+      description: '更新评论线索的阶段（New/Replied/Messaged/Contacted/Imported/Discarded）或建议话术或跟进策略',
       inputSchema: s('', {
         id: '评论线索 id',
         stage: { type: 'string', enum: COMMENT_STAGE, description: '阶段' },
         suggestedReply: '建议回复话术',
         suggestedDm: '建议私信话术',
+        followUpStrategy: { type: 'object', description: 'v17.6 跟进策略 { version, intentLevel, intentScore, rationale, channels, entryHook, steps:[{at,channel,action,script,goal}], nextAction, nextAt, generatedAt, generatedBy }' },
       }, ['id']),
     },
     run(args) {
-      const a = args as { id?: string; stage?: string; suggestedReply?: string; suggestedDm?: string };
+      const a = args as { id?: string; stage?: string; suggestedReply?: string; suggestedDm?: string; followUpStrategy?: unknown };
       const id = requireStr(args, 'id');
       assertEnum('stage', a.stage, COMMENT_STAGE);
       const d = openDb();
@@ -582,6 +752,7 @@ export function createTools(deps: McpHttpDeps): { tools: Map<string, McpTool>; s
       if (a.stage) { sets.push(`stage = ?`); params.push(a.stage); }
       if (a.suggestedReply !== undefined) { sets.push(`suggested_reply = ?`); params.push(String(a.suggestedReply)); }
       if (a.suggestedDm !== undefined) { sets.push(`suggested_dm = ?`); params.push(String(a.suggestedDm)); }
+      if (a.followUpStrategy !== undefined) { sets.push(`follow_up_strategy = ?`); params.push(stringifyFollowUpStrategy(a.followUpStrategy)); }
       if (sets.length === 0) throw new Error('未提供任何要更新的字段');
       sets.push(`updated_at = ?`);
       params.push(nowIso(), id);
@@ -625,18 +796,36 @@ export function createTools(deps: McpHttpDeps): { tools: Map<string, McpTool>; s
           d.prepare(
             `INSERT INTO leads (id, name, phone, source, grade, demand, budget, status,
                next_follow_up, follow_up_count, follow_up_history, is_customer_created,
-               initial_score, suggested_reply, created_at, updated_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, 'Following', '', 0, '[]', 0, ?, ?, ?, ?)`
+               initial_score, suggested_reply, follow_up_strategy, created_at, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, 'Following', '', 0, '[]', 0, ?, ?, ?, ?, ?)`
           ).run(
             leadId, String(c.author_name ?? ''), phone || '', `评论-${String(c.platform ?? '')}`,
             (a.grade as string) ?? 'B', String(c.summary ?? '') || String(c.comment_text ?? ''), 0,
-            Number(c.intent_score) || 0, String(c.suggested_reply ?? ''), now, now,
+            Number(c.intent_score) || 0, String(c.suggested_reply ?? ''), String(c.follow_up_strategy ?? ''), now, now,
           );
+        } else {
+          // v17.6 手机号命中已有线索：策略补写到目标（仅当目标该列为空，不覆盖已有策略）
+          const strategy = String(c.follow_up_strategy ?? '');
+          if (strategy) {
+            d.prepare(`UPDATE leads SET follow_up_strategy = ?, updated_at = ?
+                       WHERE id = ? AND (follow_up_strategy IS NULL OR follow_up_strategy = '')`)
+              .run(strategy, now, target);
+          }
         }
         d.prepare(
           `UPDATE comment_leads SET stage = 'Imported', imported_lead_id = ?, updated_at = ? WHERE id = ?`
         ).run(target, now, id);
         return target;
+      });
+      // 溯源留痕：comment_leads → leads 的转换事件（zhike_trace 按 CRM 线索 id 可查）
+      rpaAudit.append({
+        id: `rpaudit_${randomUUID()}`,
+        runId: String(targetLeadId),
+        at: now,
+        event: 'trace',
+        platform: String(c.platform ?? '-'),
+        scriptVersion: '-',
+        detail: `评论线索转换：comment_leads ${id}（${String(c.author_name ?? '')}）→ leads ${targetLeadId}；来源页面 ${String(c.content_ref ?? '-')}；通道 ${String(c.source_type ?? '-')}`,
       });
       return { imported: true, leadId: targetLeadId };
     },
@@ -668,10 +857,7 @@ export function createTools(deps: McpHttpDeps): { tools: Map<string, McpTool>; s
           status, relevance, relevance_score, first_seen_at, updated_at
           FROM b2b_companies ${where} ORDER BY score DESC, updated_at DESC LIMIT ?`)
         .all(...params, Math.min(Number(limit) || 20, 200)) as Record<string, unknown>[];
-      return {
-        count: rows.length,
-        companies: rows.map((r) => ({ ...r, signals: parseJson(r.signals, []) })),
-      };
+      return listShape(rows.map((r) => ({ ...r, signals: parseJson(r.signals, []) })), 'companies');
     },
   });
 
@@ -692,7 +878,7 @@ export function createTools(deps: McpHttpDeps): { tools: Map<string, McpTool>; s
       const leadId = `mcp-${randomUUID()}`;
       const now = nowIso();
       const signals = parseJson(c.signals, []) as string[];
-      return withTransaction(d, () => {
+      const leadIdOut = withTransaction(d, () => {
         d.prepare(
           `INSERT INTO leads (id, name, phone, source, grade, demand, budget, status,
              next_follow_up, follow_up_count, follow_up_history, is_customer_created,
@@ -706,8 +892,19 @@ export function createTools(deps: McpHttpDeps): { tools: Map<string, McpTool>; s
           (c.source_url as string) || (c.website as string) || '', now, now,
         );
         d.prepare(`UPDATE b2b_companies SET status = 'Imported', updated_at = ? WHERE id = ?`).run(now, id);
-        return { imported: true, leadId };
+        return leadId;
       });
+      // 溯源留痕：b2b_companies → leads 的转换事件（zhike_trace 按 CRM 线索 id 可查）
+      rpaAudit.append({
+        id: `rpaudit_${randomUUID()}`,
+        runId: String(leadIdOut),
+        at: now,
+        event: 'trace',
+        platform: '-',
+        scriptVersion: '-',
+        detail: `B2B 企业转换：b2b_companies ${id}（${String(c.name ?? '')}）→ leads ${leadIdOut}；来源 ${String(c.source ?? '-')} ${String(c.source_url ?? '')}`,
+      });
+      return { imported: true, leadId: leadIdOut };
     },
   });
 
@@ -772,7 +969,7 @@ export function createTools(deps: McpHttpDeps): { tools: Map<string, McpTool>; s
   return { tools: list, startedAt, openDb };
 }
 
-/** 注册域工具（rpa 数据链 / 调度 / 工作流）：deps 注入则注册，缺省跳过 */
+/** 注册域工具（调度 / 采集 / 追踪）：deps 注入则注册，缺省跳过 */
 export function registerDomainTools(list: Map<string, McpTool>, deps: McpHttpDeps): void {
   const s = (desc: string, props: Record<string, unknown> = {}, required: string[] = []): McpToolDef['inputSchema'] => ({
     type: 'object',
@@ -786,54 +983,32 @@ export function registerDomainTools(list: Map<string, McpTool>, deps: McpHttpDep
     throw new Error(`${domain} 服务不可用（客户端域未注入）`);
   };
 
-  /* ---------- RPA 数据链（复核 + YouTube API 通道；采集执行 = 本地 Chrome 扩展，B 阶段接入） ---------- */
-  const rpa = deps.rpa;
-  reg({
-    def: { name: 'zhike_rpa_approve', description: '审核通过采集评论（ids 批量）', inputSchema: s('', { ids: { type: 'array', items: { type: 'string' }, description: '捕获记录 id 列表' } }, ['ids']) },
-    run(args) { const f = rpa?.reviewApprove; if (!f) return need('RPA'); return f((args as { ids: string[] }).ids); },
-  });
-  reg({
-    def: { name: 'zhike_rpa_ignore', description: '审核忽略采集评论（ids 批量）', inputSchema: s('', { ids: { type: 'array', items: { type: 'string' }, description: '捕获记录 id 列表' } }, ['ids']) },
-    run(args) { const f = rpa?.reviewIgnore; if (!f) return need('RPA'); return f((args as { ids: string[] }).ids); },
-  });
-
-  /* ---------- YouTube 官方 API 采集（API 优先；Key 走 secure-store 加密存储） ---------- */
-  reg({
-    def: { name: 'zhike_youtube_api_key_set', description: '配置 YouTube Data API v3 的 API Key（secure-store 加密存储）。key=Google Cloud Console 创建的 API Key（需先启用 YouTube Data API v3）；传空串清除', inputSchema: s('', { key: { type: 'string', description: 'API Key，空串=清除' } }, ['key']) },
-    run(args) {
-      const f = rpa?.youtubeApiKeySet;
-      if (!f) return need('RPA');
-      const key = (args as { key?: unknown }).key;
-      if (typeof key !== 'string') throw new Error('缺少必填参数：key（Google Cloud Console 创建的 API Key 字符串）');
-      return f(key);
-    },
-  });
-  reg({
-    def: { name: 'zhike_youtube_api_collect', description: 'YouTube 官方 API 采集：按关键词搜索视频并拉取评论，与 RPA 通道共用分级→复核→转线索链路。input={ keyword, maxVideos?(1~25,默认5), commentsPerVideo?(1~100,默认50) }。注意配额：search 每次 100 units（免费日配额 10000），commentThreads 每次 1 unit', inputSchema: s('', { input: '{ keyword: string, maxVideos?: number, commentsPerVideo?: number }' }, ['input']) },
-    run(args) {
-      const f = rpa?.youtubeApiCollect;
-      if (!f) return need('RPA');
-      const input = (args as { input?: unknown }).input as { keyword?: unknown } | undefined;
-      if (!input || typeof input.keyword !== 'string') {
-        throw new Error('缺少必填参数：input.keyword（如 { input: { keyword: "装修公司", maxVideos: 5 } }）');
-      }
-      return f(input as never);
-    },
-  });
-
   /* ---------- 调度（4，v14.0 无人值守基座） ---------- */
   const sched = deps.scheduler;
   const SCHEDULE_KINDS = ['rpa-capture', 'daily-report'];
   reg({
-    def: { name: 'zhike_schedule_list', description: '列出全部定时任务（调度）：名称/类型/平台/cron/启停状态/上次与下次执行时间', inputSchema: s('无参数') },
-    run() { const f = sched?.list; if (!f) return need('调度'); return f(); },
+    def: { name: 'zhike_schedule_list', description: '列出全部定时任务（调度）：返回 {items, count}（items=调度数组；旧字段 schedules 兼容一版）。每条含名称/类型/平台/cron/启停状态/上次与下次执行时间', inputSchema: s('无参数') },
+    run() {
+      const f = sched?.list; if (!f) return need('调度');
+      // 域服务返回裸数组（scheduleStore.list），在此包装为契约形状；不修改 service 层避免影响调度器内部调用
+      return listShape(f() as unknown[], 'schedules');
+    },
   });
   reg({
-    def: { name: 'zhike_schedule_set', description: '新增或更新定时任务。input={ id?, name, kind: "rpa-capture"|"daily-report", cronExpr: "分 时 日 月 周", payload? }；rpa-capture 的 payload={ ruleId, urls? }（collect 采集规则任务，B3 通道契约）', inputSchema: s('新增/更新定时任务', { input: '{ id?, name, kind, cronExpr, payload? }' }, ['input']) },
+    def: { name: 'zhike_schedule_set', description: '新增或更新定时任务（参数平铺）：{ id?, name, kind: "rpa-capture"|"daily-report", cronExpr: "分 时 日 月 周", payload? }；rpa-capture 的 payload={ ruleId, urls? }。旧包装 {input:{...}} 兼容一版，v18 移除', inputSchema: s('新增/更新定时任务', {
+      id: '调度 id（可选，带 id 为更新）',
+      name: '任务名称（必填）',
+      kind: { type: 'string', enum: SCHEDULE_KINDS, description: 'rpa-capture 采集 / daily-report 日报' },
+      cronExpr: 'cron 表达式「分 时 日 月 周」（必填，如 "0 9 * * *"）',
+      payload: { type: 'object', description: '任务载荷（rpa-capture: {ruleId, urls?}）' },
+    }, ['name', 'cronExpr']) },
     run(args) {
       const f = sched?.set; if (!f) return need('调度');
-      const input = (args as { input?: { id?: string; name?: string; kind?: string; cronExpr?: string; payload?: Record<string, unknown> } }).input;
-      if (!input?.name || !input.cronExpr) throw new Error('缺少必填参数：input.name 与 input.cronExpr（如 "0 9 * * *"）');
+      // v17.1：平铺为规范形状；旧 {input:{...}} 解包兼容一个版本（v18 移除）。
+      // 判据：顶层无 name 时才解包，避免 Agent 同时传两种形状时静默丢数据。
+      const a = args as Record<string, unknown>;
+      const input = (a.input && !a.name ? a.input : a) as { id?: string; name?: string; kind?: string; cronExpr?: string; payload?: Record<string, unknown> };
+      if (!input?.name || !input.cronExpr) throw new Error('缺少必填参数：name 与 cronExpr（如 "0 9 * * *"）');
       if (input.kind && !SCHEDULE_KINDS.includes(input.kind)) {
         throw new Error(`kind 仅允许：${SCHEDULE_KINDS.join(' / ')}`);
       }
@@ -859,7 +1034,7 @@ export function registerDomainTools(list: Map<string, McpTool>, deps: McpHttpDep
     },
   });
 
-  /* ---------- 采集域（12，B3：本地 Chrome 扩展通道 + 通用采集引擎） ---------- */
+  /* ---------- 采集域（15，B3：本地 Chrome 扩展通道 + 通用采集引擎 + 全链溯源） ---------- */
   const col = deps.collect;
   reg({
     def: { name: 'zhike_ext_status', description: '浏览器桥连接状态：listening（桥监听）/port/connected（Chrome 扩展是否已连上）/tokenHint。采集前先探测', inputSchema: s('无参数') },
@@ -870,11 +1045,41 @@ export function registerDomainTools(list: Map<string, McpTool>, deps: McpHttpDep
     run() { const f = col?.extToken; if (!f) return need('采集'); return f(); },
   });
   reg({
-    def: { name: 'zhike_ext_snapshot', description: '当前页结构快照（{title,url,anchorsSample,topSelectors}，供 AI 编写采集规则 itemSelector/fields/pagination）；tabId 缺省取活动标签页', inputSchema: s('当前页结构快照', { tabId: { type: 'number', description: '目标标签页 id（可选）' } }) },
+    def: { name: 'zhike_ext_tabs', description: '列出扩展侧全部 http(s) 标签页：返回 {items, count}（items=[{id,title,url}]；chrome:// 特权页不返回）。规则校准先取 tabId 再 zhike_ext_snapshot', inputSchema: s('列出标签页') },
+    // collectFacade.extTabs() 经 browserCommand 走 ws 往返，是 async；必须先 await 拿到数组再包契约形状。
+    // 直接把 Promise 传给 listShape 会得到 {items:{}, tabs:{}}（Promise 无 length、序列化成 {}）——v17.1 真机暴露。
+    async run() {
+      const f = col?.extTabs; if (!f) return need('采集');
+      return listShape(await f() as unknown[], 'tabs');
+    },
+  });
+  reg({
+    def: { name: 'zhike_ext_open', description: '指挥扩展新开标签页加载目标 URL（http/https，等页面 complete 后返回 tabId）——规则校准前的开页动作，采集流程无需用户手动开页', inputSchema: s('打开目标页', { url: '目标页 http(s) 地址' }, ['url']) },
+    run(args) {
+      const f = col?.extOpen; if (!f) return need('采集');
+      const url = (args as { url?: unknown }).url;
+      if (typeof url !== 'string' || !/^https?:\/\//.test(url)) throw new Error('url 必须是合法 http(s) 地址');
+      return f(url);
+    },
+  });
+  reg({
+    def: { name: 'zhike_ext_close', description: '关闭扩展侧标签页（校准/采集后的临时页清理）', inputSchema: s('关闭标签页', { tabId: '标签页 id（zhike_ext_open 或 zhike_ext_tabs 返回）' }, ['tabId']) },
+    run(args) {
+      const f = col?.extClose; if (!f) return need('采集');
+      const tabId = (args as { tabId?: unknown }).tabId;
+      if (typeof tabId !== 'number') throw new Error('tabId 必须是数字（zhike_ext_tabs 取得）');
+      return f(tabId);
+    },
+  });
+  reg({
+    def: { name: 'zhike_ext_snapshot', description: '当前页结构快照（{title,url,anchorsSample,topSelectors}，供 AI 编写采集规则 itemSelector/fields/pagination）；tabId 缺省取活动标签页；settleMs 水合等待毫秒（默认 4000，重水合页建议 6000+）', inputSchema: s('当前页结构快照', { tabId: { type: 'number', description: '目标标签页 id（可选）' }, settleMs: { type: 'number', description: '水合等待毫秒（可选，默认 4000）' } }) },
     run(args) {
       const f = col?.extSnapshot; if (!f) return need('采集');
-      const tabId = (args as { tabId?: unknown }).tabId;
-      return f(tabId === undefined ? {} : { tabId: Number(tabId) });
+      const a = args as { tabId?: unknown; settleMs?: unknown };
+      const out: { tabId?: number; settleMs?: number } = {};
+      if (a.tabId !== undefined) out.tabId = Number(a.tabId);
+      if (a.settleMs !== undefined && Number.isFinite(Number(a.settleMs))) out.settleMs = Number(a.settleMs);
+      return f(out);
     },
   });
   reg({
@@ -887,8 +1092,11 @@ export function registerDomainTools(list: Map<string, McpTool>, deps: McpHttpDep
     },
   });
   reg({
-    def: { name: 'zhike_rule_list', description: '列出全部采集规则（id/name/version/startUrls/字段数/更新时间）', inputSchema: s('无参数') },
-    run() { const f = col?.ruleList; if (!f) return need('采集'); return f(); },
+    def: { name: 'zhike_rule_list', description: '列出全部采集规则：返回 {items, count}（items=[{id,name,version,startUrls,fields,updatedAt}]；旧字段 rules 兼容一版）', inputSchema: s('无参数') },
+    run() {
+      const f = col?.ruleList; if (!f) return need('采集');
+      return listShape(f() as unknown[], 'rules');
+    },
   });
   reg({
     def: { name: 'zhike_ext_task_run', description: '执行采集任务：ruleId（已存规则）或 rule（内联规则）二选一，urls 可覆盖起始 URL。立即返回 taskId 后台执行，进度用 zhike_task_status 轮询、结果用 zhike_dataset_list 读取', inputSchema: s('执行采集任务', { ruleId: '已存规则 id（与 rule 二选一）', rule: '内联规则对象（与 ruleId 二选一）', urls: { type: 'array', items: { type: 'string' }, description: '覆盖规则 startUrls 的起始 URL（可选）' } }) },
@@ -903,18 +1111,18 @@ export function registerDomainTools(list: Map<string, McpTool>, deps: McpHttpDep
     },
   });
   reg({
-    def: { name: 'zhike_task_status', description: '查询采集任务详情：任务行（status/total/done/failed/finished_at）+ 条目明细（每 URL 的 pending|ok|failed 与 attempts）', inputSchema: s('查询采集任务', { taskId: '任务 id（zhike_ext_task_run 返回）' }, ['taskId']) },
+    def: { name: 'zhike_task_status', description: '查询采集任务详情：任务行（status/total/done/failed/collected 提取条数/skipped 去重跳过条数/finished_at）+ 条目明细（每 URL 的 pending|ok|failed 与 attempts）。Done 且 0 条入库时看 skipped>0 即「全被去重」', inputSchema: s('查询采集任务', { taskId: '任务 id（zhike_ext_task_run 返回）' }, ['taskId']) },
     run(args) {
       const f = col?.taskStatus; if (!f) return need('采集');
       return f(requireStr(args, 'taskId'));
     },
   });
   reg({
-    def: { name: 'zhike_task_list', description: '列出采集任务（新任务在前，默认 50 条）：状态/进度/规则/时间', inputSchema: s('列出采集任务', { limit: { type: 'number', description: '条数上限，默认 50' } }) },
+    def: { name: 'zhike_task_list', description: '列出采集任务（新任务在前，默认 50 条）：返回 {items, count}（items=任务数组，含状态/进度/规则/时间；旧字段 tasks 兼容一版）', inputSchema: s('列出采集任务', { limit: { type: 'number', description: '条数上限，默认 50' } }) },
     run(args) {
       const f = col?.taskList; if (!f) return need('采集');
       const limit = Number((args as { limit?: unknown }).limit);
-      return f(Number.isFinite(limit) && limit > 0 ? limit : 50);
+      return listShape(f(Number.isFinite(limit) && limit > 0 ? limit : 50) as unknown[], 'tasks');
     },
   });
   reg({
@@ -932,7 +1140,7 @@ export function registerDomainTools(list: Map<string, McpTool>, deps: McpHttpDep
     },
   });
   reg({
-    def: { name: 'zhike_dataset_list', description: '查询采集数据集（去重后的结构化记录）：可按 taskId 过滤，limit 默认 100', inputSchema: s('查询采集数据集', { taskId: '任务 id（可选）', limit: { type: 'number', description: '条数上限，默认 100' } }) },
+    def: { name: 'zhike_dataset_list', description: '查询采集数据集（去重后的结构化记录）：返回 {items, count}（items=[{id,taskId,ruleId,url,record,capturedAt}]；旧字段 records 兼容一版）。可按 taskId 过滤，limit 默认 100', inputSchema: s('查询采集数据集', { taskId: '任务 id（可选）', limit: { type: 'number', description: '条数上限，默认 100' } }) },
     run(args) {
       const f = col?.datasetList; if (!f) return need('采集');
       const a = args as { taskId?: unknown; limit?: unknown };
@@ -940,7 +1148,9 @@ export function registerDomainTools(list: Map<string, McpTool>, deps: McpHttpDep
       if (typeof a.taskId === 'string' && a.taskId.trim()) query.taskId = a.taskId.trim();
       const limit = Number(a.limit);
       if (Number.isFinite(limit) && limit > 0) query.limit = limit;
-      return f(query);
+      // facade 已返回 {count, records}；此处补 items 规范字段（与 stdio 侧同构）
+      const out = f(query) as { count: number; records: unknown[] };
+      return { ...out, items: out.records };
     },
   });
   reg({
@@ -953,65 +1163,19 @@ export function registerDomainTools(list: Map<string, McpTool>, deps: McpHttpDep
       return f({ taskId, outPath: typeof a.outPath === 'string' && a.outPath.trim() ? a.outPath.trim() : undefined, exportDir: deps.exportDir, dbDir: path.dirname(deps.dbPath) });
     },
   });
+  reg({
+    def: { name: 'zhike_trace', description: '全链溯源（回答「这条线索怎么来的」）：leadId（CRM mcp-* 或评论线索 id）/ taskId / datasetId 三选一，串联 线索 ↔ 采集记录(dataset) ↔ 采集任务(task) ↔ 规则版本(rule) ↔ 审计事件(rpa_audit_log)，并判定采集通道（扩展引擎 / RPA·API）', inputSchema: s('全链溯源', { leadId: '线索 id（CRM 线索或评论线索 id，可选）', taskId: '采集任务 id（可选）', datasetId: '采集记录 id（可选）' }) },
+    run(args) {
+      const f = col?.trace; if (!f) return need('采集');
+      const a = args as { leadId?: unknown; taskId?: unknown; datasetId?: unknown };
+      const input: { leadId?: string; taskId?: string; datasetId?: string } = {};
+      for (const k of ['leadId', 'taskId', 'datasetId'] as const) {
+        if (typeof a[k] === 'string' && (a[k] as string).trim()) input[k] = (a[k] as string).trim();
+      }
+      if (Object.keys(input).length === 0) throw new Error('leadId / taskId / datasetId 三选一，至少提供一个');
+      if (Object.keys(input).length > 1) throw new Error('leadId / taskId / datasetId 只能提供一个');
+      return f(input);
+    },
+  });
 
-  /* ---------- 工作流（5，v15.2 内置流程面 —— 产品价值主入口，优先于底层工具） ---------- */
-  const wf = deps.workflow;
-  reg({
-    def: { name: 'workflow_list', description: '列出内置工作流（获客业务流程：名称/场景/输入字段/步骤数/对应 Skill）。执行业务请优先用 workflow_run，不要拼装底层工具', inputSchema: s('无参数') },
-    run() { const f = wf?.list; if (!f) return need('工作流'); return f(); },
-  });
-  reg({
-    def: { name: 'workflow_get', description: '获取工作流详情（定义/步骤链/输入输出 schema/MCP 映射/Skill），workflow_run 前用于确认参数', inputSchema: s('获取工作流详情', { workflow_id: '工作流 id（见 workflow_list）' }, ['workflow_id']) },
-    run(args) {
-      const f = wf?.get; if (!f) return need('工作流');
-      const id = (args as { workflow_id?: string }).workflow_id;
-      if (!id) throw new Error('缺少必填参数：workflow_id');
-      return f(id);
-    },
-  });
-  reg({
-    def: { name: 'workflow_run', description: '异步执行内置工作流（立即返回 task_id，用 workflow_status 轮询进度、workflow_get_results 取结果；不阻塞本次调用）', inputSchema: s('执行工作流', { workflow_id: '工作流 id', parameters: '输入参数（object，字段见 workflow_get 的 inputFields）', triggered_by: '触发来源标记（可选，desktop|mcp）' }, ['workflow_id']) },
-    run(args) {
-      const f = wf?.run; if (!f) return need('工作流');
-      const a = args as { workflow_id?: string; parameters?: Record<string, unknown>; triggered_by?: string };
-      if (!a.workflow_id) throw new Error('缺少必填参数：workflow_id');
-      return f(a.workflow_id, a.parameters ?? {}, a.triggered_by ?? 'mcp');
-    },
-  });
-  reg({
-    def: { name: 'workflow_status', description: '查询工作流执行状态（状态机 + 步骤明细：每步 status/attempts/输出摘要）', inputSchema: s('查询工作流执行状态', { task_id: '运行 id（workflow_run 返回的 task_id）' }, ['task_id']) },
-    run(args) {
-      const f = wf?.status; if (!f) return need('工作流');
-      const id = (args as { task_id?: string }).task_id;
-      if (!id) throw new Error('缺少必填参数：task_id');
-      return f(id);
-    },
-  });
-  reg({
-    def: { name: 'workflow_get_results', description: '获取工作流执行结果（收口 result：各步骤输出/采集计数/线索转化/导出文件路径/证据），供外部 AI 分析组织', inputSchema: s('获取工作流结果', { task_id: '运行 id' }, ['task_id']) },
-    run(args) {
-      const f = wf?.results; if (!f) return need('工作流');
-      const id = (args as { task_id?: string }).task_id;
-      if (!id) throw new Error('缺少必填参数：task_id');
-      return f(id);
-    },
-  });
-  reg({
-    def: { name: 'workflow_resume', description: '续跑已暂停（paused，复核闸）的工作流运行：人工/Agent 复核后（zhike_rpa_approve/ignore）调用，从检查点继续后续步骤', inputSchema: s('续跑工作流', { task_id: '运行 id（paused 状态的运行）' }, ['task_id']) },
-    run(args) {
-      const f = wf?.resume; if (!f) return need('工作流');
-      const id = (args as { task_id?: string }).task_id;
-      if (!id) throw new Error('缺少必填参数：task_id');
-      return f(id);
-    },
-  });
-  reg({
-    def: { name: 'workflow_cancel', description: '取消运行中的工作流（步边界优雅收口为 aborted；仅运行中可取消）', inputSchema: s('取消工作流', { task_id: '运行 id' }, ['task_id']) },
-    run(args) {
-      const f = wf?.cancel; if (!f) return need('工作流');
-      const id = (args as { task_id?: string }).task_id;
-      if (!id) throw new Error('缺少必填参数：task_id');
-      return f(id);
-    },
-  });
 }

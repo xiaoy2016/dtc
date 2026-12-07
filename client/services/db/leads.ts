@@ -5,12 +5,14 @@
 import { getDb, safeParse } from './connection';
 import { contractList, contractInsert } from './contracts';
 import { recordAudit } from './audit';
+import { parseFollowUpStrategy, stringifyFollowUpStrategy } from '../../shared/followup-strategy';
 import type {
   LeadIdentity,
   LeadQuality,
   LeadQualityLabel,
   LeadQualityReviewEntry,
   LeadQualityReviewInput,
+  FollowUpStrategy,
 } from '../../shared/contract';
 
 /* ------------------------------ Leads ------------------------------ */
@@ -65,6 +67,8 @@ export interface LeadRow {
   fromCaptureId?: string | null;
   initialScore: number;
   suggestedReply: string;
+  /** v17.6 跟进策略（无策略为 null） */
+  followUpStrategy: FollowUpStrategy | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -82,6 +86,8 @@ export interface LeadInsert {
   fromCaptureId?: string | null;
   initialScore?: number;
   suggestedReply?: string;
+  /** v17.6 跟进策略 */
+  followUpStrategy?: FollowUpStrategy | null;
   /** 迁移存量时保留原始创建时间；不填则当前时间 */
   createdAt?: string;
 }
@@ -100,6 +106,8 @@ export interface LeadPatch {
   isCustomerCreated?: boolean;
   initialScore?: number;
   suggestedReply?: string;
+  /** v17.6 跟进策略整体写入（null 表示清空） */
+  followUpStrategy?: FollowUpStrategy | null;
   quality?: LeadQuality;
   /** FR-E9：mergedInto / identity 由去重合并域接口写入（leadDedupGate/mergeLead），一般不经此直改 */
   mergedInto?: string | null;
@@ -142,6 +150,7 @@ export function leadList(query: {
             is_customer_created AS isCustomerCreated,
             from_capture_id AS fromCaptureId,
             initial_score AS initialScore, suggested_reply AS suggestedReply,
+            follow_up_strategy AS followUpStrategy,
             created_at AS createdAt, updated_at AS updatedAt
      FROM leads ${where}
      ORDER BY created_at DESC`
@@ -154,6 +163,7 @@ export function leadList(query: {
     mergedInto: (r.mergedInto as string) || null,
     identity: parseIdentity(r.identity),
     isCustomerCreated: Boolean(r.isCustomerCreated),
+    followUpStrategy: parseFollowUpStrategy(r.followUpStrategy),
   }));
   return mapped as unknown as LeadRow[];
 }
@@ -170,6 +180,7 @@ export function leadGet(id: string): LeadRow | null {
             is_customer_created AS isCustomerCreated,
             from_capture_id AS fromCaptureId,
             initial_score AS initialScore, suggested_reply AS suggestedReply,
+            follow_up_strategy AS followUpStrategy,
             created_at AS createdAt, updated_at AS updatedAt
      FROM leads WHERE id = ?`
   ).get(id) as Record<string, unknown> | undefined;
@@ -181,6 +192,7 @@ export function leadGet(id: string): LeadRow | null {
     mergedInto: (row.mergedInto as string) || null,
     identity: parseIdentity(row.identity),
     isCustomerCreated: Boolean(row.isCustomerCreated),
+    followUpStrategy: parseFollowUpStrategy(row.followUpStrategy),
   } as unknown as LeadRow;
 }
 
@@ -191,12 +203,12 @@ export function leadBatchInsert(items: LeadInsert[]): string[] {
     INSERT INTO leads
       (id, name, phone, source, grade, demand, budget, status,
        next_follow_up, follow_up_count, follow_up_history, is_customer_created,
-       from_capture_id, initial_score, suggested_reply,
+       from_capture_id, initial_score, suggested_reply, follow_up_strategy,
        created_at, updated_at)
     VALUES
       (@id, @name, @phone, @source, @grade, @demand, @budget, @status,
        @nextFollowUp, 0, '[]', 0,
-       @fromCaptureId, @initialScore, @suggestedReply,
+       @fromCaptureId, @initialScore, @suggestedReply, @followUpStrategy,
        @createdAt, @updatedAt)
     ON CONFLICT(id) DO NOTHING
   `);
@@ -217,6 +229,7 @@ export function leadBatchInsert(items: LeadInsert[]): string[] {
         fromCaptureId: r.fromCaptureId ?? null,
         initialScore: r.initialScore ?? 0,
         suggestedReply: r.suggestedReply ?? '',
+        followUpStrategy: stringifyFollowUpStrategy(r.followUpStrategy),
         createdAt: r.createdAt ?? now,
         updatedAt: now,
       });
@@ -233,12 +246,12 @@ export function leadUpsert(item: LeadInsert): string {
     INSERT INTO leads
       (id, name, phone, source, grade, demand, budget, status,
        next_follow_up, follow_up_count, follow_up_history, is_customer_created,
-       from_capture_id, initial_score, suggested_reply,
+       from_capture_id, initial_score, suggested_reply, follow_up_strategy,
        created_at, updated_at)
     VALUES
       (@id, @name, @phone, @source, @grade, @demand, @budget, @status,
        @nextFollowUp, 0, '[]', 0,
-       @fromCaptureId, @initialScore, @suggestedReply,
+       @fromCaptureId, @initialScore, @suggestedReply, @followUpStrategy,
        @createdAt, @updatedAt)
     ON CONFLICT(id) DO UPDATE SET
       name        = excluded.name,
@@ -258,6 +271,7 @@ export function leadUpsert(item: LeadInsert): string {
     fromCaptureId: item.fromCaptureId ?? null,
     initialScore: item.initialScore ?? 0,
     suggestedReply: item.suggestedReply ?? '',
+    followUpStrategy: stringifyFollowUpStrategy(item.followUpStrategy),
     createdAt: item.createdAt ?? now,
     updatedAt: now,
   });
@@ -293,6 +307,11 @@ export function leadUpdate(id: string, patch: LeadPatch): void {
       const v = (patch as Record<string, unknown>)[key];
       params[key] = meta.json ? JSON.stringify(v ?? []) : v ?? null;
     }
+  }
+  // v17.6 策略：自定义序列化（对象→JSON / null→空串），不走通用 json 分支（null→'null' 会被当成非法 JSON）
+  if ('followUpStrategy' in patch) {
+    fields.push('follow_up_strategy = @followUpStrategy');
+    params.followUpStrategy = stringifyFollowUpStrategy(patch.followUpStrategy);
   }
 
   if (fields.length === 0) return;

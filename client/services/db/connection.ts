@@ -298,6 +298,25 @@ registerMigration({
   },
 });
 
+// v17（T-17.6）：线索跟进策略——comment_leads / leads 各加 follow_up_strategy TEXT。
+// 双表双写（ADR-17.6-1）：采集侧写评论线索，导入时搬到 CRM 线索，两处点击都能看到策略快照。
+// 列探测幂等：新库（下方 CREATE TABLE 已含列）与存量库到此均为 no-op。
+registerMigration({
+  version: 17,
+  name: 'follow-up-strategy',
+  up: (d) => {
+    const hasTable = (name: string) =>
+      d.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(name) !== undefined;
+    for (const table of ['comment_leads', 'leads']) {
+      if (!hasTable(table)) continue;
+      const cols = (d.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>).map((c) => c.name);
+      if (!cols.includes('follow_up_strategy')) {
+        d.exec(`ALTER TABLE ${table} ADD COLUMN follow_up_strategy TEXT NOT NULL DEFAULT ''`);
+      }
+    }
+  },
+});
+
 // ---------- 单例数据库 ----------
 
 let db: any = null;
@@ -365,6 +384,7 @@ export function applyBaselineSchema(d: any) {
       from_capture_id       TEXT,
       initial_score         INTEGER NOT NULL DEFAULT 0,
       suggested_reply       TEXT NOT NULL DEFAULT '',
+      follow_up_strategy    TEXT NOT NULL DEFAULT '',
       quality               TEXT NOT NULL DEFAULT '{"label":"pending","history":[],"reviewHistory":[]}',
       merged_into           TEXT,
       identity              TEXT NOT NULL DEFAULT '{}',
@@ -424,6 +444,7 @@ export function applyBaselineSchema(d: any) {
       suggested_reply    TEXT NOT NULL DEFAULT '',
       suggested_dm       TEXT NOT NULL DEFAULT '',
       hook               TEXT NOT NULL DEFAULT '',
+      follow_up_strategy TEXT NOT NULL DEFAULT '',
       stage              TEXT NOT NULL CHECK (stage IN ('New','Replied','Messaged','Contacted','Imported','Discarded')) DEFAULT 'New',
       imported_lead_id   TEXT,
       execution_log      TEXT NOT NULL DEFAULT '[]',

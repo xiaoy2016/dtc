@@ -1,18 +1,143 @@
+import { useEffect, useState } from 'react';
 import { motion } from 'motion/react';
 import {
   Calendar,
   CheckCircle2,
+  ChevronDown,
+  ChevronRight,
   Clock,
   FileText,
+  Link2,
   MessageSquare,
   MoreHorizontal,
   Phone,
+  Sparkles,
+  Target,
   XCircle,
 } from 'lucide-react';
 import type { LeadRecord, LeadStatus } from '../../../store/leads';
 import { GradeBadge, SourceBadge, LeadStatusBadge, QualityBadge } from '../Common';
-import type { LeadQualityReviewInput } from '../../../../client/shared/contract';
+import type {
+  CollectTraceResult,
+  LeadQualityReviewInput,
+  FollowUpStrategy,
+} from '../../../../client/shared/contract';
+import { bridge } from '@/lib/bridge';
 import { formatCurrency } from '@/lib/utils';
+
+/** 意向等级中文标签与徽章配色（与 grade A/B/C 正交，仅语义展示） */
+const INTENT_LABEL: Record<FollowUpStrategy['intentLevel'], string> = {
+  high: '高意向', medium: '中意向', low: '低意向',
+};
+const INTENT_CLASS: Record<FollowUpStrategy['intentLevel'], string> = {
+  high: 'bg-rose-50 text-rose-600 border-rose-100',
+  medium: 'bg-amber-50 text-amber-600 border-amber-100',
+  low: 'bg-slate-50 text-slate-500 border-slate-100',
+};
+
+/**
+ * v17.6 跟进策略卡：WorkBuddy 采集分析时一并提交的结构化剧本。
+ * 空策略显示空态；紧凑版用于来源溯源列表项展开。
+ */
+function StrategyCard({ strategy, compact = false }: { strategy: FollowUpStrategy | null; compact?: boolean }) {
+  if (!strategy) {
+    return (
+      <div className="text-[10px] text-slate-400 bg-slate-50 rounded-lg px-3 py-2 border border-slate-100">
+        暂无跟进策略（手工录入或采集时未生成）
+      </div>
+    );
+  }
+  const level = strategy.intentLevel;
+  return (
+    <div className={`rounded-xl border border-slate-100 bg-white ${compact ? 'p-2.5' : 'p-4'} space-y-3`}>
+      {!compact && (
+        <div className="flex items-center gap-2">
+          <Sparkles size={14} className="text-violet-500" />
+          <span className="text-xs font-bold text-slate-700">跟进策略</span>
+          <span className="px-1.5 py-0.5 rounded bg-violet-50 text-violet-600 text-[9px] font-bold border border-violet-100">
+            WorkBuddy 生成
+          </span>
+          {strategy.generatedAt && (
+            <span className="ml-auto text-[9px] text-slate-400">{strategy.generatedAt.slice(0, 10)}</span>
+          )}
+        </div>
+      )}
+
+      {/* 意向研判指标 */}
+      <div className="grid grid-cols-3 gap-2">
+        <div className="bg-slate-50 rounded-lg px-2.5 py-2">
+          <div className="text-[9px] text-slate-400 mb-0.5">意向等级</div>
+          <div className={`inline-block px-1.5 py-0.5 rounded border text-[10px] font-bold ${INTENT_CLASS[level]}`}>
+            {INTENT_LABEL[level]}
+          </div>
+        </div>
+        <div className="bg-slate-50 rounded-lg px-2.5 py-2">
+          <div className="text-[9px] text-slate-400 mb-0.5">意向分</div>
+          <div className="text-sm font-bold text-slate-800">{strategy.intentScore}</div>
+        </div>
+        <div className="bg-slate-50 rounded-lg px-2.5 py-2">
+          <div className="text-[9px] text-slate-400 mb-0.5">建议渠道</div>
+          <div className="text-[10px] font-bold text-slate-700 truncate" title={strategy.channels.join(' → ')}>
+            {strategy.channels.join(' → ') || '—'}
+          </div>
+        </div>
+      </div>
+
+      {/* 研判依据 */}
+      {strategy.rationale && (
+        <div>
+          <div className="text-[9px] font-bold text-slate-400 mb-1">研判依据</div>
+          <p className="text-[11px] text-slate-600 leading-relaxed bg-slate-50 rounded-lg px-2.5 py-2">
+            {strategy.rationale}
+          </p>
+        </div>
+      )}
+
+      {/* 分阶段节奏 */}
+      {strategy.steps?.length > 0 && (
+        <div>
+          <div className="text-[9px] font-bold text-slate-400 mb-1.5">分阶段跟进节奏</div>
+          <div className="space-y-1.5">
+            {strategy.steps.map((step, i) => (
+              <div key={i} className="flex gap-2 rounded-lg border border-slate-100 px-2.5 py-2">
+                <span className="text-[9px] text-blue-600 font-bold whitespace-nowrap pt-0.5">{step.at}</span>
+                <div className="min-w-0">
+                  <div className="text-[11px] font-bold text-slate-700">
+                    {step.action}
+                    {step.channel && <span className="ml-1.5 text-[9px] font-normal text-slate-400">· {step.channel}</span>}
+                  </div>
+                  {step.script && <div className="text-[10px] text-slate-500 leading-relaxed mt-0.5">{step.script}</div>}
+                  {step.goal && (
+                    <div className="text-[9px] text-emerald-600 mt-0.5 flex items-center gap-1">
+                      <Target size={10} /> 目标：{step.goal}
+                    </div>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* 首触切入点 + 下次动作 */}
+      {(strategy.entryHook || strategy.nextAction) && (
+        <div className="grid grid-cols-2 gap-3">
+          <div>
+            <div className="text-[9px] font-bold text-slate-400 mb-1">破冰切入点</div>
+            <p className="text-[10px] text-slate-600 leading-relaxed">{strategy.entryHook || '—'}</p>
+          </div>
+          <div>
+            <div className="text-[9px] font-bold text-slate-400 mb-1">下次动作</div>
+            <p className="text-[10px] text-blue-600 font-medium leading-relaxed">
+              {strategy.nextAction || '—'}
+              {strategy.nextAt && <span className="block text-emerald-600">{strategy.nextAt}</span>}
+            </p>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
 
 interface Props {
   lead: LeadRecord;
@@ -39,6 +164,20 @@ export default function LeadDetailDrawer({
     { status: 'Invalid', label: '标记为无效', icon: XCircle, color: 'slate' },
     { status: 'Valid', label: '标记为有效', icon: CheckCircle2, color: 'indigo' },
   ];
+
+  // 来源溯源（zhike_trace 同源）：线索 → 采集任务 → 规则版本 → 审计事件
+  const [trace, setTrace] = useState<CollectTraceResult | null>(null);
+  // v17.6：溯源列表项内点击展开对应评论线索的跟进策略
+  const [expandedStrategyId, setExpandedStrategyId] = useState<string | null>(null);
+  useEffect(() => {
+    let alive = true;
+    setTrace(null);
+    bridge.collect
+      .trace({ leadId: lead.id })
+      .then((r) => { if (alive && r.found) setTrace(r); })
+      .catch(() => { /* 浏览器模式等无库环境静默 */ });
+    return () => { alive = false; };
+  }, [lead.id]);
 
   return (
     <>
@@ -171,6 +310,87 @@ export default function LeadDetailDrawer({
                   ))}
                 </div>
               ) : null}
+            </div>
+
+            {/* 来源溯源：这条线索怎么来的（WorkBuddy 分析采集内容写入，DTC 采集+存储留痕） */}
+            <div>
+              <h4 className="text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-3 flex items-center gap-1">
+                <Link2 size={12} />
+                来源溯源
+              </h4>
+              {!trace ? (
+                <div className="text-[10px] text-slate-400 bg-slate-50 rounded-lg px-3 py-2 border border-slate-100">
+                  暂无采集溯源（手工录入或历史线索）
+                </div>
+              ) : (
+                <div className="space-y-2">
+                  {trace.commentLeads.length > 0 && (
+                    <div className="space-y-1.5">
+                      {trace.commentLeads.map((cl) => (
+                        <div key={cl.id} className="rounded-lg border border-slate-100 bg-slate-50 px-3 py-2">
+                          <div className="flex items-center gap-2 text-[10px]">
+                            <span className="px-1.5 py-0.5 rounded bg-white border border-slate-200 font-bold text-slate-600">
+                              {cl.platform}
+                            </span>
+                            <span className="text-slate-600 font-bold">{cl.authorName || '匿名'}</span>
+                            <span className="ml-auto text-slate-400">
+                              意向分 {cl.intentScore} · {cl.stage}
+                            </span>
+                            {cl.followUpStrategy && (
+                              <button
+                                onClick={() => setExpandedStrategyId(expandedStrategyId === cl.id ? null : cl.id)}
+                                className="flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-violet-50 text-violet-600 border border-violet-100 font-bold hover:bg-violet-100"
+                                title="查看该评论线索的跟进策略"
+                              >
+                                {expandedStrategyId === cl.id ? <ChevronDown size={10} /> : <ChevronRight size={10} />}
+                                策略
+                              </button>
+                            )}
+                          </div>
+                          <p className="text-[10px] text-slate-600 mt-1 line-clamp-2">{cl.commentText}</p>
+                          {cl.contentRef && (
+                            <p className="text-[10px] text-slate-400 truncate mt-1" title={cl.contentRef}>
+                              来源：{cl.contentRef}
+                            </p>
+                          )}
+                          {expandedStrategyId === cl.id && cl.followUpStrategy && (
+                            <div className="mt-2">
+                              <StrategyCard strategy={cl.followUpStrategy} compact />
+                            </div>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                  {trace.chains.map((chain) => (
+                    <div key={chain.task.id} className="rounded-lg border border-slate-100 bg-white px-3 py-2 text-[10px] text-slate-500">
+                      <span className="font-bold text-slate-600">采集链</span>
+                      {' · '}
+                      {chain.rule ? `${chain.rule.name} v${chain.rule.version}` : chain.task.ruleId}
+                      {' · '}
+                      任务 {chain.task.status}（{chain.task.done}/{chain.task.total}）
+                      {' · '}
+                      入库 {chain.datasetCount} 条
+                    </div>
+                  ))}
+                  {trace.audit.length > 0 && (
+                    <div className="rounded-lg border border-slate-100 bg-white px-3 py-2">
+                      {trace.audit.slice(-3).reverse().map((a) => (
+                        <div key={a.id} className="text-[10px] text-slate-500 flex items-start gap-1.5">
+                          <span className="font-mono text-slate-400 shrink-0">{a.at.slice(5, 16).replace('T', ' ')}</span>
+                          <span className="px-1 rounded bg-slate-100 font-bold text-slate-600 shrink-0">{a.event}</span>
+                          <span className="truncate" title={a.detail}>{a.detail}</span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+
+            {/* v17.6 跟进策略：WorkBuddy 采集分析时一并提交，点击线索即可查看 */}
+            <div>
+              <StrategyCard strategy={lead.followUpStrategy ?? null} />
             </div>
 
             {/* Info Grid */}

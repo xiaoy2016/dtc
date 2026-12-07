@@ -4,6 +4,8 @@
  */
 
 import { getDb, safeParse } from './connection';
+import { registerMigration } from './migrations';
+import { parseFollowUpStrategy, stringifyFollowUpStrategy } from '../../shared/followup-strategy';
 import type {
   CommentLeadStage,
   CommentLeadQuality,
@@ -17,6 +19,22 @@ import { type LeadInsert } from './leads';
 import { leadDedupGate, candidateFromLeadInsert } from './lead-gate';
 
 /* ------------------------------ 评论线索（获客专题 v0.4） ------------------------------ */
+
+/* v16 迁移：评论线索行级 dataset 溯源（P14）
+ * WorkBuddy 批量写评论线索时每条可带 datasetId（该条评论对应的 dataset 行 id），
+ * zhike_trace 按 leadId 溯源时精确回填该记录行（旧行为按 contentRef=url 全量回填，同视频页全部评论混入） */
+registerMigration({
+  version: 16,
+  name: 'comment-lead-dataset-ref',
+  up: (d) => {
+    const hasTable = d.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'comment_leads'").get();
+    if (!hasTable) return;
+    const cols = (d.prepare('PRAGMA table_info(comment_leads)').all() as Array<{ name: string }>).map((c) => c.name);
+    if (!cols.includes('dataset_id')) {
+      d.exec('ALTER TABLE comment_leads ADD COLUMN dataset_id TEXT');
+    }
+  },
+});
 
 /** 阶段状态机合法迁移表（唯一来源，commentLeadAdvance 守卫）
  *  注：建联（Contacted）可自 New/Replied 直接发生——拿到联系方式不必然经过私信 */
@@ -42,11 +60,12 @@ export function normalizeAuthorName(name: string): string {
 export const COMMENT_LEAD_SELECT = `  SELECT id, platform, channel_account_id AS channelAccountId, content_ref AS contentRef,
          source_type AS sourceType, author_name AS authorName, author_key AS authorKey,
          author_name_raw AS authorNameRaw, author_user_id AS authorUserId,
-         quality, dedup_key AS dedupKey,
+         quality, dedup_key AS dedupKey, dataset_id AS datasetId,
          comment_text AS commentText, comment_count AS commentCount,
          intent_score AS intentScore, intent_signals AS intentSignals,
          summary, suggested_reply AS suggestedReply, suggested_dm AS suggestedDm,
-         hook, stage, imported_lead_id AS importedLeadId, execution_log AS executionLog,
+         hook, follow_up_strategy AS followUpStrategy,
+         stage, imported_lead_id AS importedLeadId, execution_log AS executionLog,
          first_seen_at AS firstSeenAt, last_seen_at AS lastSeenAt,
          created_at AS createdAt, updated_at AS updatedAt
   FROM comment_leads
@@ -76,8 +95,11 @@ export function parseCommentLeadRow(raw: Record<string, unknown>): CommentLeadRe
     suggestedReply: (raw.suggestedReply as string) ?? '',
     suggestedDm: (raw.suggestedDm as string) ?? '',
     hook: (raw.hook as string) ?? '',
+    // v17.6 策略：宽松解析，非法/空值一律 null，不阻塞线索读取
+    followUpStrategy: parseFollowUpStrategy(raw.followUpStrategy),
     stage: raw.stage as CommentLeadStage,
     importedLeadId: (raw.importedLeadId ?? null) as string | null,
+    datasetId: (raw.datasetId ?? null) as string | null,
     executionLog: safeParse((raw.executionLog as string) ?? '[]', []),
     firstSeenAt: raw.firstSeenAt as string,
     lastSeenAt: raw.lastSeenAt as string,
@@ -160,12 +182,12 @@ export function commentLeadUpsertBatch(items: CommentLeadUpsertInput[]): {
       (id, platform, channel_account_id, content_ref, source_type,
        author_name, author_key, dedup_key, comment_text, comment_count,
        intent_score, intent_signals, summary, suggested_reply, suggested_dm, hook,
-       stage, execution_log, first_seen_at, last_seen_at, created_at, updated_at)
+       follow_up_strategy, dataset_id, stage, execution_log, first_seen_at, last_seen_at, created_at, updated_at)
     VALUES
       (@id, @platform, @channelAccountId, @contentRef, @sourceType,
        @authorName, @authorKey, @authorKey, @commentText, 1,
        @intentScore, @intentSignals, @summary, @suggestedReply, @suggestedDm, @hook,
-       'New', @executionLog, @now, @now, @now, @now)
+       @followUpStrategy, @datasetId, 'New', @executionLog, @now, @now, @now, @now)
   `);
 
   const tx = d.transaction((rows: CommentLeadUpsertInput[]) => {
@@ -201,6 +223,8 @@ export function commentLeadUpsertBatch(items: CommentLeadUpsertInput[]): {
           suggestedReply: item.suggestedReply ?? '',
           suggestedDm: item.suggestedDm ?? '',
           hook: item.hook ?? '',
+          followUpStrategy: stringifyFollowUpStrategy(item.followUpStrategy),
+          datasetId: item.datasetId ?? null,
           executionLog: JSON.stringify(logEntry ? [logEntry] : []),
           now,
         });
@@ -227,6 +251,8 @@ export function commentLeadUpsertBatch(items: CommentLeadUpsertInput[]): {
           suggested_reply = CASE WHEN @suggestedReply != '' THEN @suggestedReply ELSE suggested_reply END,
           suggested_dm    = CASE WHEN @suggestedDm != '' THEN @suggestedDm ELSE suggested_dm END,
           hook            = CASE WHEN @hook != '' THEN @hook ELSE hook END,
+          follow_up_strategy = CASE WHEN @followUpStrategy != '' THEN @followUpStrategy ELSE follow_up_strategy END,
+          dataset_id      = CASE WHEN @datasetId IS NOT NULL AND @datasetId != '' THEN @datasetId ELSE dataset_id END,
           execution_log   = @executionLog,
           updated_at      = @updatedAt
         WHERE id = @id
@@ -241,6 +267,8 @@ export function commentLeadUpsertBatch(items: CommentLeadUpsertInput[]): {
         suggestedReply: item.suggestedReply ?? '',
         suggestedDm: item.suggestedDm ?? '',
         hook: item.hook ?? '',
+        followUpStrategy: stringifyFollowUpStrategy(item.followUpStrategy),
+        datasetId: item.datasetId ?? null,
         executionLog: JSON.stringify(mergedLog),
         updatedAt: now,
         id: row.id,
@@ -356,6 +384,21 @@ export function commentLeadSetQuality(
   });
   const updated = commentLeadGet(id);
   if (!updated) throw new Error(`评论线索 ${id} 标记后读取失败`);
+  return updated;
+}
+
+/**
+ * v17.6 补写/修订跟进策略（MCP update_comment_lead 独立通道）。
+ * 传入策略覆盖该列；空值/非法对象按「清空」处理（与 LeadPatchInput.followUpStrategy=null 语义一致）。
+ */
+export function commentLeadSetStrategy(id: string, strategy: unknown): CommentLeadRecord {
+  const d = getDb();
+  if (!commentLeadGet(id)) throw new Error(`评论线索 ${id} 不存在`);
+  const value = stringifyFollowUpStrategy(strategy);
+  d.prepare('UPDATE comment_leads SET follow_up_strategy = ?, updated_at = ? WHERE id = ?')
+    .run(value, new Date().toISOString(), id);
+  const updated = commentLeadGet(id);
+  if (!updated) throw new Error(`评论线索 ${id} 策略写入后读取失败`);
   return updated;
 }
 

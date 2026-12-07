@@ -201,6 +201,35 @@ export interface LeadFollowUpEntry {  date: string;
   nextFollowUp?: string;
 }
 
+/* ---------------- v17.6 线索跟进策略（结构化剧本） ---------------- */
+
+/** 策略分阶段节奏的一步（相对时点 + 渠道 + 动作 + 可直接发送的话术 + 该步目标） */
+export interface FollowUpStep {
+  at: string;
+  channel: string;
+  action: string;
+  script: string;
+  goal: string;
+}
+
+/**
+ * WorkBuddy 采集分析线索时一并生成的跟进策略（JSON 序列化存 TEXT 列）。
+ * intentLevel 与 CRM grade 正交，不可混用；nextAt 仅为建议展示，真正排期走 add_followup。
+ */
+export interface FollowUpStrategy {
+  version: 1;
+  intentLevel: 'high' | 'medium' | 'low';
+  intentScore: number;
+  rationale: string;
+  channels: string[];
+  entryHook: string;
+  steps: FollowUpStep[];
+  nextAction: string;
+  nextAt: string;
+  generatedAt: string;
+  generatedBy: string;
+}
+
 /** 主进程下发的完整线索（已带默认值，可直接渲染） */
 export interface LeadRecord {
   id: string;
@@ -220,6 +249,8 @@ export interface LeadRecord {
   fromCaptureId?: string | null;
   initialScore: number;
   suggestedReply: string;
+  /** v17.6 跟进策略（WorkBuddy 采集分析时生成；无策略为 null） */
+  followUpStrategy?: FollowUpStrategy | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -244,6 +275,8 @@ export interface LeadInsertInput {
   fromCaptureId?: string | null;
   initialScore?: number;
   suggestedReply?: string;
+  /** v17.6 跟进策略（采集分析时一并提交） */
+  followUpStrategy?: FollowUpStrategy | null;
   /** 迁移存量时保留原始创建时间；不填则当前时间 */
   createdAt?: string;
 }
@@ -262,6 +295,8 @@ export interface LeadPatchInput {
   isCustomerCreated?: boolean;
   initialScore?: number;
   suggestedReply?: string;
+  /** v17.6 跟进策略整体写入（结构化剧本，null 表示清空） */
+  followUpStrategy?: FollowUpStrategy | null;
   /** FR-E8 质量体系整体写入（评估/复核由 reviewQuality 原子接口写入，渲染层一般不直改） */
   quality?: LeadQuality;
   /** FR-E9 软合并指针：被并记录指向主记录 id；主记录为 null（ADR-0007） */
@@ -423,8 +458,12 @@ export interface CommentLeadRecord {
   suggestedReply: string;
   suggestedDm: string;
   hook: string;
+  /** v17.6 跟进策略（采集分析时一并生成；无策略为 null） */
+  followUpStrategy: FollowUpStrategy | null;
   stage: CommentLeadStage;
   importedLeadId: string | null;
+  /** 行级溯源：该条评论对应的 dataset 行 id（P14+，可空=旧数据/未带） */
+  datasetId: string | null;
   executionLog: ExecutionLogEntry[];
   firstSeenAt: string;
   lastSeenAt: string;
@@ -462,8 +501,12 @@ export interface CommentLeadUpsertInput {
   suggestedReply?: string;
   suggestedDm?: string;
   hook?: string;
+  /** v17.6 跟进策略（采集分析时一并提交） */
+  followUpStrategy?: FollowUpStrategy | null;
   /** 平台用户 id（可空：OCR 场景缺省；质检闸门去重键优先用它，T-AC-006） */
   platformUserId?: string | null;
+  /** 行级溯源：该条评论对应的 dataset 行 id（P14+，trace 精确回填用） */
+  datasetId?: string | null;
   logEntry?: ExecutionLogEntry;
 }
 
@@ -554,6 +597,96 @@ export interface RpaApi {
   ignore(ids: string[]): Promise<RpaReviewOutcome>;
   /** 合规：按留存期清理（天数可配，返回删除数与截止日） */
   purge(days?: number): Promise<{ deleted: number; cutoff: string }>;
+}
+
+/* ------------------------------ 采集执行台（v2026-12） ------------------------------ */
+
+/**
+ * 采集执行台数据链 API（任务 + 采集产物 + 全链溯源，全程只读）。
+ * 分工：DTC 只采集 + 存储 + 打标；线索由 WorkBuddy（外部 AI Agent）分析写入。
+ * IPC 直转 collect facade（taskList/taskStatus/ruleList/datasetList/trace），零新逻辑。
+ */
+export interface CollectTask {
+  id: string;
+  ruleId: string;
+  status: 'Pending' | 'Running' | 'Paused' | 'Done' | 'Failed';
+  total: number;
+  done: number;
+  failed: number;
+  /** 累计提取条数（去重前，v15+） */
+  collected: number;
+  /** 累计去重跳过条数（v15+） */
+  skipped: number;
+  createdAt: string;
+  finishedAt: string | null;
+}
+
+export interface CollectTaskItem {
+  taskId: string;
+  url: string;
+  seq: number;
+  status: 'pending' | 'ok' | 'failed' | 'skipped';
+  attempts: number;
+  error: string | null;
+  capturedAt: string | null;
+}
+
+export interface CollectRuleSummary {
+  id: string;
+  name: string;
+  version: number;
+  startUrls: string[];
+  fields: number;
+  updatedAt: string;
+}
+
+export interface CollectDatasetRecord {
+  id: string;
+  taskId: string;
+  ruleId: string;
+  url: string;
+  record: Record<string, unknown>;
+  capturedAt: string;
+}
+
+export interface CollectTraceResult {
+  entry: 'lead' | 'task' | 'dataset';
+  found: boolean;
+  /** 采集通道判定：extension-engine=扩展引擎（dataset 链）/ rpa-or-api=RPA·API 通道（capture_run 链）/ unknown */
+  channel: 'extension-engine' | 'rpa-or-api' | 'unknown';
+  note?: string;
+  commentLeads: Array<{
+    id: string; platform: string; contentRef: string; sourceType: string; authorName: string;
+    commentText: string; stage: string; intentScore: number; importedLeadId: string | null;
+    /** v17.6 跟进策略（溯源项内点击展开查看；无策略为 null） */
+    followUpStrategy?: FollowUpStrategy | null;
+    firstSeenAt: string; lastSeenAt: string;
+  }>;
+  crmLead: { id: string; name: string; source: string; status: string; grade: string; createdAt: string } | null;
+  datasetRows: Array<{ id: string; taskId: string; ruleId: string; url: string; record: Record<string, unknown>; capturedAt: string }>;
+  captureRun: { id: string; platform: string; keywordSummary: string | null; status: string; collected: number; startedAt: string; finishedAt: string | null } | null;
+  chains: Array<{
+    task: CollectTask;
+    rule: { id: string; name: string; version: number; startUrls: string[]; updatedAt: string } | null;
+    items: CollectTaskItem[];
+    datasetCount: number;
+  }>;
+  audit: Array<{
+    id: string; runId: string; at: string; event: string; platform: string; scriptVersion: string; detail: string;
+  }>;
+}
+
+export interface CollectApi {
+  /** 采集任务列表（新任务在前） */
+  tasks(limit?: number): Promise<CollectTask[]>;
+  /** 任务详情（任务行 + 条目明细，断点续采进度） */
+  taskStatus(taskId: string): Promise<{ task: CollectTask; items: CollectTaskItem[] }>;
+  /** 规则摘要列表（执行台显示规则名 + 版本） */
+  rules(): Promise<CollectRuleSummary[]>;
+  /** 采集产物查询（可按 taskId 过滤） */
+  dataset(query?: { taskId?: string; limit?: number }): Promise<{ count: number; records: CollectDatasetRecord[] }>;
+  /** 全链溯源：线索/任务/采集记录 三选一 → 任务链 → 规则版本 → 审计事件 */
+  trace(input: { leadId?: string; taskId?: string; datasetId?: string }): Promise<CollectTraceResult>;
 }
 
 /* ------------------------------ Tickets 工单 ------------------------------ */
@@ -949,6 +1082,8 @@ export interface BridgeApi {
   readonly commentLead: CommentLeadApi;
   /** 评论采集 RPA（只读 · 固定路径 · 零大模型） */
   readonly rpa: RpaApi;
+  /** 采集执行台（任务 + 采集产物 + 全链溯源，只读） */
+  readonly collect: CollectApi;
   /** 监听主进程广播，返回取消订阅函数 */
   on(channel: string, listener: (...args: unknown[]) => void): () => void;
 }
