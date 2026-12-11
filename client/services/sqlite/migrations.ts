@@ -43,9 +43,10 @@ export class MigrationError extends Error {
 }
 
 /**
- * 迁移注册表。v1 baseline（完整基线 schema）由 connection.ts 在模块加载时注册——
- * 避免本文件反向 import connection 形成加载期环（migrations → backup → connection）。
- * 此后的结构变更在 connection.ts（或独立文件，经 connection 转出口 import）追加条目。
+ * 迁移注册表。v1~v8 / v17~v22 由 sqlite/schema/ 下的迁移模块在模块加载时注册
+ * （connection.ts 顶层 import 这三个文件——避免本文件反向 import connection 形成加载期环：
+ * migrations → backup → connection）；其余版本由各域模块（collect/db.ts、scheduler/schedule-db.ts
+ * 等）自行注册。此后的结构变更在 schema/ 对应模块追加条目（新域则建新模块，经 connection import）。
  */
 export const MIGRATIONS: Migration[] = [];
 
