@@ -5,7 +5,7 @@ import {
   MessageSquare,
 } from 'lucide-react';
 import type { TicketRecord, TicketStatus } from '@/store/tickets';
-import { isTicketTerminal, nextTicketStatuses } from '../../../../client/shared/ticket-flow';
+import { isTicketTerminal, nextTicketStatuses } from '../../../../client/shared/ticket/ticket-flow';
 
 interface Props {
   ticket: TicketRecord;

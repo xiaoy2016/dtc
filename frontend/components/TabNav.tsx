@@ -3,13 +3,12 @@ import {
   UserPlus,
   FileText,
   Ticket,
-  Building2,
-  ScanSearch,
+  Terminal,
+  History,
 } from 'lucide-react';
 import { NavItem } from '../types';
 import { cn } from '@/lib/utils';
 import { motion } from 'motion/react';
-import { useSettingsStore } from '@/store/settings';
 import NotificationCenter from './layout/NotificationCenter';
 
 interface TabNavProps {
@@ -24,14 +23,14 @@ interface TabNavProps {
  * 采集账号页已随账号浏览器域删除（唯一采集通道 = 用户本地 Chrome + MV3 扩展）。
  */
 export const TABS: NavItem[] = [
-  { id: 'comment-rpa', label: '评论复核', icon: ScanSearch },
+  { id: 'ops-console', label: '执行台', icon: Terminal },
+  { id: 'collect-history', label: '采集历史', icon: History },
   { id: 'leads', label: '线索管理', icon: UserPlus },
   { id: 'tickets', label: '服务追踪', icon: Ticket },
   { id: 'ltc', label: 'LTC 转化', icon: FileText },
 ];
 
 export default function TabNav({ children, activeTab, setActiveTab }: TabNavProps) {
-  const industry = useSettingsStore((s) => s.settings.industry);
   return (
     <div className="flex flex-col h-full bg-[#F8FAFC] text-slate-900 font-sans">
       {/* 模块 Tab 导航 */}
@@ -71,11 +70,6 @@ export default function TabNav({ children, activeTab, setActiveTab }: TabNavProp
 
           <div className="flex items-center gap-3">
             <NotificationCenter onNavigate={setActiveTab} />
-            <div className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-slate-50 border border-slate-100">
-              <Building2 size={14} className="text-slate-400" />
-              <span className="text-xs text-slate-500">所属行业</span>
-              <span className="text-xs font-medium text-slate-800">{industry || '未设置'}</span>
-            </div>
           </div>
         </div>
       </nav>

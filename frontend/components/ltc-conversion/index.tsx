@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useContractsStore } from '@/store/contracts';
-import type { ContractRecord } from '../../../client/shared/contract';
+import type { ContractRecord } from '../../../client/shared/contract/contract';
 import { FileText, CheckCircle, Clock, PenTool, Search, Plus, Loader2 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { formatCurrency } from '@/lib/utils';

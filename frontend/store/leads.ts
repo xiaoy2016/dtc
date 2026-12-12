@@ -8,18 +8,7 @@
 import { create } from 'zustand';
 import { bridge } from '@/lib/bridge';
 import { uid } from '@/lib/utils';
-import type {
-  LeadRecord,
-  LeadListQuery,
-  LeadInsertInput,
-  LeadPatchInput,
-  LeadStatus,
-  LeadGrade,
-  LeadFollowUpEntry,
-  LeadQualityReviewInput,
-  LeadDupe,
-  LeadUpsertResult,
-} from '../../client/shared/contract';
+import type { LeadRecord, LeadListQuery, LeadInsertInput, LeadPatchInput, LeadStatus, LeadGrade, LeadFollowUpEntry, LeadQualityReviewInput, LeadDupe, LeadUpsertResult } from '../../client/shared/contract/lead';
 
 export type { LeadRecord, LeadListQuery, LeadInsertInput, LeadPatchInput, LeadStatus, LeadGrade, LeadFollowUpEntry, LeadQualityReviewInput, LeadDupe, LeadUpsertResult };
 

@@ -2,18 +2,13 @@
  * SQLite 数据层 —— 线索域（leads 表 CRUD 与 LTC 成交转化）
  */
 
+import { randomUUID } from 'node:crypto';
 import { getDb, safeParse } from './connection';
 import { contractList, contractInsert } from './contracts';
 import { recordAudit } from './audit';
-import { parseFollowUpStrategy, stringifyFollowUpStrategy } from '../../shared/followup-strategy';
-import type {
-  LeadIdentity,
-  LeadQuality,
-  LeadQualityLabel,
-  LeadQualityReviewEntry,
-  LeadQualityReviewInput,
-  FollowUpStrategy,
-} from '../../shared/contract';
+import { logEvent } from '../log/logger';
+import { parseFollowUpStrategy, stringifyFollowUpStrategy } from '../../shared/lead/followup-strategy';
+import type { LeadIdentity, LeadQuality, LeadQualityLabel, LeadQualityReviewEntry, LeadQualityReviewInput, FollowUpStrategy } from '../../shared/contract/lead';
 
 /* ------------------------------ Leads ------------------------------ */
 
@@ -118,6 +113,10 @@ export function leadList(query: {
   status?: LeadRow['status'];
   source?: string;
   keyword?: string;
+  /** 线索分级过滤（A/B/C；缺省不过滤） */
+  grade?: string;
+  /** 返回条数上限（缺省不限制，由调用方裁剪） */
+  limit?: number;
   /** FR-E9：是否包含已合并（merged_into 非空）的记录，默认过滤 */
   includeMerged?: boolean;
 } = {}): LeadRow[] {
@@ -135,11 +134,16 @@ export function leadList(query: {
     clauses.push('source = @source');
     params.source = query.source;
   }
+  if (query.grade) {
+    clauses.push('grade = @grade');
+    params.grade = query.grade;
+  }
   if (query.keyword) {
     clauses.push('(name LIKE @kw OR phone LIKE @kw OR demand LIKE @kw)');
     params.kw = `%${query.keyword}%`;
   }
   const where = clauses.length ? `WHERE ${clauses.join(' AND ')}` : '';
+  const limitSql = query.limit ? ` LIMIT ${Math.max(1, Math.floor(query.limit))}` : '';
   const rows = d.prepare(
     `SELECT id, name, phone, source, grade, demand, budget, status,
             next_follow_up AS nextFollowUp, follow_up_count AS followUpCount,
@@ -153,7 +157,7 @@ export function leadList(query: {
             follow_up_strategy AS followUpStrategy,
             created_at AS createdAt, updated_at AS updatedAt
      FROM leads ${where}
-     ORDER BY created_at DESC`
+     ORDER BY created_at DESC${limitSql}`
   ).all(params) as Array<Record<string, unknown>>;
 
   const mapped = rows.map((r) => ({
@@ -275,6 +279,10 @@ export function leadUpsert(item: LeadInsert): string {
     createdAt: item.createdAt ?? now,
     updatedAt: now,
   });
+  // v2 全局日志：线索建档/更新留痕（业务链主线 biz=线索id）
+  logEvent('INFO', 'DB-LEAD', 'leadUpsert', {
+    id: item.id, name: item.name, source: item.source, grade: item.grade ?? 'B', status: item.status ?? 'Valid',
+  }, undefined, undefined, item.id);
   return item.id;
 }
 
@@ -344,6 +352,10 @@ export function leadUpdate(id: string, patch: LeadPatch): void {
     beforeSummary,
     afterSummary,
   });
+  // v2 全局日志：线索字段更新留痕（业务链主线 biz=线索id，带变更字段名）
+  logEvent('INFO', 'DB-LEAD', 'leadUpdate', {
+    id, changed: diffKeys,
+  }, undefined, undefined, id);
 }
 
 /** 复核动作 → 质量标签映射（ADR-0005：质量标签与业务状态机正交） */
@@ -406,6 +418,62 @@ export function leadRemove(id: string): void {
 export function leadClear(): void {
   const d = getDb();
   d.exec('DELETE FROM leads');
+}
+
+/** 按手机号查活动线索（未合并）；命中返回 {id,name,status}，否则 null（MCP 建档软去重用） */
+export function findActiveLeadByPhone(phone: string): { id: string; name: string; status: string } | null {
+  if (!phone) return null;
+  const d = getDb();
+  const row = d.prepare(
+    `SELECT id, name, status FROM leads
+     WHERE phone = ? AND (merged_into IS NULL OR merged_into = '') LIMIT 1`
+  ).get(phone) as { id: string; name: string; status: string } | undefined;
+  return row ?? null;
+}
+
+/** 线索跟进记录列表（lead_followups，新记录在前） */
+export function leadFollowups(leadId: string): Array<{
+  id: string; note: string; nextAt: string | null; done: number; createdAt: string;
+}> {
+  const d = getDb();
+  return d.prepare(
+    `SELECT id, note, next_at AS nextAt, done, created_at AS createdAt
+     FROM lead_followups WHERE lead_id = ? ORDER BY created_at DESC`
+  ).all(leadId) as Array<{ id: string; note: string; nextAt: string | null; done: number; createdAt: string }>;
+}
+
+/**
+ * 追加一条跟进记录（同事务：lead_followups 插入 + follow_up_history 追加 +
+ * follow_up_count+1 + next_follow_up 补写）。user 记录跟进人（默认 workbuddy——Agent 通道）。
+ */
+export function leadAddFollowup(input: {
+  leadId: string;
+  note: string;
+  nextAt?: string;
+  user?: string;
+}): { added: boolean; leadId: string; followUpCount: number } {
+  const d = getDb();
+  const row = leadGet(input.leadId);
+  if (!row) throw new Error(`线索 ${input.leadId} 不存在`);
+  const now = new Date().toISOString();
+  const history = [...row.followUpHistory, {
+    date: now,
+    content: input.note,
+    user: input.user ?? 'workbuddy',
+    ...(input.nextAt ? { nextFollowUp: input.nextAt } : {}),
+  }];
+  const tx = d.transaction(() => {
+    d.prepare(
+      `INSERT INTO lead_followups (id, lead_id, note, next_at, done, created_at) VALUES (?, ?, ?, ?, 0, ?)`
+    ).run(`fu-${randomUUID()}`, input.leadId, input.note, input.nextAt ?? null, now);
+    d.prepare(
+      `UPDATE leads SET follow_up_count = follow_up_count + 1, follow_up_history = ?,
+         next_follow_up = COALESCE(?, next_follow_up), updated_at = ? WHERE id = ?`
+    ).run(JSON.stringify(history), input.nextAt ?? null, now, input.leadId);
+    return history.length;
+  });
+  const count = tx();
+  return { added: true, leadId: input.leadId, followUpCount: count };
 }
 
 /** 调试/迁移用：返回 leads 表当前记录数 */

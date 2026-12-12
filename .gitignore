@@ -10,3 +10,16 @@ release
 .trae
 
 .screenshots
+
+# 文档驱动工作流本地密钥与账本（不得提交）
+docs/.wf/
+
+# 场景日志：运行产物不入库（正式采集数据 JSON 除外）
+docs/v2/场景日志/archive/
+docs/v2/场景日志/log-ops.sqlite*
+
+# WorkBuddy 应用的项目记忆（不入库；如应用重建仅为本地产物）
+.workbuddy
+
+# 营销素材（148MB 视频/音频产物，不入库）
+markting/

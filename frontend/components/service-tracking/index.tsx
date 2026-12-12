@@ -19,7 +19,7 @@ import {
 } from 'lucide-react';
 import { motion } from 'motion/react';
 import { useTicketsStore, type TicketRecord, type TicketType, type TicketStatus } from '@/store/tickets';
-import { isTicketTerminal } from '../../../client/shared/ticket-flow';
+import { isTicketTerminal } from '../../../client/shared/ticket/ticket-flow';
 import type { TicketPatchInput } from '@/store/tickets';
 import { toast } from '@/components/ui/Toast';
 import { bridge } from '@/lib/bridge';

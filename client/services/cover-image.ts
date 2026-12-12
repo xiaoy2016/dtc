@@ -17,6 +17,15 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import crypto from 'node:crypto';
+import { AppError, ERR, type ErrCode } from '../shared/error/errors';
+
+/** 生成结果：code 仅在降级（AI 失败走兜底）或彻底失败时出现，渲染层可编程判断 */
+export interface CoverResult {
+  ok: boolean;
+  message: string;
+  code?: ErrCode;
+  path?: string;
+}
 
 const T2I_BASE = 'https://trae-api-cn.mchost.guru/api/ide/v1/text_to_image';
 
@@ -28,13 +37,15 @@ const MIN_BYTES = 6 * 1024;
 const MAX_BYTES = 60 * 1024;
 
 function buildPrompt(title: string, platformLabel: string): string {
-  return `公众号文章封面图，主题「${title}」：建材家居门店实景，现代简约装修风格，瓷砖与岩板质感细节，暖色灯光，高清摄影质感，画面留出标题排版位置，无文字无水印无logo`;
+  // platformLabel 参与主体描述（当前仅公众号直投；后续平台接入时按 label 扩展风格）
+  const platform = platformLabel || '公众号';
+  return `${platform}文章封面图，主题「${title}」：建材家居门店实景，现代简约装修风格，瓷砖与岩板质感细节，暖色灯光，高清摄影质感，画面留出标题排版位置，无文字无水印无logo`;
 }
 
 export async function generateCoverImage(
   title: string,
   platformLabel: string
-): Promise<{ ok: boolean; message: string; path?: string }> {
+): Promise<CoverResult> {
   const dir = path.join(app.getPath('userData'), 'cover');
   await fsp.mkdir(dir, { recursive: true });
 
@@ -42,25 +53,25 @@ export async function generateCoverImage(
     // 1. 调 AI 文生图
     const url = `${T2I_BASE}?prompt=${encodeURIComponent(buildPrompt(title, platformLabel))}&image_size=landscape_16_9`;
     const res = await fetch(url, { signal: AbortSignal.timeout(30_000) });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    if (!res.ok) throw new AppError(ERR.COVER_AI_FAILED, `HTTP ${res.status}`);
 
     const contentType = res.headers.get('content-type') ?? '';
     let buf: Buffer;
     if (contentType.includes('application/json') || contentType.includes('text/')) {
       const json = (await res.json()) as { url?: string; data?: string; image?: string };
       const target = json.data ?? json.image ?? json.url;
-      if (!target) throw new Error('模型返回格式异常');
+      if (!target) throw new AppError(ERR.COVER_AI_FAILED, '模型返回格式异常');
       if (target.startsWith('data:')) {
         buf = Buffer.from(target.split(',')[1] ?? '', 'base64');
       } else {
         const img = await fetch(target, { signal: AbortSignal.timeout(30_000) });
-        if (!img.ok) throw new Error(`图片下载失败 HTTP ${img.status}`);
+        if (!img.ok) throw new AppError(ERR.COVER_AI_FAILED, `图片下载失败 HTTP ${img.status}`);
         buf = Buffer.from(await img.arrayBuffer());
       }
     } else {
       buf = Buffer.from(await res.arrayBuffer());
     }
-    if (buf.length < 1024) throw new Error('图片内容为空');
+    if (buf.length < 1024) throw new AppError(ERR.COVER_AI_FAILED, '图片内容为空');
 
     // 2. 缩放 + 裁剪 + 压缩到微信规格
     const processed = await processCoverImage(buf);
@@ -72,17 +83,19 @@ export async function generateCoverImage(
       path: file,
     };
   } catch (e) {
-    // 3. AI 失败 → 兜底：本地生成简约封面
+    // 3. AI 失败 → 兜底：本地生成简约封面（code=COVER_AI_FAILED 标记降级原因）
     try {
       const fallback = await generateFallbackCover(title);
       return {
         ok: true,
+        code: ERR.COVER_AI_FAILED,
         message: `AI 生成失败，已使用兜底封面（${e instanceof Error ? e.message : String(e)}）`,
         path: fallback,
       };
     } catch (e2) {
       return {
         ok: false,
+        code: ERR.COVER_FALLBACK_FAILED,
         message: `封面图生成失败：${e instanceof Error ? e.message : String(e)}；兜底也失败：${e2 instanceof Error ? e2.message : String(e2)}`,
       };
     }
@@ -98,7 +111,7 @@ export async function generateCoverImage(
 async function processCoverImage(buf: Buffer): Promise<Buffer> {
   const img = nativeImage.createFromBuffer(buf);
   const { width, height } = img.getSize();
-  if (width === 0 || height === 0) throw new Error('图片尺寸无效');
+  if (width === 0 || height === 0) throw new AppError(ERR.COVER_INVALID_IMAGE, '图片尺寸无效');
 
   // cover 裁剪：按短边等比缩放，然后居中裁剪到目标尺寸
   const targetRatio = COVER_W / COVER_H;

@@ -1,7 +1,7 @@
 /**
  * 通用采集任务引擎（B2）—— 规则驱动 + 本地 Chrome 扩展通道的任务编排（DI 纯逻辑）
  *
- * 流程（docs/工作流/05-扩展采集引擎MVP.md §四.4）：
+ * 流程（docs/archive/05-扩展采集引擎MVP.md §四.4）：
  *   createTask(rule, urls?)：校验/标准化规则 → saveRule（版本化）→ 建 task + task_items(pending)
  *   ensureTask(ruleId, urls?)：有未收口任务 → 复用（断点续采）；否则按已存规则建新任务
  *   runTask(taskId, deps)：取 pending 项逐 URL 执行（断点续采天然支持）：
@@ -19,8 +19,8 @@ import {
   ruleDedupKey,
   type CollectRule,
   RULE_LIMIT_BOUNDS,
-} from '../../../packages/collect/src/rule-contract';
-import type { RpaAuditEntry } from '../../../packages/comment-rpa/src/types';
+} from '../../shared/contract/rule-contract';
+import type { RpaAuditEntry } from '../../shared/contract/rpa-audit';
 import {
   collectStore,
   type DatasetInsertRow,
@@ -32,12 +32,14 @@ const MAX_CUMULATIVE_ATTEMPTS = 3;
 
 /** 采集引擎依赖端口（测试注入假桥；产品注入 browser-bridge 真实现） */
 export interface CollectDeps {
-  /** 浏览器指令通道（open_url / extract_page / click_next / close_tab） */
+  /** 浏览器指令通道（open_url / extract_page / click_next / close_tab / capture_page） */
   command: (action: string, params?: Record<string, unknown>, timeoutMs?: number) => Promise<unknown>;
   /** 审计端口（rpa_audit_log，event 'collect-task'） */
   audit: { append(entry: RpaAuditEntry): void };
   /** 时钟端口 */
   clock: { now(): string; nowMs(): number };
+  /** 原文截图落盘端口（v23，可选——未注入时跳过截图；dataUrl → 保存，返回绝对路径或 null） */
+  evidence?: { save(taskId: string, seq: number, dataUrl: string): Promise<string | null> };
 }
 
 /** 任务执行汇总（runTask 返回 / task_status 工具复用） */
@@ -48,13 +50,36 @@ export interface TaskSummary {
   total: number;
   done: number;
   failed: number;
+  /** 本次运行提取条数（去重前） */
+  extracted: number;
   /** 本次运行新增入库条数（去重后） */
   captured: number;
+  /** 本次运行去重跳过条数（extracted - captured） */
+  skipped: number;
+  /** 本次运行 extract_page 调用次数（采集页数） */
+  pagesVisited: number;
+  /** 本次运行 click_next 调用次数（翻页次数） */
+  paginates: number;
   finishedAt: string | null;
 }
 
 /** 进程内运行中任务（同任务不并发执行；跨进程互斥由 DB 状态 + pause 检查承担） */
 const runningTasks = new Set<string>();
+/** v17.3：进程内即时暂停信号（DB 状态负责跨进程；本集合负责同进程不等轮询窗口） */
+const pauseSignals = new Set<string>();
+
+/** 请求下一执行单元前暂停（同进程即时；DB 状态由 pauseTask 落库供跨进程读取）。模块内部使用，不外暴 */
+function requestTaskPause(taskId: string): void {
+  pauseSignals.add(taskId);
+}
+/** 清除暂停信号（任务启动/续跑时调用） */
+function clearTaskPause(taskId: string): void {
+  pauseSignals.delete(taskId);
+}
+/** 是否已暂停（进程内信号优先，DB 状态兜底跨进程） */
+function isTaskPaused(taskId: string): boolean {
+  return pauseSignals.has(taskId) || collectStore.getTask(taskId)?.status === 'Paused';
+}
 
 function audit(deps: CollectDeps, taskId: string, rule: CollectRule, detail: string): void {
   const entry: RpaAuditEntry = {
@@ -75,6 +100,9 @@ function extractPayloadOf(rule: CollectRule): Record<string, unknown> {
     itemSelector: rule.itemSelector,
     fields: rule.fields,
     pagination: rule.pagination,
+    // IT-1 补完（真机 E2E 揪出）：任务提取路径同样要带水合等待——懒加载评论流（YouTube）
+    // 不等待就永远 0 条。normalizeRule 已把 limits.settleMs 折算到顶层并 clamp（4000~15000）。
+    settleMs: rule.settleMs,
   };
 }
 
@@ -84,13 +112,35 @@ interface ExtractPageResult {
   pageUrl?: string;
 }
 
-/** 单 URL 采集：open_url → 翻页循环 extract_page（去重入库）→ close_tab，返回新入库条数 */
+/** 单 URL 采集结果：extracted/inserted=去重前/后条数；pages/paginates=翻页深度；paused=被暂停中止；evidenceDataUrl=原文截图（best-effort） */
+interface CollectOneUrlResult {
+  extracted: number;
+  inserted: number;
+  pagesVisited: number;
+  paginates: number;
+  paused: boolean;
+  evidenceDataUrl: string | null;
+  /** 截图失败原因（best-effort 诊断留痕；成功为 null） */
+  evidenceError: string | null;
+}
+
+/**
+ * v17.3.2 预估时长（秒）：URL 数 × (settleMs + 1500ms open/close 缓冲)，上取整。
+ * 翻页预算不计入（运行中由 v17.2 指标观测）；空任务仍返回正整数 1。
+ */
+export function estimateTaskSeconds(totalUrls: number, settleMs = 4000): number {
+  const urls = Math.max(0, Math.floor(Number(totalUrls) || 0));
+  const settle = Math.min(Math.max(Number(settleMs) || 4000, 0), 15000);
+  return Math.max(1, Math.ceil((urls * (settle + 1500)) / 1000));
+}
+
+/** 单 URL 采集：open_url → 翻页循环 extract_page（去重入库）→ close_tab，返回提取/入库条数 */
 async function collectOneUrl(
   taskId: string,
   rule: CollectRule,
   url: string,
   deps: CollectDeps,
-): Promise<number> {
+): Promise<CollectOneUrlResult> {
   const openRes = (await deps.command('open_url', { url })) as { tabId?: number };
   const tabId = openRes?.tabId;
   if (typeof tabId !== 'number') throw new Error(`open_url 未返回 tabId：${url}`);
@@ -101,13 +151,20 @@ async function collectOneUrl(
   let clicks = 0;
   let extracted = 0;
   let inserted = 0;
+  let pagesVisited = 0;
+  let paused = false;
+  let evidenceDataUrl: string | null = null;
+  let evidenceError: string | null = null;
 
   try {
     while (true) {
+      // v17.3.1：下一次 extract 前检查暂停（进程内信号即时，DB 状态兜底）
+      if (isTaskPaused(taskId)) { paused = true; break; }
       const res = (await deps.command('extract_page', {
         tabId,
         rule: extractPayloadOf(rule),
       })) as ExtractPageResult;
+      pagesVisited++;
       const records = Array.isArray(res?.records) ? res.records : [];
 
       const now = deps.clock.now();
@@ -135,13 +192,30 @@ async function collectOneUrl(
       const scrollMode = rule.pagination.type === 'scroll' && !rule.pagination.selector;
       if (!scrollMode && !res?.nextSelectorFound) break; // 翻页元素不存在：到末页
       if (clicks >= maxClicks) break; // maxClicks（翻页/滚动上限）
+      // v17.3.1：下一次翻页前也检查（长任务中途 pause 立即生效）
+      if (isTaskPaused(taskId)) { paused = true; break; }
       await deps.command('click_next', {
         tabId,
         selector: rule.pagination.selector ?? null,
       });
       clicks++;
     }
-    return inserted;
+    // v23 原文截图（best-effort，关页前截）：成功采集的页面必须留原网站内容凭证。
+    // 截图失败（旧版扩展无 capture_page / 权限受限）不判失败——采集本体结果不受影响。
+    if (deps.evidence) {
+      try {
+        const cap = (await deps.command('capture_page', { tabId })) as { dataUrl?: string };
+        if (typeof cap?.dataUrl === 'string' && cap.dataUrl.startsWith('data:image/')) {
+          evidenceDataUrl = cap.dataUrl;
+        } else {
+          evidenceError = 'capture_page 返回无 dataUrl（旧版扩展？）';
+        }
+      } catch (err) {
+        // 截图失败留证跳过，不影响采集结果；原因进审计（旧版扩展/权限受限可观测）
+        evidenceError = err instanceof Error ? err.message : String(err);
+      }
+    }
+    return { extracted, inserted, pagesVisited, paginates: clicks, paused, evidenceDataUrl, evidenceError };
   } finally {
     try { await deps.command('close_tab', { tabId }); } catch { /* 关页失败不影响采集结果 */ }
   }
@@ -201,7 +275,12 @@ export async function runTask(taskId: string, deps: CollectDeps): Promise<TaskSu
   if (runningTasks.has(taskId)) throw new Error(`采集任务 ${taskId} 已在执行中（勿重复触发）`);
   runningTasks.add(taskId);
   let captured = 0;
+  let extracted = 0;
+  let pagesVisited = 0;
+  let paginates = 0;
+  let pausedMidRun = false;
   try {
+    clearTaskPause(taskId); // 启动即清旧信号（避免上一轮的暂停影响续跑）
     collectStore.setTaskStatus(taskId, 'Running');
     audit(deps, taskId, rule, `任务开始：共 ${task.total} 项，待执行 ${collectStore.listItems(taskId, 'pending').length} 项`);
 
@@ -215,10 +294,34 @@ export async function runTask(taskId: string, deps: CollectDeps): Promise<TaskSu
       let retried = false;
       let ok = false;
       let lastError = '';
+      let urlExtracted = 0;
+      let urlInserted = 0;
+      let urlPages = 0;
+      let urlPaginates = 0;
+      let evidenceDataUrl: string | null = null;
+      let evidenceError: string | null = null;
       while (true) {
         attemptsThisRun++;
         try {
-          captured += await collectOneUrl(taskId, rule, item.url, deps);
+          const r = await collectOneUrl(taskId, rule, item.url, deps);
+          captured += r.inserted;
+          extracted += r.extracted;
+          pagesVisited += r.pagesVisited;
+          paginates += r.paginates;
+          urlPages = r.pagesVisited;
+          urlPaginates = r.paginates;
+          urlExtracted = r.extracted;
+          urlInserted = r.inserted;
+          evidenceDataUrl = r.evidenceDataUrl;
+          evidenceError = r.evidenceError;
+          if (r.paused) {
+            // v17.3.2：暂停中的当前 URL 标 skipped（不触发自动重试），已采数据保留
+            collectStore.markItem(taskId, item.url, 'skipped', item.attempts + attemptsThisRun, '用户暂停，当前条目已采部分保留', deps.clock.now());
+            collectStore.refreshTaskProgress(taskId);
+            collectStore.addTaskRunStats(taskId, urlExtracted, urlExtracted - urlInserted, urlPages, urlPaginates);
+            pausedMidRun = true;
+            break;
+          }
           ok = true;
           break;
         } catch (err) {
@@ -232,9 +335,17 @@ export async function runTask(taskId: string, deps: CollectDeps): Promise<TaskSu
           break;
         }
       }
+      if (pausedMidRun) break; // 暂停已在分支内收口（skipped + 部分统计），不再重复 markItem
       const attempts = item.attempts + attemptsThisRun;
-      collectStore.markItem(taskId, item.url, ok ? 'ok' : 'failed', attempts, ok ? null : lastError, deps.clock.now());
+      // v23 原文截图落盘（仅成功路径；保存失败留证为空，不回滚采集结果）
+      let evidencePath: string | null = null;
+      if (ok && evidenceDataUrl && deps.evidence) {
+        try { evidencePath = await deps.evidence.save(taskId, item.seq, evidenceDataUrl); } catch { evidencePath = null; }
+      }
+      collectStore.markItem(taskId, item.url, ok ? 'ok' : 'failed', attempts, ok ? null : lastError, deps.clock.now(), evidencePath);
       collectStore.refreshTaskProgress(taskId);
+      if (ok) collectStore.addTaskRunStats(taskId, urlExtracted, urlExtracted - urlInserted, urlPages, urlPaginates);
+      if (ok && evidenceError) audit(deps, taskId, rule, `原文截图跳过：${item.url}（${evidenceError}）`);
       if (!ok) audit(deps, taskId, rule, `条目失败：${item.url}（attempts=${attempts}）${lastError}`);
     }
 
@@ -243,9 +354,9 @@ export async function runTask(taskId: string, deps: CollectDeps): Promise<TaskSu
     if (final && final.status === 'Running') {
       const status: TaskRow['status'] = final.failed > 0 ? 'Failed' : 'Done';
       collectStore.setTaskStatus(taskId, status, deps.clock.now());
-      audit(deps, taskId, rule, `任务收口：${status}，done=${final.done} failed=${final.failed} 本次入库=${captured}`);
+      audit(deps, taskId, rule, `任务收口：${status}，done=${final.done} failed=${final.failed} 本次提取=${extracted} 入库=${captured} 去重跳过=${extracted - captured}`);
     } else if (final) {
-      audit(deps, taskId, rule, `任务暂停收口：done=${final.done} failed=${final.failed} 剩余 pending 项待续采`);
+      audit(deps, taskId, rule, `任务暂停收口：done=${final.done} failed=${final.failed} 本次提取=${extracted} 入库=${captured} 去重跳过=${extracted - captured}，剩余 pending 项待续采`);
     }
   } finally {
     runningTasks.delete(taskId);
@@ -258,7 +369,11 @@ export async function runTask(taskId: string, deps: CollectDeps): Promise<TaskSu
     total: t.total,
     done: t.done,
     failed: t.failed,
+    extracted,
     captured,
+    skipped: extracted - captured,
+    pagesVisited,
+    paginates,
     finishedAt: t.finishedAt,
   };
 }
@@ -270,7 +385,8 @@ export function pauseTask(taskId: string): void {
   if (task.status !== 'Running' && task.status !== 'Pending') {
     throw new Error(`任务已收口（${task.status}），无需暂停`);
   }
-  collectStore.setTaskStatus(taskId, 'Paused');
+  requestTaskPause(taskId); // v17.3：进程内即时信号（不等 DB 轮询窗口）
+  collectStore.setTaskStatus(taskId, 'Paused'); // 跨进程信号（stdio 侧可读）
 }
 
 /** 任务是否执行中（runTask 单飞锁同源查询；facade taskRetry 预检复用） */

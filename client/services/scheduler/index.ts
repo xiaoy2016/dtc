@@ -12,8 +12,8 @@
  * 可测试性：createScheduler 依赖注入（startJob / onDailyReport / 时钟 / tick 间隔），
  * 测试用假时钟 + 手动 tick() 驱动 + 可控 Promise 假桥，不依赖真实 setInterval。
  */
-import { scheduleStore, type ScheduleRow, type ScheduleKind } from '../comment-rpa/schedule-db';
-import { nextRun } from '../../../packages/comment-rpa/src/index';
+import { scheduleStore, type ScheduleRow } from '../scheduler/schedule-db';
+import { nextRun } from '../../shared/schedule/cron';
 
 /** rpa-capture 调度载荷（collect 通道契约：旧 targets 载荷已随 Playwright 通道删除） */
 export interface CollectSchedulePayload {
@@ -183,6 +183,3 @@ export function createScheduler(deps: SchedulerDeps): SchedulerHandle {
 
   return { start, stop, tick, runNow };
 }
-
-/** 任务类型对外枚举（MCP 工具 schema 用） */
-export const SCHEDULE_KIND_LIST: readonly ScheduleKind[] = ['rpa-capture', 'daily-report'];

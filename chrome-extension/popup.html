@@ -9,8 +9,6 @@
     .status { padding: 8px 10px; border-radius: 8px; margin-bottom: 12px; }
     .ok { background: #ecfdf5; color: #047857; }
     .bad { background: #fef2f2; color: #b91c1c; }
-    label { display: block; margin-bottom: 4px; color: #6b7280; }
-    input { width: 100%; box-sizing: border-box; padding: 7px 9px; border: 1px solid #d1d5db; border-radius: 8px; font-family: ui-monospace, monospace; font-size: 12px; }
     button { width: 100%; margin-top: 10px; padding: 8px 0; border: 0; border-radius: 8px; background: #2563eb; color: #fff; cursor: pointer; }
     button:hover { background: #1d4ed8; }
     .hint { margin-top: 10px; color: #9ca3af; font-size: 12px; }
@@ -19,10 +17,8 @@
 <body>
   <h1>智客采集助手</h1>
   <div id="status" class="status bad">读取状态中…</div>
-  <label for="token">连接令牌（智客客户端自动生成）</label>
-  <input id="token" type="text" placeholder="粘贴 64 位连接令牌" autocomplete="off" spellcheck="false" />
-  <button id="save">保存并连接</button>
-  <div class="hint">令牌位置：智客客户端 MCP 工具 zhike_ext_token，或桥启动日志。</div>
+  <button id="connect">立即连接</button>
+  <div class="hint">无需任何配置：客户端会自动拉起专用采集 Chrome 并连接本插件，采集任务由客户端下发执行。</div>
   <script src="popup.js"></script>
 </body>
 </html>

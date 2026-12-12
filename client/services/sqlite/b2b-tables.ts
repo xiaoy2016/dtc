@@ -1,6 +1,7 @@
 /**
  * SQLite 数据层 —— B2B 元信息存取。
- * 仅存 B2B 元信息（迁移哨兵/备份水位等内部状态）；业务表 DDL 在 connection.ts 保留（历史数据不删）。
+ * 仅存 B2B 元信息（迁移哨兵/备份水位等内部状态）；B2B 业务表已随 v20 迁移统一 drop
+ * （v1 基线 DDL 在 connection.ts 保留，仅为旧库迁移链完整），b2b_meta 是唯一存续表。
  */
 
 import { getDb } from './connection';

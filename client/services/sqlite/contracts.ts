@@ -3,12 +3,13 @@
  */
 
 import { getDb, safeParse } from './connection';
-import type { ContractStatus } from '../../shared/contract';
+import { logEvent } from '../log/logger';
+import type { ContractStatus } from '../../shared/contract/contract';
 
 /* ------------------------------ Contracts ------------------------------ */
 
 /**
- * 合同状态枚举：唯一定义在 `electron/shared/contract.ts`，
+ * 合同状态枚举：唯一定义在 `client/shared/contract.ts`，
  * 此处 import 后原样 re-export，禁止在主进程再维护一份平行定义。
  */
 export type { ContractStatus };
@@ -92,7 +93,8 @@ export function contractGet(id: string): ContractRow | null {
 export function contractInsert(item: ContractInsert): string {
   const d = getDb();
   const now = new Date().toISOString();
-  const id = item.id ?? `CON-${Date.now().toString(36).toUpperCase()}`;
+  // 与 comment-leads / lead-gate 一致：Date.now 加随机后缀，避免同毫秒批量建档撞 UNIQUE
+  const id = item.id ?? `CON-${Date.now().toString(36).toUpperCase()}_${Math.random().toString(36).slice(2, 8)}`;
   d.prepare(`
     INSERT INTO contracts
       (id, lead_id, customer_name, amount, status, items, cds_delivery_id, created_at, updated_at)
@@ -109,6 +111,10 @@ export function contractInsert(item: ContractInsert): string {
     createdAt: item.createdAt ?? now,
     updatedAt: now,
   });
+  // v2 全局日志：建合同留痕（业务链起点，biz=合同id+线索id；traceId 自动继承调用链）
+  logEvent('INFO', 'DB-CONTRACT', 'contractInsert', {
+    id, leadId: item.leadId, customerName: item.customerName, amount: item.amount ?? 0,
+  }, undefined, undefined, [id, item.leadId].filter(Boolean).join(','));
   return id;
 }
 
@@ -195,6 +201,11 @@ export function contractAdvance(
     d.prepare('UPDATE contracts SET status = ?, updated_at = ? WHERE id = ?').run(target, now, id);
   });
   apply();
+
+  // v2 全局日志：合同状态推进留痕（traceId 自动继承调用链；biz=合同id 为业务链主线）
+  logEvent('INFO', 'DB-CONTRACT', 'contractAdvance', {
+    id, leadId: current.leadId ?? '', from: current.status, to: target,
+  }, undefined, undefined, [id, current.leadId ?? ''].filter(Boolean).join(','));
 
   return contractGet(id)!;
 }

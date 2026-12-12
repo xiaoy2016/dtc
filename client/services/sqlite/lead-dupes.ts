@@ -4,7 +4,7 @@
  */
 
 import { getDb, safeParse } from './connection';
-import type { LeadCandidate, LeadDupe, LeadDupeStatus, LeadDuplicateMatch, LeadQualityLabel, MergeLogEntry } from '../../shared/contract';
+import type { LeadCandidate, LeadDupe, LeadDupeStatus, LeadDuplicateMatch, LeadQualityLabel, MergeLogEntry } from '../../shared/contract/lead';
 
 /* --------------------------- lead_dupes 检测队列 --------------------------- */
 
@@ -152,11 +152,4 @@ export function mergeLogGetById(id: string): MergeLogEntry | null {
     )
     .get(id) as Record<string, unknown> | undefined;
   return row ? mapLogRow(row) : null;
-}
-
-/** 取一对主被并记录最近一次未撤销的 merge 行（撤销入口用）；无则返回 null */
-export function mergeLogGetActiveMerge(masterId: string, slaveId: string): MergeLogEntry | null {
-  const logs = mergeLogList({ masterId, slaveId });
-  // at DESC：最近一条 undo 或 merge 决定当前状态
-  return logs.find((l) => l.op === 'merge') ?? null;
 }

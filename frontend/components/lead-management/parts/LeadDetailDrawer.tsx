@@ -17,12 +17,8 @@ import {
 } from 'lucide-react';
 import type { LeadRecord, LeadStatus } from '../../../store/leads';
 import { GradeBadge, SourceBadge, LeadStatusBadge, QualityBadge } from '../Common';
-import type {
-  CollectTraceResult,
-  LeadQualityReviewInput,
-  FollowUpStrategy,
-  StepExecutionStatus,
-} from '../../../../client/shared/contract';
+import type { CollectTraceResult } from '../../../../client/shared/contract/collect';
+import type { LeadQualityReviewInput, FollowUpStrategy, StepExecutionStatus } from '../../../../client/shared/contract/lead';
 import { bridge } from '@/lib/bridge';
 import { formatCurrency } from '@/lib/utils';
 
@@ -93,9 +89,9 @@ function StepRow({
             {step.action}
             {step.channel && <span className="ml-1.5 text-[9px] font-normal text-slate-400">· {step.channel}</span>}
           </div>
-          {step.script && <div className="text-[10px] text-slate-500 leading-relaxed mt-0.5">{step.script}</div>}
+          {step.script && <div className="text-[11px] text-slate-600 leading-relaxed mt-0.5">{step.script}</div>}
           {step.goal && (
-            <div className="text-[9px] text-emerald-600 mt-0.5 flex items-center gap-1">
+            <div className="text-[10px] text-emerald-600 mt-0.5 flex items-center gap-1">
               <Target size={10} /> 目标：{step.goal}
             </div>
           )}
@@ -242,11 +238,11 @@ function StrategyCard({
         <div className="grid grid-cols-2 gap-3">
           <div>
             <div className="text-[9px] font-bold text-slate-400 mb-1">破冰切入点</div>
-            <p className="text-[10px] text-slate-600 leading-relaxed">{strategy.entryHook || '—'}</p>
+            <p className="text-[11px] text-slate-600 leading-relaxed">{strategy.entryHook || '—'}</p>
           </div>
           <div>
             <div className="text-[9px] font-bold text-slate-400 mb-1">下次动作</div>
-            <p className="text-[10px] text-blue-600 font-medium leading-relaxed">
+            <p className="text-[11px] text-blue-600 font-medium leading-relaxed">
               {strategy.nextAction || '—'}
               {strategy.nextAt && <span className="block text-emerald-600">{strategy.nextAt}</span>}
             </p>
@@ -314,7 +310,7 @@ export default function LeadDetailDrawer({
         animate={{ x: 0 }}
         exit={{ x: '100%' }}
         transition={{ type: 'spring', damping: 25, stiffness: 200 }}
-        className="fixed right-0 top-0 h-full w-[450px] bg-white shadow-2xl z-50 overflow-y-auto"
+        className="fixed right-0 top-0 h-full w-[660px] max-w-[94vw] bg-white shadow-2xl z-50 overflow-y-auto"
       >
         <div className="p-8">
           <div className="flex justify-between items-start mb-8">

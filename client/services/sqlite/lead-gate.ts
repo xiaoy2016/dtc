@@ -7,6 +7,7 @@
 
 import { getDb } from './connection';
 import { recordAudit } from './audit';
+import { logEvent } from '../log/logger';
 import { leadList, leadGet, leadUpdate, leadUpsert, type LeadInsert } from './leads';
 import { leadDupeInsert, leadDupeGet, leadDupeSetStatus, mergeLogInsert, mergeLogGetById } from './lead-dupes';
 import {
@@ -15,9 +16,9 @@ import {
   type DedupCandidateInput,
   type DedupExistingLead,
   type DedupRuleConfig,
-} from '../../shared/lead-dedup';
-import type { LeadCandidate, LeadDuplicateMatch, MergeLogEntry } from '../../shared/contract';
-import { normalizePhone } from '../../shared/lead-normalize';
+} from '../../shared/lead/lead-dedup';
+import type { LeadCandidate, LeadDuplicateMatch, MergeLogEntry } from '../../shared/contract/lead';
+import { normalizePhone } from '../../shared/lead/lead-normalize';
 
 /** 生成 id 用（dupe/merge 前缀；与 b2b/shared.uid 同构，db 层不反向依赖 b2b） */
 const uid = (prefix: string) =>
@@ -102,7 +103,15 @@ export function leadDedupGate(input: LeadGateInput, config: DedupRuleConfig = DE
     mergeLeadPair(masterId, slaveId, { dupeId: dupe.id });
     return { action: 'auto-merged', leadId: masterId, masterId, slaveId, dupeId: dupe.id, match: check.match };
   });
-  return run();
+  const result = run();
+  // v2 全局日志：去重闸门决策留痕（核心业务分支：insert/queued/auto-merged；biz=产物线索id）
+  const decisionBiz = result.leadId ?? result.masterId ?? '';
+  logEvent('INFO', 'DB-LEAD-GATE', 'leadDedupGate', {
+    action: result.action, leadId: result.leadId ?? '', masterId: result.masterId ?? '',
+    dupeId: result.dupeId ?? '', disposition: check.disposition ?? '',
+    match: check.match ? { matchedLeadId: check.match.matchedLeadId, confidence: check.match.confidence, ruleLevel: check.match.ruleLevel } : null,
+  }, undefined, undefined, [decisionBiz, result.masterId ?? ''].filter(Boolean).join(','));
+  return result;
 }
 
 /**
@@ -187,6 +196,10 @@ export function mergeLeadPair(
     beforeSummary: { slaveId, slaveQualityLabel: 'merged-before' },
     afterSummary: { masterId, slaveId, fieldSources: entry.fieldSources, movedRelations: entry.relationMoves.length },
   });
+  // v2 全局日志：软合并留痕（业务链主线 biz=主线索id+被并线索id，可撤销回放）
+  logEvent('INFO', 'DB-LEAD-GATE', 'mergeLeadPair', {
+    mergeId: entry.id, masterId, slaveId, movedRelations: entry.relationMoves.length,
+  }, undefined, undefined, [masterId, slaveId].filter(Boolean).join(','));
   return entry;
 }
 
@@ -250,6 +263,11 @@ export function undoMerge(mergeId: string, opts: { by?: string; note?: string } 
     beforeSummary: { mergedInto: entry.slaveId },
     afterSummary: { restored: entry.slaveId, movedRelations: entry.relationMoves.length },
   });
+  // v2 全局日志：撤销合并留痕（业务链主线 biz=主线索id+被并线索id）
+  logEvent('INFO', 'DB-LEAD-GATE', 'undoMerge', {
+    mergeId: entry.id, masterId: entry.masterId, slaveId: entry.slaveId,
+    restoredRelations: entry.relationMoves.length,
+  }, undefined, undefined, [entry.masterId, entry.slaveId].filter(Boolean).join(','));
   return entry;
 }
 
@@ -263,6 +281,10 @@ export function leadDupeResolve(id: string, action: 'merge' | 'dismiss'): void {
   if (dupe.status !== 'pending') throw new Error(`检测记录已处置（${dupe.status}）`);
   if (action === 'dismiss') {
     leadDupeSetStatus(id, 'dismissed');
+    // v2 全局日志：误报忽略留痕（biz=检测id+匹配主线索id）
+    logEvent('INFO', 'DB-LEAD-GATE', 'leadDupeResolve', {
+      id, action, matchedLeadId: dupe.matchedLeadId,
+    }, undefined, undefined, [id, dupe.matchedLeadId].filter(Boolean).join(','));
     return;
   }
   const master = leadGet(dupe.matchedLeadId);
@@ -279,5 +301,10 @@ export function leadDupeResolve(id: string, action: 'merge' | 'dismiss'): void {
     budget: 0,
     status: 'Following',
   };
-  mergeLeadPair(dupe.matchedLeadId, leadUpsert(row), { dupeId: id, by: 'user', note: '复核队列确认合并' });
+  const newLeadId = leadUpsert(row);
+  mergeLeadPair(dupe.matchedLeadId, newLeadId, { dupeId: id, by: 'user', note: '复核队列确认合并' });
+  // v2 全局日志：复核确认合并留痕（biz=检测id+主线索id+新线索id；mergeLeadPair/leadUpsert 各自另有明细）
+  logEvent('INFO', 'DB-LEAD-GATE', 'leadDupeResolve', {
+    id, action, matchedLeadId: dupe.matchedLeadId, newLeadId,
+  }, undefined, undefined, [id, dupe.matchedLeadId, newLeadId].filter(Boolean).join(','));
 }

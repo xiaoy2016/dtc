@@ -21,7 +21,8 @@
     "release:mac": "bash scripts/build-mac.sh",
     "typecheck": "tsc -p frontend/tsconfig.json --noEmit && tsc -p client/build/tsconfig.electron.json --noEmit",
     "test": "vitest run --config client/build/vitest.config.ts",
-    "test:watch": "vitest --config client/build/vitest.config.ts"
+    "test:watch": "vitest --config client/build/vitest.config.ts",
+    "test:status": "vitest run --config client/build/vitest.config.ts --reporter=json --outputFile=/tmp/vitest-status.json && python3 scripts/test-status.py --json /tmp/vitest-status.json"
   },
   "dependencies": {
     "@types/ws": "^8.18.2",

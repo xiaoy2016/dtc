@@ -1,24 +1,27 @@
 /**
  * 采集引擎域门面（facade）—— 生产依赖装配 + 调度器/MCP 工具面统一入口
  *
- * 职责（docs/工作流/05-扩展采集引擎MVP.md §B2/B3）：
+ * 职责（docs/archive/05-扩展采集引擎MVP.md §B2/B3）：
  *   - 把 browser-bridge（browserCommand）+ rpaAudit + 系统时钟装配为引擎默认 deps（产品零 mock）
  *   - 调度触发：schedulerCollect（ensureTask + runTask，await 到任务收口）
- *   - MCP 工具面：ext_status / ext_token / ext_snapshot / rule_set / rule_list / ext_task_run /
- *     task_status / task_list / task_retry / task_pause / dataset_list / dataset_export
+ *   - MCP 工具面：ext_status / ext_snapshot / ext_tabs / ext_open / ext_close /
+ *     rule_set / rule_list / ext_task_run / task_status / task_list / task_retry / task_pause /
+ *     dataset_list / dataset_export
  *
  * 后台执行纪律：ext_task_run / task_retry 触发 runTask 不阻塞工具调用（采集可长达分钟级），
  * 进度经 capture_tasks / task_items / dataset 轮询（zhike_task_status / zhike_dataset_list）。
  */
 import path from 'node:path';
 import fs from 'node:fs';
-import { browserCommand, bridgeStatus, ensureBridgeToken } from '../bridge/browser-bridge';
-import { rpaAudit } from '../comment-rpa/db';
-import type { RpaAuditEntry } from '../../../packages/comment-rpa/src/types';
-import { csvField } from '../mcp-http/export-csv';
+import { browserCommand, bridgeStatus, ensureExtensionConnected } from '../bridge/browser-bridge';
+import { rpaAudit } from '../collect/audit-db';
+import { userDataDir } from '../sqlite/connection';
+import type { RpaAuditEntry } from '../../shared/contract/rpa-audit';
+import { csvField } from '../leads-csv';
 import {
   createTask,
   ensureTask,
+  estimateTaskSeconds,
   isTaskRunning,
   pauseTask,
   runTask,
@@ -27,12 +30,32 @@ import {
   type TaskSummary,
 } from './engine';
 import { collectStore, type DatasetRow, type RuleRow, type TaskItemRow, type TaskRow } from './db';
+import { trace as traceQuery, type TraceInput, type TraceResult } from './trace';
 
 /** 系统时钟端口 */
 const systemClock = { now: () => new Date().toISOString(), nowMs: () => Date.now() };
 
-/** 生产默认依赖：真桥 + 真审计（引擎本体保持 DI 纯逻辑，测试注入假桥） */
-const defaultDeps: CollectDeps = { command: browserCommand, audit: rpaAudit, clock: systemClock };
+/**
+ * v23 原文截图落盘（采集成功留证）：<userData>/evidence/collect/<taskId>/<seq>-<ts>.jpg
+ * 归入既有 evidence 生命周期体系（lifecycle.ts raw 180 天清理自动覆盖）。
+ * dataUrl 前缀校验（只接受 data:image/jpeg;base64,）；写入失败返回 null（不阻塞采集）。
+ */
+const evidenceStore = {
+  save(taskId: string, seq: number, dataUrl: string): Promise<string | null> {
+    return Promise.resolve((() => {
+      const m = /^data:image\/(jpeg|png);base64,([\s\S]+)$/.exec(dataUrl);
+      if (!m) return null;
+      const dir = path.join(userDataDir(), 'evidence', 'collect', taskId);
+      fs.mkdirSync(dir, { recursive: true });
+      const file = path.join(dir, `${String(seq).padStart(3, '0')}-${Date.now()}.${m[1] === 'png' ? 'png' : 'jpg'}`);
+      fs.writeFileSync(file, Buffer.from(m[2], 'base64'));
+      return file;
+    })());
+  },
+};
+
+/** 生产默认依赖：真桥 + 真审计 + 截图留证（引擎本体保持 DI 纯逻辑，测试注入假桥） */
+const defaultDeps: CollectDeps = { command: browserCommand, audit: rpaAudit, clock: systemClock, evidence: evidenceStore };
 
 function nowIso(): string {
   return new Date().toISOString();
@@ -60,15 +83,25 @@ export function extStatus(): ReturnType<typeof bridgeStatus> {
   return bridgeStatus();
 }
 
-/** 完整 token（本机信任模型：Agent 与客户端同机同用户） */
-export function extToken(): { token: string; hint: string } {
-  const token = ensureBridgeToken();
-  return { token, hint: `${token.slice(0, 6)}…` };
+/** 当前页结构快照（供 AI 生成采集规则）：{ title, url, anchorsSample, topSelectors } */
+export function extSnapshot(args: { tabId?: number; settleMs?: number } = {}): Promise<unknown> {
+  // IT-1：重水合页（YouTube 等）快照需要缓冲——settleMs 透传给扩展固定等待（默认 4000）
+  return browserCommand('extract_page', { tabId: args.tabId, snapshot: true, rule: { settleMs: args.settleMs ?? 4000 } });
 }
 
-/** 当前页结构快照（供 AI 生成采集规则）：{ title, url, anchorsSample, topSelectors } */
-export function extSnapshot(args: { tabId?: number } = {}): Promise<unknown> {
-  return browserCommand('extract_page', { tabId: args.tabId, snapshot: true });
+/** 枚举扩展侧全部 http(s) 标签页（诊断/规则校准/批量采集选页） */
+export function extTabs(): Promise<unknown> {
+  return browserCommand('get_tabs');
+}
+
+/** 指挥扩展打开目标页（规则校准前 Agent 自主开页，无需用户手动开） */
+export function extOpen(url: string): Promise<unknown> {
+  return browserCommand('open_url', { url });
+}
+
+/** 关闭校准用的临时标签页（避免污染用户浏览器窗口） */
+export function extClose(tabId: number): Promise<unknown> {
+  return browserCommand('close_tab', { tabId });
 }
 
 /* ------------------------------------------------------------------ */
@@ -97,26 +130,35 @@ export function ruleList(): Array<{ id: string; name: string; version: number; s
  */
 export function extTaskRun(
   input: { ruleId?: string; rule?: unknown; urls?: string[] } = {},
-): { started: boolean; taskId: string; ruleId: string; total: number; status: string } {
+): { started: boolean; taskId: string; ruleId: string; total: number; status: string; estimatedSeconds: number } {
   const at = nowIso();
   let taskId: string;
   let ruleId: string;
   let total: number;
+  let settleMs = 4000;
   if (input.rule !== undefined && input.rule !== null) {
     const created = createTask(input.rule, input.urls, at);
     taskId = created.taskId;
     ruleId = created.ruleId;
     total = created.total;
+    const saved = collectStore.getRule(ruleId);
+    settleMs = saved?.rule.settleMs ?? 4000;
   } else if (typeof input.ruleId === 'string' && input.ruleId.trim()) {
     const ensured = ensureTask(input.ruleId.trim(), input.urls, at);
     taskId = ensured.taskId;
     ruleId = input.ruleId.trim();
     total = ensured.total;
+    const saved = collectStore.getRule(ruleId);
+    settleMs = saved?.rule.settleMs ?? 4000;
   } else {
     throw new Error('缺少必填参数：ruleId（已存规则 id）或 rule（内联规则对象）二选一');
   }
-  void runTask(taskId, defaultDeps).catch((err) => auditBackgroundFailure(taskId, err));
-  return { started: true, taskId, ruleId, total, status: 'Running' };
+  // 方向反转（v2）：客户端主动拉起链路——检测浏览器/扩展，未连则拉起并等自动配对，再后台执行。
+  // ensure 内部不抛（超时返回 connected:false）；未连上时 runTask 首条命令抛可读错误 → 审计收口。
+  void ensureExtensionConnected()
+    .then(() => runTask(taskId, defaultDeps))
+    .catch((err) => auditBackgroundFailure(taskId, err));
+  return { started: true, taskId, ruleId, total, status: 'Running', estimatedSeconds: estimateTaskSeconds(total, settleMs) };
 }
 
 /**
@@ -138,6 +180,8 @@ export async function schedulerCollect(
     };
   }
   const urls = Array.isArray(payload?.urls) ? (payload.urls as unknown[]).filter((u): u is string => typeof u === 'string') : undefined;
+  // 主动拉起链路：调度触发同样先确保扩展在线（测试注入 deps 时跳过拉起——prod deps 才 ensure）
+  if (deps === defaultDeps) await ensureExtensionConnected();
   const ensured = ensureTask(ruleId, urls);
   const summary = await runTask(ensured.taskId, deps);
   return { started: true, runId: ensured.taskId, taskId: ensured.taskId };
@@ -169,7 +213,10 @@ export function taskRetry(taskId: string): { reset: number; started: boolean; no
   if (isTaskRunning(taskId)) return { reset: 0, started: false, note: `任务正在执行中，收口后再重试` };
   const reset = collectStore.resetFailedItems(taskId);
   if (reset === 0) return { reset: 0, started: false, note: '无失败项可重试' };
-  void runTask(taskId, defaultDeps).catch((err) => auditBackgroundFailure(taskId, err));
+  // 主动拉起链路：重试同样先确保扩展在线再后台续跑
+  void ensureExtensionConnected()
+    .then(() => runTask(taskId, defaultDeps))
+    .catch((err) => auditBackgroundFailure(taskId, err));
   return { reset, started: true };
 }
 
@@ -188,7 +235,7 @@ function datasetToPlain(r: DatasetRow): Record<string, unknown> {
 
 /**
  * 数据集 CSV（RFC 4180 + BOM 由调用方写入）：列 = url, captured_at + 记录字段并集（排序稳定）。
- * 复用 mcp-http/export-csv 的 csvField 编码约定。
+ * 复用 mcp/export-csv 的 csvField 编码约定。
  */
 export function buildDatasetCsv(taskId: string | undefined, max = 2000): { csv: string; count: number } {
   const rows = collectStore.listDataset({ ...(taskId ? { taskId } : {}), limit: max });
@@ -230,7 +277,40 @@ export function datasetExport(
 }
 
 /* ------------------------------------------------------------------ */
+/* 全链溯源（zhike_trace：线索/数据 → 任务 → 规则版本 → 审计）            */
+/* ------------------------------------------------------------------ */
+
+/** 溯源查询：leadId / taskId / datasetId 三选一（实现在 collect/trace.ts，此处仅转发） */
+export function trace(input: TraceInput): TraceResult {
+  return traceQuery(input);
+}
+
+/* ------------------------------------------------------------------ */
+/* 原文截图读取 / 打开（渲染层展示用；路径必须落在 evidence/collect 内）    */
+/* ------------------------------------------------------------------ */
+
+/** 读截图为 dataUrl（渲染层 <img> 直接可用）；非 evidence/collect 内路径拒绝（防任意文件读） */
+export function evidenceRead(file: string): { dataUrl: string } {
+  const root = path.join(userDataDir(), 'evidence', 'collect');
+  const resolved = path.resolve(file);
+  if (!resolved.startsWith(root + path.sep)) throw new Error(`非法路径：截图只能读取 ${root} 内的文件`);
+  if (!fs.existsSync(resolved)) throw new Error(`截图文件不存在：${path.basename(resolved)}`);
+  const ext = path.extname(resolved).toLowerCase();
+  const mime = ext === '.png' ? 'image/png' : 'image/jpeg';
+  return { dataUrl: `data:${mime};base64,${fs.readFileSync(resolved).toString('base64')}` };
+}
+
+/** 用系统默认看图工具打开原图 */
+export async function evidenceOpen(file: string): Promise<{ opened: boolean }> {
+  const { shell } = await import('electron');
+  const root = path.join(userDataDir(), 'evidence', 'collect');
+  const resolved = path.resolve(file);
+  if (!resolved.startsWith(root + path.sep)) throw new Error(`非法路径：截图只能打开 ${root} 内的文件`);
+  return { opened: await shell.openPath(resolved) === '' };
+}
+
+/* ------------------------------------------------------------------ */
 /* 类型再出口（bootstrap / 工具面引用）                                  */
 /* ------------------------------------------------------------------ */
 
-export type { TaskSummary };
+export type { TaskSummary, TraceInput, TraceResult };

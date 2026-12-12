@@ -1,20 +1,16 @@
 /**
  * SQLite 数据层 —— 评论线索域（获客专题 v0.4）：
- * 评论线索（comment_leads）+ 截图证据（comment_evidence）；lead_followups 表保留（存量数据），读写入口已随互动下线移除
+ * 评论线索（comment_leads）；截图证据（comment_evidence）读写入口已随挖掘引擎下线移除
+ * （表保留，存量数据由 lifecycle.ts 按 180 天清理；lead_followups 同理，读写入口已随互动下线移除）
  */
 
+import { randomUUID } from 'node:crypto';
 import { getDb, safeParse } from './connection';
 import { registerMigration } from './migrations';
-import { parseFollowUpStrategy, stringifyFollowUpStrategy } from '../../shared/followup-strategy';
-import type {
-  CommentLeadStage,
-  CommentLeadQuality,
-  CommentLeadRecord,
-  CommentLeadUpsertInput,
-  CommentEvidence,
-  EvidenceSource,
-  ExecutionLogEntry,
-} from '../../shared/contract';
+import { logEvent } from '../log/logger';
+import { rpaAudit } from '../collect/audit-db';
+import { parseFollowUpStrategy, stringifyFollowUpStrategy } from '../../shared/lead/followup-strategy';
+import type { CommentLeadStage, CommentLeadQuality, CommentLeadRecord, CommentLeadUpsertInput, ExecutionLogEntry } from '../../shared/contract/comment-lead';
 import { type LeadInsert } from './leads';
 import { leadDedupGate, candidateFromLeadInsert } from './lead-gate';
 
@@ -56,8 +52,7 @@ export function normalizeAuthorName(name: string): string {
     .toLowerCase();
 }
 
-/** 评论线索行 SELECT（闸门等兄弟模块复用；列名映射与 parseCommentLeadRow 对齐） */
-export const COMMENT_LEAD_SELECT = `  SELECT id, platform, channel_account_id AS channelAccountId, content_ref AS contentRef,
+/** 评论线索行 SELECT（闸门等兄弟模块复用；列名映射与 parseCommentLeadRow 对齐） */export const COMMENT_LEAD_SELECT = `  SELECT id, platform, channel_account_id AS channelAccountId, content_ref AS contentRef,
          source_type AS sourceType, author_name AS authorName, author_key AS authorKey,
          author_name_raw AS authorNameRaw, author_user_id AS authorUserId,
          quality, dedup_key AS dedupKey, dataset_id AS datasetId,
@@ -127,6 +122,8 @@ export function commentLeadList(
     sourceType?: 'owned' | 'public';
     quality?: CommentLeadQuality;
     keyword?: string;
+    /** 返回条数上限（缺省不限制，由调用方裁剪） */
+    limit?: number;
   } = {}
 ): CommentLeadRecord[] {
   const d = getDb();
@@ -153,8 +150,9 @@ export function commentLeadList(
     params.kw = `%${query.keyword}%`;
   }
   const where = clauses.length ? `WHERE ${clauses.join(' AND ')}` : '';
+  const limitSql = query.limit ? ` LIMIT ${Math.max(1, Math.floor(query.limit))}` : '';
   const rows = d
-    .prepare(`${COMMENT_LEAD_SELECT} ${where} ORDER BY intent_score DESC, last_seen_at DESC`)
+    .prepare(`${COMMENT_LEAD_SELECT} ${where} ORDER BY intent_score DESC, last_seen_at DESC${limitSql}`)
     .all(params) as Record<string, unknown>[];
   return rows.map(parseCommentLeadRow);
 }
@@ -287,21 +285,6 @@ export function commentLeadUpsertBatch(items: CommentLeadUpsertInput[]): {
   return { created, updated, records };
 }
 
-/** 向指定评论线索追加执行轨迹（挖掘引擎 / 建联执行器回调使用） */
-export function commentLeadAppendLog(id: string, entry: ExecutionLogEntry): void {
-  const d = getDb();
-  const row = d
-    .prepare('SELECT execution_log FROM comment_leads WHERE id = ?')
-    .get(id) as { execution_log: string } | undefined;
-  if (!row) throw new Error(`commentLead ${id} not found`);
-  const logs = safeParse<ExecutionLogEntry[]>(row.execution_log ?? '[]', []);
-  logs.push({ ...entry, at: entry.at || new Date().toISOString() });
-  if (logs.length > 50) logs.splice(0, logs.length - 50);
-  d.prepare(
-    'UPDATE comment_leads SET execution_log = @log, updated_at = @updatedAt WHERE id = @id'
-  ).run({ log: JSON.stringify(logs), updatedAt: new Date().toISOString(), id });
-}
-
 /**
  * 阶段推进（唯一合法通道）：状态机守卫 + advance 轨迹追加。
  * 非法迁移 / 实体缺失直接抛错（渲染层 Toast）。
@@ -338,12 +321,118 @@ export function commentLeadAdvance(
   });
   const updated = commentLeadGet(id);
   if (!updated) throw new Error(`评论线索 ${id} 推进后读取失败`);
+  // v2 全局日志：评论线索阶段推进留痕（业务链主线 biz=评论线索id）
+  logEvent('INFO', 'DB-COMMENT-LEAD', 'commentLeadAdvance', {
+    id, from: current.stage, to: toStage,
+  }, undefined, undefined, id);
   return updated;
 }
 
 export function commentLeadRemove(id: string): void {
   const d = getDb();
   d.prepare('DELETE FROM comment_leads WHERE id = ?').run(id);
+}
+
+/** 关联到某条 CRM 线索的评论线索引用（溯源/详情用） */
+export function commentLeadRefsByLead(leadId: string): Array<{
+  id: string; platform: string; authorName: string; stage: CommentLeadStage;
+}> {
+  const d = getDb();
+  return d.prepare(
+    `SELECT id, platform, author_name AS authorName, stage FROM comment_leads WHERE imported_lead_id = ?`
+  ).all(leadId) as Array<{ id: string; platform: string; authorName: string; stage: CommentLeadStage }>;
+}
+
+/**
+ * 局部更新评论线索字段（阶段/建议话术/跟进策略；不走状态机守卫——Agent 批量治理通道，
+ * 阶段任意置位语义与 MCP zhike_update_comment_lead 历史行为一致）。
+ */
+export function commentLeadPatch(
+  id: string,
+  patch: { stage?: CommentLeadStage; suggestedReply?: unknown; suggestedDm?: unknown; followUpStrategy?: unknown },
+): { updated: boolean; id: string } {
+  const d = getDb();
+  if (!d.prepare('SELECT id FROM comment_leads WHERE id = ?').get(id)) {
+    throw new Error(`评论线索 ${id} 不存在`);
+  }
+  const sets: string[] = [];
+  const params: Array<string | null> = [];
+  if (patch.stage) { sets.push('stage = ?'); params.push(patch.stage); }
+  if (patch.suggestedReply !== undefined) { sets.push('suggested_reply = ?'); params.push(String(patch.suggestedReply)); }
+  if (patch.suggestedDm !== undefined) { sets.push('suggested_dm = ?'); params.push(String(patch.suggestedDm)); }
+  if (patch.followUpStrategy !== undefined) { sets.push('follow_up_strategy = ?'); params.push(stringifyFollowUpStrategy(patch.followUpStrategy)); }
+  if (sets.length === 0) throw new Error('未提供任何要更新的字段');
+  sets.push('updated_at = ?');
+  params.push(new Date().toISOString(), id);
+  d.prepare(`UPDATE comment_leads SET ${sets.join(', ')} WHERE id = ?`).run(...params);
+  return { updated: true, id };
+}
+
+/**
+ * 评论线索自动转 CRM 线索（Agent 通道，同事务）：
+ * 已导入 → {imported:false} 幂等返回；
+ * 补充手机号命中活动线索 → 挂靠该线索（跟进策略仅空列补写，不覆盖）；
+ * 否则按评论内容建档（status Following / source 评论-<platform> / 策略搬运）。
+ * 两条路径都置 Imported + 回写 imported_lead_id，并写 rpa_audit_log trace 溯源。
+ */
+export function commentLeadImportAuto(
+  id: string,
+  opts: { grade?: string; phone?: string; idPrefix?: string } = {},
+): { imported: boolean; leadId?: string; message?: string } {
+  const d = getDb();
+  const c = d.prepare('SELECT * FROM comment_leads WHERE id = ?').get(id) as Record<string, unknown> | undefined;
+  if (!c) throw new Error(`评论线索 ${id} 不存在`);
+  if (c.imported_lead_id) {
+    return { imported: false, leadId: String(c.imported_lead_id), message: '该评论线索已转线索' };
+  }
+  const prefix = opts.idPrefix ?? 'mcp';
+  const leadId = `${prefix}-${randomUUID()}`;
+  const now = new Date().toISOString();
+  const phone = (opts.phone ?? '').toString().trim();
+  const targetLeadId = d.transaction(() => {
+    let target = leadId;
+    if (phone) {
+      const dup = d.prepare(
+        `SELECT id FROM leads WHERE phone = ? AND (merged_into IS NULL OR merged_into = '') LIMIT 1`
+      ).get(phone) as { id: string } | undefined;
+      if (dup) target = dup.id;
+    }
+    if (target === leadId) {
+      d.prepare(
+        `INSERT INTO leads (id, name, phone, source, grade, demand, budget, status,
+           next_follow_up, follow_up_count, follow_up_history, is_customer_created,
+           initial_score, suggested_reply, follow_up_strategy, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, 'Following', '', 0, '[]', 0, ?, ?, ?, ?, ?)`
+      ).run(
+        leadId, String(c.author_name ?? ''), phone || '', `评论-${String(c.platform ?? '')}`,
+        opts.grade ?? 'B', String(c.summary ?? '') || String(c.comment_text ?? ''), 0,
+        Number(c.intent_score) || 0, String(c.suggested_reply ?? ''), String(c.follow_up_strategy ?? ''), now, now,
+      );
+    } else {
+      // 手机号命中已有线索：策略补写到目标（仅当目标该列为空，不覆盖已有策略）
+      const strategy = String(c.follow_up_strategy ?? '');
+      if (strategy) {
+        d.prepare(`UPDATE leads SET follow_up_strategy = ?, updated_at = ?
+                   WHERE id = ? AND (follow_up_strategy IS NULL OR follow_up_strategy = '')`)
+          .run(strategy, now, target);
+      }
+    }
+    d.prepare(
+      `UPDATE comment_leads SET stage = 'Imported', imported_lead_id = ?, updated_at = ? WHERE id = ?`
+    ).run(target, now, id);
+    return target;
+  })();
+  // 溯源留痕：comment_leads → leads 的转换事件（zhike_trace 按 CRM 线索 id 可查）
+  rpaAudit.append({
+    id: `rpaudit_${randomUUID()}`,
+    runId: String(targetLeadId),
+    at: now,
+    event: 'trace',
+    platform: String(c.platform ?? '-'),
+    scriptVersion: '-',
+    detail: `评论线索转换：comment_leads ${id}（${String(c.author_name ?? '')}）→ leads ${targetLeadId}；来源页面 ${String(c.content_ref ?? '-')}；通道 ${String(c.source_type ?? '-')}`,
+  });
+  return { imported: true, leadId: targetLeadId };
 }
 
 /**
@@ -384,21 +473,10 @@ export function commentLeadSetQuality(
   });
   const updated = commentLeadGet(id);
   if (!updated) throw new Error(`评论线索 ${id} 标记后读取失败`);
-  return updated;
-}
-
-/**
- * v17.6 补写/修订跟进策略（MCP update_comment_lead 独立通道）。
- * 传入策略覆盖该列；空值/非法对象按「清空」处理（与 LeadPatchInput.followUpStrategy=null 语义一致）。
- */
-export function commentLeadSetStrategy(id: string, strategy: unknown): CommentLeadRecord {
-  const d = getDb();
-  if (!commentLeadGet(id)) throw new Error(`评论线索 ${id} 不存在`);
-  const value = stringifyFollowUpStrategy(strategy);
-  d.prepare('UPDATE comment_leads SET follow_up_strategy = ?, updated_at = ? WHERE id = ?')
-    .run(value, new Date().toISOString(), id);
-  const updated = commentLeadGet(id);
-  if (!updated) throw new Error(`评论线索 ${id} 策略写入后读取失败`);
+  // v2 全局日志：评论线索质检标记留痕（业务链主线 biz=评论线索id）
+  logEvent('INFO', 'DB-COMMENT-LEAD', 'commentLeadSetQuality', {
+    id, quality: q, from: current.quality,
+  }, undefined, undefined, id);
   return updated;
 }
 
@@ -412,6 +490,10 @@ export function commentLeadLinkLead(id: string, leadId: string): CommentLeadReco
   ).run({ leadId, updatedAt: new Date().toISOString(), id });
   const updated = commentLeadGet(id);
   if (!updated) throw new Error(`评论线索 ${id} 回写后读取失败`);
+  // v2 全局日志：评论线索↔CRM线索关联回写留痕（biz=评论线索id+CRM线索id）
+  logEvent('INFO', 'DB-COMMENT-LEAD', 'commentLeadLinkLead', {
+    id, leadId, from: current.importedLeadId,
+  }, undefined, undefined, [id, leadId].filter(Boolean).join(','));
   return updated;
 }
 
@@ -451,7 +533,12 @@ export function commentLeadImportAtomic(
     }
     const targetLeadId = gate.action === 'auto-merged' ? gate.masterId! : gate.leadId!;
     commentLeadAdvance(commentLeadId, 'Imported', logEntry);
-    return commentLeadLinkLead(commentLeadId, targetLeadId);
+    const linked = commentLeadLinkLead(commentLeadId, targetLeadId);
+    // v2 全局日志：原子转换入口汇总留痕（biz=评论线索id+CRM线索id；advance/linkLead 各自另有明细）
+    logEvent('INFO', 'DB-COMMENT-LEAD', 'commentLeadImportAtomic', {
+      commentLeadId, action: gate.action, targetLeadId, ruleLevel: gate.match?.ruleLevel ?? null,
+    }, undefined, undefined, [commentLeadId, targetLeadId].filter(Boolean).join(','));
+    return linked;
   });
   return run();
 }
@@ -506,85 +593,4 @@ export function commentLeadStats(): {
   }
 
   return { stageCounts, platformCounts, byQuality, weeklyContacted, last7DaysNew };
-}
-
-/* ------------------------------ 截图证据 / 跟进（获客执行台 v1.0 · doc5） ------------------------------ */
-
-const EVIDENCE_SELECT = `
-  SELECT id, lead_id AS leadId, image_path AS imagePath, ocr_text AS ocrText,
-         source, platform, created_at AS createdAt
-  FROM comment_evidence
-`;
-
-function parseEvidenceRow(raw: Record<string, unknown>): CommentEvidence {
-  return {
-    id: raw.id as string,
-    leadId: raw.leadId as string,
-    imagePath: raw.imagePath as string,
-    ocrText: (raw.ocrText as string) ?? '',
-    source: raw.source as EvidenceSource,
-    platform: (raw.platform as string) ?? '',
-    createdAt: raw.createdAt as string,
-  };
-}
-
-export function evidenceInsert(input: {
-  leadId: string;
-  imagePath: string;
-  ocrText?: string;
-  source?: EvidenceSource;
-  platform?: string;
-  /** 证据幂等键（T-AC-006：内容键+评论键；空值不参与幂等判定——手工证据永远落库） */
-  dedupeKey?: string;
-}): CommentEvidence {
-  const d = getDb();
-  const record: CommentEvidence = {
-    id: `ev_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`,
-    leadId: input.leadId,
-    imagePath: input.imagePath,
-    ocrText: (input.ocrText ?? '').slice(0, 500),
-    source: input.source ?? 'manual',
-    platform: input.platform ?? '',
-    createdAt: new Date().toISOString(),
-  };
-  d.prepare(`
-    INSERT INTO comment_evidence (id, lead_id, image_path, ocr_text, source, platform, created_at, dedupe_key)
-    VALUES (@id, @leadId, @imagePath, @ocrText, @source, @platform, @createdAt, @dedupeKey)
-  `).run({ ...record, dedupeKey: input.dedupeKey ?? null });
-  return record;
-}
-
-/**
- * 证据幂等判定（T-AC-006）：同线索下同内容键+评论键的证据已存在 → true。
- * 存量证据 dedupe_key 为 NULL，天然不参与幂等判定。
- */
-export function evidenceDedupeHit(leadId: string, dedupeKey: string): boolean {
-  const d = getDb();
-  const row = d
-    .prepare('SELECT id FROM comment_evidence WHERE lead_id = ? AND dedupe_key = ? LIMIT 1')
-    .get(leadId, dedupeKey);
-  return Boolean(row);
-}
-
-/** 单条证据读取（服务层删文件前校验用） */
-export function evidenceGet(id: string): CommentEvidence | null {
-  const d = getDb();
-  const row = d.prepare(`${EVIDENCE_SELECT} WHERE id = ?`).get(id) as
-    | Record<string, unknown>
-    | undefined;
-  return row ? parseEvidenceRow(row) : null;
-}
-
-export function evidenceListByLead(leadId: string): CommentEvidence[] {
-  const d = getDb();
-  const rows = d
-    .prepare(`${EVIDENCE_SELECT} WHERE lead_id = ? ORDER BY created_at DESC`)
-    .all(leadId) as Record<string, unknown>[];
-  return rows.map(parseEvidenceRow);
-}
-
-/** 删除证据记录（图片文件由服务层负责删除，此处仅删库） */
-export function evidenceRemove(id: string): void {
-  const d = getDb();
-  d.prepare('DELETE FROM comment_evidence WHERE id = ?').run(id);
 }

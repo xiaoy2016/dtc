@@ -2,9 +2,9 @@
  * 恢复编排（T-07-008，ADR-0019 §3.3）：备份档 → 解密校验 → 关连接 →
  * 替换 ops.db（原文件改名 .broken 留证）→ 重新打开跑迁移升版。
  *
- * RPO ≤24h / RTO ≤2h（§9 #9 决议）；恢复演练用例（备份→破坏→恢复→校验）
- * 见 test/b2b/restore-drill.test.ts。恢复动作自身落审计（ADR-0018：
- * purge/restore 也审计）——记录写入的是恢复后的库。
+ * RPO ≤24h / RTO ≤2h（§9 #9 决议）。原恢复演练用例随 test/b2b/ 域删除，
+ * 当前由真实库端到端恢复流程人工验证（见 docs/部署运维.md）。
+ * 恢复动作自身落审计（ADR-0018：purge/restore 也审计）——记录写入的是恢复后的库。
  *
  * 调用约束：恢复前应停止巡航等写库任务（主进程确认卡提示）；恢复期间
  * 应用保持运行，getDb() 在编排完成后重新可用，无需强制重启。
@@ -92,19 +92,4 @@ function tmpRestoreApply(backupFile: string, tmpRestored: string, dbPath: string
     }
     throw e;
   }
-}
-
-/** 恢复确认卡的影响摘要（渲染层/主进程 dialog 共用；§8.7 影响确认） */
-export function restoreImpactSummary(backupFile: string): {
-  file: string;
-  bytes: number;
-  exists: boolean;
-} {
-  let bytes = 0;
-  let exists = false;
-  try {
-    bytes = fs.statSync(backupFile).size;
-    exists = true;
-  } catch { /* 不存在 */ }
-  return { file: path.basename(backupFile), bytes, exists };
 }

@@ -10,7 +10,7 @@ import { uid } from '@/lib/utils';
 import { bridge } from '@/lib/bridge';
 import { persistedStorage } from '@/store/settings';
 import type { TicketRecord } from '@/store/tickets';
-import { isTicketTerminal } from '../../client/shared/ticket-flow';
+import { isTicketTerminal } from '../../client/shared/ticket/ticket-flow';
 
 /** 今日到期且未完成的工单（v0.4 T-DL-002：自 ops-tickets 选择器内联，工单 store 已下线） */
 function selectTodayTickets(items: TicketRecord[], today: string): TicketRecord[] {

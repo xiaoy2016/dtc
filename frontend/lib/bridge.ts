@@ -1,4 +1,4 @@
-import type { BridgeApi } from '../../client/shared/contract';
+import type { BridgeApi } from '../../client/shared/contract/bridge';
 
 declare global {
   interface Window {
@@ -110,6 +110,18 @@ const fallback: BridgeApi = {
     },
     showItemInFolder: async () => {},
   },
+  actionTask: {
+    list: async () => [],
+    update: async () => {
+      throw new Error('浏览器模式不支持行动任务状态更新，请使用桌面端');
+    },
+  },
+  campaign: {
+    list: async () => [],
+    upsert: async () => {
+      throw new Error('浏览器模式不支持获客意图下发，请使用桌面端');
+    },
+  },
   lead: {
     list: async () => [],
     get: async () => null,
@@ -198,14 +210,37 @@ const fallback: BridgeApi = {
     clear: async () => {},
     count: async () => 0,
   },
-  rpa: {
-    comments: async () => [],
-    runs: async () => [],
-    approve: async () => ({ ok: false, updated: 0, skipped: 0 }),
-    ignore: async () => ({ ok: false, updated: 0, skipped: 0 }),
-    purge: async () => ({ deleted: 0, cutoff: new Date().toISOString() }),
+  collect: {
+    // 浏览器模式无本地库，恒为空清单
+    tasks: async () => [],
+    taskStatus: async () => {
+      throw new Error('浏览器模式不支持采集任务详情，请使用桌面端');
+    },
+    rules: async () => [],
+    dataset: async () => ({ count: 0, records: [] }),
+    trace: async () => {
+      throw new Error('浏览器模式不支持采集溯源查询，请使用桌面端');
+    },
+    evidenceRead: async () => {
+      throw new Error('浏览器模式不支持读取原文截图，请使用桌面端');
+    },
+    evidenceOpen: async () => {
+      throw new Error('浏览器模式不支持打开原文截图，请使用桌面端');
+    },
   },
-  on: () => () => {},
+  log: {
+    // 浏览器模式无主进程日志文件，写 console；读回恒为空（保持契约一致）
+    write: async (level, scope, step, data, opId, traceId, bizId) => {
+      const line = `[${level}] ${scope} | ${step}${bizId ? ` | biz=${bizId}` : ''}${traceId ? ` | trace=${traceId}` : ''}${opId ? ` | op=${opId}` : ''}`;
+      if (level === 'ERROR') console.error(line, data ?? '');
+      else console.info(line, data ?? '');
+      return { written: false, duplicate: false, opId: opId ?? '', traceId: traceId ?? '', bizId: bizId ?? '' };
+    },
+    read: async () => '',
+    files: async () => [],
+    dir: async () => '',
+    newTraceId: () => `tr-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
+  },
 };
 
 export const bridge: BridgeApi = window.bridge ?? fallback;

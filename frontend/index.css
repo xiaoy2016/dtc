@@ -87,3 +87,22 @@
 ::-webkit-scrollbar-thumb:hover {
   @apply bg-slate-300;
 }
+
+/* ============================================================
+   全局字号基线提升（UI 可读性优化）
+   原设计大量使用 8~10px 硬编码字号，在 1080p/高分屏下难以辨认。
+   这里在 utilities 层之后覆盖，统一抬升最小字号；未分层规则优先级
+   高于 @layer utilities，故无需 !important 即可生效。
+   阶梯：8→11 / 9→11 / 10→12 / 11→13 / 12→13 / 13→14
+   xs→13 / sm→14（与像素阶梯对齐，避免层级倒挂）
+   ============================================================ */
+/* text-[Npx] 类名中的方括号需转义 */
+.text-\[8px\] { font-size: 11px; }
+.text-\[9px\] { font-size: 11px; }
+.text-\[10px\] { font-size: 12px; }
+.text-\[11px\] { font-size: 13px; }
+.text-\[12px\] { font-size: 13px; }
+.text-\[13px\] { font-size: 14px; }
+/* 语义字号与像素阶梯对齐 */
+.text-xs { font-size: 13px; }
+

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Minus, Square, X } from 'lucide-react';
 import { bridge, isElectron } from '@/lib/bridge';
-import type { AppInfo } from '../../../client/shared/contract';
+import type { AppInfo } from '../../../client/shared/contract/common';
 import { cn } from '@/lib/utils';
 
 export function useAppInfo() {

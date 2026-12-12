@@ -4,17 +4,14 @@
 
 import { getDb, safeParse } from './connection';
 import { recordAudit } from './audit';
-import { TICKET_NEXT_TYPE, canAdvanceTicket } from '../../shared/ticket-flow';
-import type {
-  TicketType,
-  TicketStatus,
-  TicketStatusHistoryEntry,
-} from '../../shared/contract';
+import { logEvent } from '../log/logger';
+import { TICKET_NEXT_TYPE, canAdvanceTicket } from '../../shared/ticket/ticket-flow';
+import type { TicketType, TicketStatus, TicketStatusHistoryEntry } from '../../shared/contract/ticket';
 
 /* ------------------------------ Tickets ------------------------------ */
 
 /**
- * 工单枚举与状态历史条目：唯一定义在 `electron/shared/contract.ts`，
+ * 工单枚举与状态历史条目：唯一定义在 `client/shared/contract.ts`，
  * 此处 import 后原样 re-export，禁止在主进程再维护一份平行定义。
  */
 export type { TicketType, TicketStatus, TicketStatusHistoryEntry };
@@ -364,6 +361,10 @@ export function ticketInsert(item: TicketInsert): string {
     entityId: id,
     afterSummary: { type: item.type, status: item.status ?? 'Pending', leadId: item.leadId ?? '' },
   });
+  // v2 全局日志：建单留痕（业务链起点，biz=工单id+线索id；traceId 自动继承调用链）
+  logEvent('INFO', 'DB-TICKET', 'ticketInsert', {
+    id, type: item.type, status: item.status ?? 'Pending', leadId: item.leadId ?? '',
+  }, undefined, undefined, [id, item.leadId ?? ''].filter(Boolean).join(','));
   return id;
 }
 
@@ -475,7 +476,7 @@ export function ticketAdvance(
   const current = ticketGet(id);
   if (!current) throw new Error(`ticket ${id} not found`);
 
-  // 状态机守卫：流转规则以 electron/shared/ticket-flow.ts 为唯一来源
+  // 状态机守卫：流转规则以 client/shared/ticket-flow.ts 为唯一来源
   if (!canAdvanceTicket(current.type, current.status, newStatus)) {
     throw new Error(
       `非法状态流转：${current.type} 工单 ${id} 不能从 ${current.status} 推进到 ${newStatus}`
@@ -494,11 +495,9 @@ export function ticketAdvance(
   };
 
   // 更新当前工单 + 派生后续工单：事务包裹，避免「已改状态但未派生」中间态
-  let nextTicket: TicketRow | null = null;
-
   // 自动 workflow：只在变成 Completed 时触发
   // 运营执行工单（本机自用待办）不向下派生工单，由完成状态直接驱动排期状态
-  const applyAdvance = d.transaction(() => {
+  const applyAdvance = d.transaction((): TicketRow | null => {
     ticketUpdateRaw(id, mergedPatch);
     if (newStatus === 'Completed' && current.type !== 'OperationalExecution') {
       const next = TICKET_NEXT_TYPE[current.type];
@@ -523,11 +522,18 @@ export function ticketAdvance(
             },
           ],
         });
-        nextTicket = ticketGet(nextId);
+        return ticketGet(nextId);
       }
     }
+    return null;
   });
-  applyAdvance();
+  const nextTicket: TicketRow | null = applyAdvance();
+
+  // v2 全局日志：工单状态推进留痕（scope/step 固定，供场景断言；traceId 自动继承调用链）
+  logEvent('INFO', 'DB-TICKET', 'ticketAdvance', {
+    id, leadId: current.leadId ?? '', type: current.type, from: current.status, to: newStatus,
+    nextTicketId: nextTicket ? nextTicket.id : null,
+  }, undefined, undefined, [id, current.leadId ?? ''].filter(Boolean).join(',')); // biz=工单id+线索id（业务链主线）
 
   return {
     ticket: ticketGet(id)!,

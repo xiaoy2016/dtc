@@ -6,12 +6,7 @@
  */
 import { create } from 'zustand';
 import { bridge } from '@/lib/bridge';
-import type {
-  ContractRecord,
-  ContractInsertInput,
-  ContractPatchInput,
-  ContractListQuery,
-} from '../../client/shared/contract';
+import type { ContractRecord, ContractInsertInput, ContractPatchInput, ContractListQuery } from '../../client/shared/contract/contract';
 
 export type { ContractRecord, ContractInsertInput, ContractPatchInput, ContractListQuery };
 

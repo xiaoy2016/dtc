@@ -16,7 +16,7 @@
  *   - 后台动作（生命周期清理/备份恢复）记 actor='backend-task'、entry='background'
  */
 import { getDb } from './connection';
-import { maskPII, redactLog } from '../../shared/untrusted';
+import { maskPII, redactLog } from '../../shared/security/untrusted';
 
 export type AuditActor = 'local-user' | 'agent' | 'backend-task';
 export type AuditEntry = 'agent' | 'tool-view' | 'background';
@@ -140,6 +140,18 @@ export function auditQuery(query: AuditQuery = {}): AuditRow[] {
     )
     .all(params) as Array<Record<string, string | null>>;
 
+  // 兼容历史纯文本摘要：flywheelAudit / actionTaskUpdate 曾把 after_summary 写成
+  // 纯文本（如 "pending → done"），无条件 JSON.parse 会让执行链查询整体崩溃。
+  // 解析失败时包成 { detail: 原文 }，保证任何一行日志都可读。
+  const parseSummary = (raw: string | null): Record<string, unknown> => {
+    if (!raw) return {};
+    try {
+      const v = JSON.parse(raw);
+      return v && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, unknown> : { detail: String(v) };
+    } catch {
+      return { detail: raw };
+    }
+  };
   return rows.map((r) => ({
     id: r.id ?? '',
     ts: r.ts ?? '',
@@ -150,8 +162,8 @@ export function auditQuery(query: AuditQuery = {}): AuditRow[] {
     entityId: r.entity_id ?? '',
     operationId: r.operation_id ?? '',
     confirmId: r.confirm_id ?? '',
-    beforeSummary: r.before_summary ? JSON.parse(r.before_summary) : {},
-    afterSummary: r.after_summary ? JSON.parse(r.after_summary) : {},
+    beforeSummary: parseSummary(r.before_summary),
+    afterSummary: parseSummary(r.after_summary),
     result: r.result as AuditRow['result'],
     errorCode: r.error_code ?? '',
   }));

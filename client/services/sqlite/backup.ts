@@ -20,7 +20,7 @@ import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { getDb, getDbPath, userDataDir } from './connection';
-import { secureRead, secureSet, secureReadSync, secureSetSync } from '../secure-store';
+import { secureRead, secureSet, secureReadSync, secureSetSync } from '../config/secure-store';
 import { b2bMetaGet, b2bMetaSet } from './b2b-tables';
 
 const MAGIC = Buffer.from('ZKBAK1', 'utf8');
@@ -301,9 +301,4 @@ export async function restoreBackupTo(encFile: string, destPath: string): Promis
   const plain = decryptBufferWithKey(enc, key);
   await fsp.mkdir(path.dirname(destPath), { recursive: true });
   await fsp.writeFile(destPath, plain);
-}
-
-/** 测试钩子：重置模块级密钥缓存（当前无内存缓存，保留以对齐其他服务的测试约定） */
-export function __resetBackupForTests(): void {
-  /* 密钥经 secure-store 落盘，测试隔离靠临时 userData 目录 */
 }

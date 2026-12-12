@@ -6,15 +6,7 @@
  */
 import { create } from 'zustand';
 import { bridge } from '@/lib/bridge';
-import type {
-  TicketRecord,
-  TicketListQuery,
-  TicketInsertInput,
-  TicketPatchInput,
-  TicketStatus,
-  TicketType,
-  TicketAdvanceResult,
-} from '../../client/shared/contract';
+import type { TicketRecord, TicketListQuery, TicketInsertInput, TicketPatchInput, TicketStatus, TicketType, TicketAdvanceResult } from '../../client/shared/contract/ticket';
 
 export type { TicketRecord, TicketListQuery, TicketInsertInput, TicketPatchInput, TicketStatus, TicketType, TicketAdvanceResult };
 

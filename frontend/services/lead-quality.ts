@@ -6,12 +6,7 @@
  * 当前为等权占位版：权重 1/6、ruleVersion 显式标注 uncalibrated、占位期评分只展示不参与自动排除。
  */
 
-import type {
-  LeadCandidate,
-  LeadQualityAssessment,
-  LeadQualityDimensionAssessment,
-  LeadQualityDimensionKey,
-} from '../../client/shared/contract';
+import type { LeadCandidate, LeadQualityAssessment, LeadQualityDimensionAssessment, LeadQualityDimensionKey } from '../../client/shared/contract/lead';
 
 /**
  * v11 零密钥化：AI 评分轨（aiEvaluateQuality/buildAiUserContent/提示词）已删除。
