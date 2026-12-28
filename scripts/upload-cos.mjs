@@ -5,11 +5,17 @@ import COS from 'cos-nodejs-sdk-v5';
 import path from 'node:path';
 import { statSync } from 'node:fs';
 
-const SECRET_ID  = process.env.COS_SECRET_ID  || 'REMOVED-USE-ENV-COS_SECRET_ID';
-const SECRET_KEY = process.env.COS_SECRET_KEY || 'REMOVED-USE-ENV-COS_SECRET_KEY';
+// 凭据仅从环境变量读取，不得硬编码（开源仓库安全要求）
+const SECRET_ID  = process.env.COS_SECRET_ID;
+const SECRET_KEY = process.env.COS_SECRET_KEY;
 const BUCKET     = process.env.COS_BUCKET     || 'ttsaite-1302898445';
 const REGION     = process.env.COS_REGION    || 'ap-guangzhou';
 const ROOT       = path.resolve(import.meta.dirname, '..');
+
+if (!SECRET_ID || !SECRET_KEY) {
+  console.error('缺少环境变量 COS_SECRET_ID / COS_SECRET_KEY，拒绝上传');
+  process.exit(1);
+}
 
 const files = (process.argv.length > 2 ? process.argv.slice(2)
   : [
